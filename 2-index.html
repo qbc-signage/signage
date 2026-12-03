@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signage</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 24px; background: #f4f5f7; color: #1b1f24; }
+  .card { max-width: 420px; margin: 40px auto; background: #fff; padding: 24px; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  h1 { margin: 0 0 16px; font-size: 22px; }
+  button { width: 100%; padding: 14px; font-size: 16px; border: 0; border-radius: 8px; background: #1a73e8; color: #fff; cursor: pointer; margin-top: 12px; }
+  button.grey { background: #6b7280; }
+  p { line-height: 1.5; }
+  .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eee; }
+  .bad { color: #b00020; }
+  .ok { color: #1b7f3b; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Signage system</h1>
+  <div id="view">Loading...</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.7/dist/umd/supabase.min.js"></script>
+<script>
+// ====== EDIT ONLY THE KEY BELOW (publishable / anon key, NEVER the secret or service_role key) ======
+const SUPABASE_URL = "https://eqwvlxxylrrbvjcolhob.supabase.co";
+const SUPABASE_KEY = "sb_publishable__GpLKqogilwI8kOFzw4w8w_q05QnJd7";
+// ===================================================================================================
+
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const view = document.getElementById("view");
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function row(label, value) {
+  const r = el("div", undefined, "row");
+  r.appendChild(el("span", label));
+  r.appendChild(el("b", value));
+  return r;
+}
+function signOutButton() {
+  const b = el("button", "Sign out", "grey");
+  b.onclick = async () => { await db.auth.signOut(); location.reload(); };
+  return b;
+}
+
+async function showLogin() {
+  view.replaceChildren();
+  view.appendChild(el("p", "Sign in with your Google account."));
+  const b = el("button", "Sign in with Google");
+  b.onclick = () => db.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: location.origin + location.pathname }
+  });
+  view.appendChild(b);
+}
+
+async function showHome(session) {
+  view.replaceChildren();
+  const email = (session.user.email || "").toLowerCase();
+
+  // Our own users table decides access (not Google alone).
+  const { data: me, error } = await db.from("app_users")
+    .select("name, role, team, active").eq("email", email).maybeSingle();
+
+  if (error) {
+    view.appendChild(el("p", "Error: " + error.message, "bad"));
+    view.appendChild(signOutButton());
+    return;
+  }
+  if (!me || !me.active) {
+    view.appendChild(el("p", "No access for " + email + ". Ask the system owner to add or activate your email.", "bad"));
+    view.appendChild(signOutButton());
+    return;
+  }
+
+  view.appendChild(el("p", "Signed in", "ok"));
+  view.appendChild(row("Email", email));
+  view.appendChild(row("Name", me.name));
+  view.appendChild(row("Role", me.role));
+  view.appendChild(row("Team", me.team || "-"));
+
+  // Proof that the database wall works: count only what this user may see.
+  const { count, error: e2 } = await db.from("assets")
+    .select("objectid", { count: "exact", head: true });
+  view.appendChild(row("Objects you can see", e2 ? "error" : String(count)));
+
+  view.appendChild(signOutButton());
+}
+
+(async () => {
+  const { data: { session } } = await db.auth.getSession();
+  if (session) showHome(session); else showLogin();
+})();
+</script>
+</body>
+</html>
