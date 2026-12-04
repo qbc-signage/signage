@@ -23,6 +23,9 @@
   function isOffice() { return ME && (ME.role === "office" || ME.role === "head_manager"); }
   function csvCell(v) { var s = String(v == null ? "" : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
 
+  window.App = { db: db, h: h, clear: clear, row: row, btn: btn, view: view, routes: [],
+    getMe: function () { return ME; }, isOffice: isOffice, backBtn: function () { return backBtn(); } };
+
   async function signOut() { await db.auth.signOut(); location.hash = ""; location.reload(); }
 
   // ---------- login ----------
@@ -34,6 +37,26 @@
     }));
   }
 
+  // ---------- photo outbox status (home screen) ----------
+  var unsubOutbox = null;
+  function watchOutbox(box) {
+    if (unsubOutbox) unsubOutbox();
+    async function draw() {
+      var items = await PhotoQueue.all();
+      box.replaceChildren();
+      if (!items.length) { box.style.display = "none"; return; }
+      box.style.display = "";
+      box.appendChild(h("b", { text: "Photos waiting to upload: " + items.length }));
+      items.filter(function (it) { return it.status === "stuck"; }).forEach(function (it) {
+        box.appendChild(h("div", { class: "note bad", text: it.meta.category + " (" + (it.meta.objectid || "") + "): " + it.lastError }));
+        box.appendChild(btn("Retry", function () { PhotoQueue.retry(it.id); }, "small"));
+        box.appendChild(btn("Delete this photo", function () { if (confirm("Delete this photo from the phone?")) PhotoQueue.discard(it.id); }, "small grey"));
+      });
+    }
+    unsubOutbox = PhotoQueue.onChange(draw);
+    draw();
+  }
+
   // ---------- home ----------
   function showHome() {
     clear();
@@ -41,11 +64,16 @@
     view.appendChild(row("Name", ME.name));
     view.appendChild(row("Role", ME.role));
     view.appendChild(row("Team", ME.team || "-"));
+    var outbox = h("div", { class: "card2" });
+    view.appendChild(outbox);
+    watchOutbox(outbox);
+    if (ME.role === "survey") view.appendChild(btn("To survey", function () { location.hash = "#survey"; }));
     if (isOffice()) {
       view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
       view.appendChild(btn("Import sign catalogue (Excel)", function () { location.hash = "#importsigns"; }));
+      view.appendChild(btn("Sign pictures (add / change)", function () { location.hash = "#signpics"; }, "grey"));
       view.appendChild(btn("Photo test", function () { location.hash = "#phototest"; }, "grey"));
-    } else {
+    } else if (ME.role !== "survey") {
       view.appendChild(h("p", { text: "Your work screens are coming in the next steps." }));
     }
     view.appendChild(btn("Sign out", signOut, "grey"));
@@ -229,6 +257,11 @@
   // ---------- start ----------
   function route() {
     if (!ME) return;
+    var hash = location.hash;
+    for (var i = 0; i < window.App.routes.length; i++) {
+      var rt = window.App.routes[i];
+      if ((rt.hash && hash === rt.hash) || (rt.prefix && hash.indexOf(rt.prefix) === 0)) { rt.fn(hash); return; }
+    }
     if (location.hash === "#import") showImport("assets");
     else if (location.hash === "#importsigns") showImport("catalogue");
     else if (location.hash === "#phototest") showPhotoTest();
@@ -248,6 +281,7 @@
       view.appendChild(btn("Sign out", signOut, "grey")); return;
     }
     ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team };
+    PhotoQueue.init(db);
     route();
   })();
 })();
