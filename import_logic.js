@@ -71,15 +71,20 @@
     var teamBy = {};
     teams.forEach(function (t) { teamBy[norm(t.code)] = t; teamBy[norm(t.name)] = t; });
 
-    var count = {};
-    rows.forEach(function (r) { if (r.objectid) count[r.objectid] = (count[r.objectid] || 0) + 1; });
+    var count = {}, firstRow = {};
+    rows.forEach(function (r) {
+      if (!r.objectid) return;
+      count[r.objectid] = (count[r.objectid] || 0) + 1;
+      if (!(r.objectid in firstRow)) firstRow[r.objectid] = r.rowNo;
+    });
 
     var toAdd = [], skipped = [];
     rows.forEach(function (r) {
       var why = [];
       if (!r.objectid) why.push("Missing OBJECTID");
       else {
-        if (count[r.objectid] > 1) why.push("OBJECTID repeated in file (" + count[r.objectid] + " times)");
+        if (count[r.objectid] > 1 && firstRow[r.objectid] !== r.rowNo)
+          why.push("OBJECTID repeated in file (first copy is row " + firstRow[r.objectid] + ", later copies skipped)");
         if (existing.has(r.objectid)) why.push("OBJECTID already exists (not overwritten)");
       }
       var team = teamBy[norm(r.team)];
@@ -102,7 +107,74 @@
     return { toAdd: toAdd, skipped: skipped };
   }
 
-  var api = { parseWorkbook: parseWorkbook, classify: classify, norm: norm };
+
+  // ---------- SIGN CATALOGUE import ----------
+  var CAT_HEADERS = { code: "code", signcode: "code", signref: "code", ref: "code", signno: "code",
+    name: "name", signname: "name", description: "name", signdescription: "name",
+    photo: "photo_url", photourl: "photo_url", image: "photo_url", imageurl: "photo_url",
+    link: "photo_url", photolink: "photo_url", signphoto: "photo_url" };
+
+  // photo cell can be plain text, a hyperlink, or =IMAGE("url")
+  function urlFrom(raw) {
+    if (raw && typeof raw === "object") {
+      if (typeof raw.hyperlink === "string") return raw.hyperlink.trim();
+      if (typeof raw.formula === "string") {
+        var m = /"(https?:\/\/[^"]+)"/i.exec(raw.formula);
+        if (m) return m[1];
+      }
+    }
+    return text(raw);
+  }
+
+  async function parseCatalogue(ExcelJS, arrayBuffer) {
+    var wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(arrayBuffer);
+    var ws = wb.worksheets[0];
+    if (!ws) return { error: "The file has no sheet." };
+    if (ws.rowCount > MAX_ROWS + 1) return { error: "Too many rows (max " + MAX_ROWS + ")." };
+    var colOf = {};
+    ws.getRow(1).eachCell({ includeEmpty: false }, function (cell, n) {
+      var f = CAT_HEADERS[norm(cellValue(cell.value))];
+      if (f && !(f in colOf)) colOf[f] = n;
+    });
+    var missing = [["code", "Code"], ["name", "Name"]].filter(function (r) { return !(r[0] in colOf); })
+                                                      .map(function (r) { return r[1]; });
+    if (missing.length) return { error: "Missing column(s) in row 1: " + missing.join(", ") };
+    var rows = [];
+    for (var r = 2; r <= ws.rowCount; r++) {
+      var row = ws.getRow(r), rec = { rowNo: r }, any = false;
+      Object.keys(colOf).forEach(function (f) {
+        var raw = row.getCell(colOf[f]).value;
+        rec[f] = f === "photo_url" ? urlFrom(raw) : text(raw);
+        if (rec[f] !== "") any = true;
+      });
+      if (any) rows.push(rec);
+    }
+    return { rows: rows, sheetName: ws.name, hasPhoto: "photo_url" in colOf };
+  }
+
+  // existingKeys: Set of "code||name" in lower case. Code + name together are the key.
+  function classifyCatalogue(rows, existingKeys) {
+    var existing = existingKeys instanceof Set ? existingKeys : new Set(existingKeys);
+    var firstRow = {}, toAdd = [], skipped = [];
+    rows.forEach(function (r) {
+      var why = [], key = (r.code || "").toLowerCase() + "||" + (r.name || "").toLowerCase();
+      if (!r.code) why.push("Missing Code");
+      if (!r.name) why.push("Missing Name");
+      if (r.code && r.name) {
+        if (key in firstRow) why.push("Code + Name repeated in file (first copy is row " + firstRow[key] + ")");
+        else firstRow[key] = r.rowNo;
+        if (existing.has(key)) why.push("Code + Name already exists (not overwritten)");
+      }
+      if (r.photo_url && !/^https?:\/\//i.test(r.photo_url)) why.push("Photo link must start with http:// or https://");
+      if (why.length) skipped.push({ rowNo: r.rowNo, objectid: (r.code || "") + (r.name ? " / " + r.name : ""), reason: why.join("; ") });
+      else toAdd.push({ rowNo: r.rowNo, code: r.code, name: r.name, photo_url: r.photo_url || null });
+    });
+    return { toAdd: toAdd, skipped: skipped };
+  }
+
+  var api = { parseWorkbook: parseWorkbook, classify: classify, parseCatalogue: parseCatalogue,
+              classifyCatalogue: classifyCatalogue, norm: norm };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ImportLogic = api;
 })(typeof window !== "undefined" ? window : globalThis);
