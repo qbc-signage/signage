@@ -109,10 +109,11 @@
 
 
   // ---------- SIGN CATALOGUE import ----------
-  var CAT_HEADERS = { code: "code", signcode: "code", signref: "code", ref: "code", signno: "code",
+  // "Photo URL" columns are deliberately NOT read (links to private Drive are not used).
+  var CAT_HEADERS = { refid: "code", code: "code", signcode: "code", signref: "code", ref: "code", signno: "code",
     name: "name", signname: "name", description: "name", signdescription: "name",
-    photo: "photo_url", photourl: "photo_url", image: "photo_url", imageurl: "photo_url",
-    link: "photo_url", photolink: "photo_url", signphoto: "photo_url" };
+    photo: "photo_data", picture: "photo_data", image: "photo_data", signphoto: "photo_data" };
+  var MAX_CELL = 32767; // Excel cell limit: longer pictures are cut off and unreadable
 
   // photo cell can be plain text, a hyperlink, or =IMAGE("url")
   function urlFrom(raw) {
@@ -145,18 +146,28 @@
       var row = ws.getRow(r), rec = { rowNo: r }, any = false;
       Object.keys(colOf).forEach(function (f) {
         var raw = row.getCell(colOf[f]).value;
-        rec[f] = f === "photo_url" ? urlFrom(raw) : text(raw);
+        rec[f] = text(raw);
         if (rec[f] !== "") any = true;
       });
       if (any) rows.push(rec);
     }
-    return { rows: rows, sheetName: ws.name, hasPhoto: "photo_url" in colOf };
+    return { rows: rows, sheetName: ws.name, hasPhoto: "photo_data" in colOf };
+  }
+
+  // Picture text must be a small data:image text. A bad picture does NOT skip the sign:
+  // the sign is added without a picture and listed as a warning.
+  function checkPhoto(p) {
+    if (!p) return { warn: "No picture in the file. Sign added without a picture." };
+    if (p.length >= MAX_CELL) return { warn: "Picture is cut off (an Excel cell holds at most 32,767 characters). Sign added without a picture. Use a smaller picture." };
+    var m = /^data:image\/(webp|png|jpeg);base64,([A-Za-z0-9+\/]+={0,2})$/.exec(p);
+    if (!m || m[2].length % 4 !== 0) return { warn: "Picture is not valid data:image text. Sign added without a picture." };
+    return { ok: p };
   }
 
   // existingKeys: Set of "code||name" in lower case. Code + name together are the key.
   function classifyCatalogue(rows, existingKeys) {
     var existing = existingKeys instanceof Set ? existingKeys : new Set(existingKeys);
-    var firstRow = {}, toAdd = [], skipped = [];
+    var firstRow = {}, toAdd = [], skipped = [], warnings = [];
     rows.forEach(function (r) {
       var why = [], key = (r.code || "").toLowerCase() + "||" + (r.name || "").toLowerCase();
       if (!r.code) why.push("Missing Code");
@@ -166,11 +177,14 @@
         else firstRow[key] = r.rowNo;
         if (existing.has(key)) why.push("Code + Name already exists (not overwritten)");
       }
-      if (r.photo_url && !/^https?:\/\//i.test(r.photo_url)) why.push("Photo link must start with http:// or https://");
-      if (why.length) skipped.push({ rowNo: r.rowNo, objectid: (r.code || "") + (r.name ? " / " + r.name : ""), reason: why.join("; ") });
-      else toAdd.push({ rowNo: r.rowNo, code: r.code, name: r.name, photo_url: r.photo_url || null });
+      var id = (r.code || "") + (r.name ? " / " + r.name : "");
+      if (why.length) { skipped.push({ rowNo: r.rowNo, objectid: id, reason: why.join("; ") }); return; }
+      var ph = checkPhoto(r.photo_data);
+      var rec = { rowNo: r.rowNo, code: r.code, name: r.name, photo_data: ph.ok || null, warning: ph.warn || null };
+      toAdd.push(rec);
+      if (ph.warn && r.photo_data !== undefined) warnings.push({ rowNo: r.rowNo, objectid: id, reason: ph.warn });
     });
-    return { toAdd: toAdd, skipped: skipped };
+    return { toAdd: toAdd, skipped: skipped, warnings: warnings };
   }
 
   var api = { parseWorkbook: parseWorkbook, classify: classify, parseCatalogue: parseCatalogue,
