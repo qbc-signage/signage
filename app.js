@@ -43,6 +43,7 @@
     view.appendChild(row("Team", ME.team || "-"));
     if (isOffice()) {
       view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
+      view.appendChild(btn("Photo test", function () { location.hash = "#phototest"; }, "grey"));
     } else {
       view.appendChild(h("p", { text: "Your work screens are coming in the next steps." }));
     }
@@ -160,12 +161,40 @@
     var a = h("a", { href: URL.createObjectURL(blob), download: "skipped_" + fileName.replace(/\.xlsx$/i, "") + ".csv" });
     document.body.appendChild(a); a.click(); a.remove();
   }
+  // ---------- photo test (Office / Head Manager) ----------
+  function showPhotoTest() {
+    clear();
+    if (!isOffice()) { view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); view.appendChild(backBtn()); return; }
+    var status = h("div", { class: "msg" }), img = h("img", { style: "max-width:100%;margin-top:12px" });
+    var file = h("input", { type: "file", accept: "image/*", capture: "environment" });
+    view.appendChild(h("p", { text: "Take or choose a photo. It is shrunk, saved to Google Drive, then read back." }));
+    view.appendChild(file);
+    view.appendChild(btn("Run photo test", async function () {
+      if (!file.files[0]) { status.className = "msg bad"; status.textContent = "Choose a photo first."; return; }
+      try {
+        status.className = "msg"; img.removeAttribute("src");
+        var t0 = Date.now();
+        status.textContent = "Shrinking...";
+        var blob = await Photos.compress(file.files[0]);
+        status.textContent = "Shrunk to " + Math.round(blob.size / 1024) + " KB. Uploading...";
+        var up = await Photos.uploadTest(db, blob, "test_" + Date.now() + ".jpg");
+        status.textContent = "Saved. Reading it back...";
+        img.src = await Photos.dataUrl(db, up.file_id);
+        status.className = "msg ok";
+        status.textContent = "Works. " + Math.round(blob.size / 1024) + " KB, " + ((Date.now() - t0) / 1000).toFixed(1) + " s in total.";
+      } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
+    }));
+    view.appendChild(status); view.appendChild(img); view.appendChild(backBtn());
+  }
+
   function backBtn() { return btn("Back", function () { location.hash = ""; }, "grey"); }
 
   // ---------- start ----------
   function route() {
     if (!ME) return;
-    if (location.hash === "#import") showImport(); else showHome();
+    if (location.hash === "#import") showImport();
+    else if (location.hash === "#phototest") showPhotoTest();
+    else showHome();
   }
   window.addEventListener("hashchange", route);
 
