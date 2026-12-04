@@ -80,16 +80,16 @@
       logId: function (r) { return r.objectid; }
     },
     catalogue: {
-      help: "Choose the sign catalogue Excel file (.xlsx) with columns Code, Name and Photo URL. Code + Name together must be unique. Existing signs are skipped, never overwritten.",
-      noun: "signs", idLabel: "Code / Name", table: "sign_catalogue",
+      help: "Choose the sign catalogue Excel file (.xlsx) with columns Ref ID, Name and Photo. Ref ID + Name together must be unique. Existing signs are skipped, never overwritten. A bad picture does not stop a sign: it is added without a picture and listed.",
+      noun: "signs", idLabel: "Ref ID / Name", table: "sign_catalogue",
       parse: function (buf) { return ImportLogic.parseCatalogue(ExcelJS, buf); },
       load: async function () {
         var rows = await fetchAllRows("sign_catalogue", "code,name", "code");
         return new Set(rows.map(function (x) { return (x.code || "").toLowerCase() + "||" + (x.name || "").toLowerCase(); }));
       },
       classify: function (rows, ctx) { return ImportLogic.classifyCatalogue(rows, ctx); },
-      note: function (parsed) { return parsed.hasPhoto ? null : "No photo column found. Signs will be added without photos."; },
-      toRecord: function (r) { return { code: r.code, name: r.name, photo_url: r.photo_url }; },
+      note: function (parsed) { return parsed.hasPhoto ? "The Photo URL column is ignored. Pictures come from the Photo column." : "No Photo column found. Signs will be added without pictures."; },
+      toRecord: function (r) { return { code: r.code, name: r.name, photo_data: r.photo_data }; },
       logId: function (r) { return "SIGN " + r.code; }
     }
   };
@@ -128,6 +128,10 @@
       out.appendChild(row("Will be skipped", String(c.skipped.length)));
       var n = cfg.note(parsed);
       if (n) out.appendChild(h("p", { text: n, class: "note" }));
+      if (c.warnings && c.warnings.length) {
+        out.appendChild(row("Added without picture", String(c.warnings.length)));
+        out.appendChild(skippedTable(c.warnings, cfg.idLabel));
+      }
       if (c.skipped.length) {
         out.appendChild(skippedTable(c.skipped, cfg.idLabel));
         out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, c.skipped, cfg.idLabel); }, "grey"));
@@ -155,7 +159,7 @@
         }
         var skipped = c.skipped.concat(failed);
         status.textContent = "Saving the import log...";
-        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: cfg.logId(r), result: "added", reason: null }; })
+        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: cfg.logId(r), result: "added", reason: r.warning || null }; })
           .concat(skipped.map(function (s) { return { file_name: fileName, row_no: s.rowNo, objectid: s.objectid || null, result: "skipped", reason: s.reason }; }));
         for (var k = 0; k < log.length; k += 500) {
           var lr = await db.from("import_log").insert(log.slice(k, k + 500));
@@ -164,6 +168,11 @@
         status.className = "msg ok"; status.textContent = "Done.";
         out.appendChild(row("Added", String(added.length)));
         out.appendChild(row("Skipped", String(skipped.length)));
+        var warned = added.filter(function (r) { return r.warning; });
+        if (warned.length) {
+          out.appendChild(row("Added without picture", String(warned.length)));
+          out.appendChild(skippedTable(warned.map(function (r) { return { rowNo: r.rowNo, objectid: cfg.logId(r).replace(/^SIGN /, ""), reason: r.warning }; }), cfg.idLabel));
+        }
         if (skipped.length) {
           out.appendChild(skippedTable(skipped, cfg.idLabel));
           out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, skipped, cfg.idLabel); }, "grey"));
