@@ -43,6 +43,7 @@
     view.appendChild(row("Team", ME.team || "-"));
     if (isOffice()) {
       view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
+      view.appendChild(btn("Import sign catalogue (Excel)", function () { location.hash = "#importsigns"; }));
       view.appendChild(btn("Photo test", function () { location.hash = "#phototest"; }, "grey"));
     } else {
       view.appendChild(h("p", { text: "Your work screens are coming in the next steps." }));
@@ -50,26 +51,57 @@
     view.appendChild(btn("Sign out", signOut, "grey"));
   }
 
-  // ---------- import ----------
-  async function fetchAllIds() {
-    var ids = new Set(), from = 0, size = 1000;
+  // ---------- import (generic: assets and sign catalogue) ----------
+  async function fetchAllRows(table, cols, orderCol) {
+    var all = [], from = 0, size = 1000;
     for (;;) {
-      var r = await db.from("assets").select("objectid").order("objectid").range(from, from + size - 1);
+      var r = await db.from(table).select(cols).order(orderCol).range(from, from + size - 1);
       if (r.error) throw r.error;
-      r.data.forEach(function (x) { ids.add(x.objectid); });
+      all = all.concat(r.data);
       if (r.data.length < size) break;
       from += size;
     }
-    return ids;
+    return all;
   }
 
-  function showImport() {
+  var IMPORTS = {
+    assets: {
+      help: "Choose the Excel file (.xlsx). Existing OBJECTIDs, unknown teams and later copies of a repeated OBJECTID are skipped. Nothing is overwritten.",
+      noun: "objects", idLabel: "OBJECTID", table: "assets",
+      parse: function (buf) { return ImportLogic.parseWorkbook(ExcelJS, buf); },
+      load: async function () {
+        var res = await Promise.all([fetchAllRows("assets", "objectid", "objectid"), db.from("teams").select("code,name,type,active")]);
+        if (res[1].error) throw res[1].error;
+        return { ids: new Set(res[0].map(function (x) { return x.objectid; })), teams: res[1].data };
+      },
+      classify: function (rows, ctx) { return ImportLogic.classify(rows, ctx.ids, ctx.teams); },
+      note: function (parsed) { return parsed.hasStatus ? "The Status column is ignored. New objects start as Registered." : null; },
+      toRecord: function (r) { return { objectid: r.objectid, sub_category: r.sub_category, defect_type: r.defect_type, pwa_eng_app: r.pwa_eng_app, zone: r.zone, lat: r.lat, lng: r.lng, team: r.team }; },
+      logId: function (r) { return r.objectid; }
+    },
+    catalogue: {
+      help: "Choose the sign catalogue Excel file (.xlsx) with columns Code, Name and Photo URL. Code + Name together must be unique. Existing signs are skipped, never overwritten.",
+      noun: "signs", idLabel: "Code / Name", table: "sign_catalogue",
+      parse: function (buf) { return ImportLogic.parseCatalogue(ExcelJS, buf); },
+      load: async function () {
+        var rows = await fetchAllRows("sign_catalogue", "code,name", "code");
+        return new Set(rows.map(function (x) { return (x.code || "").toLowerCase() + "||" + (x.name || "").toLowerCase(); }));
+      },
+      classify: function (rows, ctx) { return ImportLogic.classifyCatalogue(rows, ctx); },
+      note: function (parsed) { return parsed.hasPhoto ? null : "No photo column found. Signs will be added without photos."; },
+      toRecord: function (r) { return { code: r.code, name: r.name, photo_url: r.photo_url }; },
+      logId: function (r) { return "SIGN " + r.code; }
+    }
+  };
+
+  function showImport(kind) {
+    var cfg = IMPORTS[kind];
     clear();
     if (!isOffice()) { view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); view.appendChild(backBtn()); return; }
     var status = h("div", { class: "msg" });
     var out = h("div");
     var file = h("input", { type: "file", accept: ".xlsx" });
-    view.appendChild(h("p", { text: "Choose the Excel file (.xlsx). Existing OBJECTIDs, unknown teams and repeated IDs are skipped. Nothing is overwritten." }));
+    view.appendChild(h("p", { text: cfg.help }));
     view.appendChild(file);
     view.appendChild(btn("Check file", function () { check(); }));
     view.appendChild(status);
@@ -81,12 +113,10 @@
       if (!file.files[0]) { status.textContent = "Choose a file first."; status.className = "msg bad"; return; }
       try {
         status.className = "msg"; status.textContent = "Reading file...";
-        var parsed = await ImportLogic.parseWorkbook(ExcelJS, await file.files[0].arrayBuffer());
+        var parsed = await cfg.parse(await file.files[0].arrayBuffer());
         if (parsed.error) { status.className = "msg bad"; status.textContent = parsed.error; return; }
         status.textContent = "Checking against the database...";
-        var res = await Promise.all([fetchAllIds(), db.from("teams").select("code,name,type,active")]);
-        if (res[1].error) throw res[1].error;
-        var c = ImportLogic.classify(parsed.rows, res[0], res[1].data);
+        var c = cfg.classify(parsed.rows, await cfg.load());
         showPreview(file.files[0].name, parsed, c);
       } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
     }
@@ -96,16 +126,14 @@
       out.appendChild(row("Rows read", String(parsed.rows.length)));
       out.appendChild(row("Will be added", String(c.toAdd.length)));
       out.appendChild(row("Will be skipped", String(c.skipped.length)));
-      if (parsed.hasStatus) out.appendChild(h("p", { text: "The Status column is ignored. New objects start as Registered.", class: "note" }));
+      var n = cfg.note(parsed);
+      if (n) out.appendChild(h("p", { text: n, class: "note" }));
       if (c.skipped.length) {
-        out.appendChild(skippedTable(c.skipped));
-        out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, c.skipped); }, "grey"));
+        out.appendChild(skippedTable(c.skipped, cfg.idLabel));
+        out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, c.skipped, cfg.idLabel); }, "grey"));
       }
-      if (c.toAdd.length) {
-        out.appendChild(btn("Import " + c.toAdd.length + " objects", function () { runImport(fileName, c); }));
-      } else {
-        out.appendChild(h("p", { text: "Nothing to import.", class: "bad" }));
-      }
+      if (c.toAdd.length) out.appendChild(btn("Import " + c.toAdd.length + " " + cfg.noun, function () { runImport(fileName, c); }));
+      else out.appendChild(h("p", { text: "Nothing to import.", class: "bad" }));
     }
 
     async function runImport(fileName, c) {
@@ -115,48 +143,48 @@
         for (var i = 0; i < c.toAdd.length; i += 200) {
           var batch = c.toAdd.slice(i, i + 200);
           status.textContent = "Importing " + Math.min(i + 200, c.toAdd.length) + " of " + c.toAdd.length + "...";
-          var recs = batch.map(function (r) { return { objectid: r.objectid, sub_category: r.sub_category, defect_type: r.defect_type, pwa_eng_app: r.pwa_eng_app, zone: r.zone, lat: r.lat, lng: r.lng, team: r.team }; });
-          var ins = await db.from("assets").insert(recs);
+          var recs = batch.map(cfg.toRecord);
+          var ins = await db.from(cfg.table).insert(recs);
           if (!ins.error) { added = added.concat(batch); continue; }
-          // batch failed (e.g. someone added the same ID a moment ago): retry row by row
+          // batch failed (e.g. same item added a moment ago): retry row by row
           for (var j = 0; j < recs.length; j++) {
-            var one = await db.from("assets").insert(recs[j]);
-            if (one.error) failed.push({ rowNo: batch[j].rowNo, objectid: batch[j].objectid, reason: "Not added: " + one.error.message });
+            var one = await db.from(cfg.table).insert(recs[j]);
+            if (one.error) failed.push({ rowNo: batch[j].rowNo, objectid: cfg.logId(batch[j]), reason: "Not added: " + one.error.message });
             else added.push(batch[j]);
           }
         }
         var skipped = c.skipped.concat(failed);
         status.textContent = "Saving the import log...";
-        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: r.objectid, result: "added", reason: null }; })
+        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: cfg.logId(r), result: "added", reason: null }; })
           .concat(skipped.map(function (s) { return { file_name: fileName, row_no: s.rowNo, objectid: s.objectid || null, result: "skipped", reason: s.reason }; }));
         for (var k = 0; k < log.length; k += 500) {
           var lr = await db.from("import_log").insert(log.slice(k, k + 500));
-          if (lr.error) throw new Error("Objects were added but the log failed: " + lr.error.message);
+          if (lr.error) throw new Error("Items were added but the log failed: " + lr.error.message);
         }
         status.className = "msg ok"; status.textContent = "Done.";
         out.appendChild(row("Added", String(added.length)));
         out.appendChild(row("Skipped", String(skipped.length)));
         if (skipped.length) {
-          out.appendChild(skippedTable(skipped));
-          out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, skipped); }, "grey"));
+          out.appendChild(skippedTable(skipped, cfg.idLabel));
+          out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, skipped, cfg.idLabel); }, "grey"));
         }
       } catch (e) {
         status.className = "msg bad";
-        status.textContent = "Stopped: " + (e.message || e) + " (" + added.length + " objects were added before this error. Run Check file again to see what is left.)";
+        status.textContent = "Stopped: " + (e.message || e) + " (" + added.length + " items were added before this error. Run Check file again to see what is left.)";
       }
     }
   }
 
-  function skippedTable(list) {
-    var t = h("table"), head = h("tr", null, h("th", { text: "Row" }), h("th", { text: "OBJECTID" }), h("th", { text: "Reason" }));
+  function skippedTable(list, idLabel) {
+    var t = h("table"), head = h("tr", null, h("th", { text: "Row" }), h("th", { text: idLabel || "OBJECTID" }), h("th", { text: "Reason" }));
     t.appendChild(head);
     list.slice(0, 200).forEach(function (s) { t.appendChild(h("tr", null, h("td", { text: String(s.rowNo) }), h("td", { text: s.objectid }), h("td", { text: s.reason }))); });
     var wrap = h("div", { class: "scroll" }, t);
     if (list.length > 200) wrap.appendChild(h("p", { text: "Showing the first 200. Download the CSV for all.", class: "note" }));
     return wrap;
   }
-  function downloadSkipped(fileName, list) {
-    var lines = ["Row,OBJECTID,Reason"].concat(list.map(function (s) { return [s.rowNo, s.objectid, s.reason].map(csvCell).join(","); }));
+  function downloadSkipped(fileName, list, idLabel) {
+    var lines = ["Row," + csvCell(idLabel || "OBJECTID") + ",Reason"].concat(list.map(function (s) { return [s.rowNo, s.objectid, s.reason].map(csvCell).join(","); }));
     var blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv" });
     var a = h("a", { href: URL.createObjectURL(blob), download: "skipped_" + fileName.replace(/\.xlsx$/i, "") + ".csv" });
     document.body.appendChild(a); a.click(); a.remove();
@@ -192,7 +220,8 @@
   // ---------- start ----------
   function route() {
     if (!ME) return;
-    if (location.hash === "#import") showImport();
+    if (location.hash === "#import") showImport("assets");
+    else if (location.hash === "#importsigns") showImport("catalogue");
     else if (location.hash === "#phototest") showPhotoTest();
     else showHome();
   }
