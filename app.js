@@ -69,6 +69,8 @@
     watchOutbox(outbox);
     if (ME.role === "survey") view.appendChild(btn("To survey", function () { location.hash = "#survey"; }));
     if (isOffice()) {
+      view.appendChild(btn("Awaiting proposal", function () { location.hash = "#awaiting"; }));
+      view.appendChild(btn("Proposals", function () { location.hash = "#proposals"; }));
       view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
       view.appendChild(btn("Import sign catalogue (Excel)", function () { location.hash = "#importsigns"; }));
       view.appendChild(btn("Sign pictures (add / change)", function () { location.hash = "#signpics"; }, "grey"));
