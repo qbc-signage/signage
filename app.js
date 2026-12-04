@@ -1,0 +1,186 @@
+"use strict";
+(function () {
+  var CFG = window.APP_CONFIG;
+  var db = supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY);
+  var view = document.getElementById("view");
+  var ME = null; // { email, name, role, team }
+
+  // ---------- small helpers (text only, never innerHTML) ----------
+  function h(tag, attrs) {
+    var e = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === "text") e.textContent = attrs[k];
+      else if (k === "class") e.className = attrs[k];
+      else if (k.slice(0, 2) === "on") e[k] = attrs[k];
+      else e.setAttribute(k, attrs[k]);
+    });
+    for (var i = 2; i < arguments.length; i++) if (arguments[i]) e.appendChild(arguments[i]);
+    return e;
+  }
+  function clear() { view.replaceChildren(); }
+  function row(label, value) { return h("div", { class: "row" }, h("span", { text: label }), h("b", { text: value })); }
+  function btn(text, onclick, cls) { return h("button", { text: text, onclick: onclick, class: cls || "" }); }
+  function isOffice() { return ME && (ME.role === "office" || ME.role === "head_manager"); }
+  function csvCell(v) { var s = String(v == null ? "" : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
+
+  async function signOut() { await db.auth.signOut(); location.hash = ""; location.reload(); }
+
+  // ---------- login ----------
+  function showLogin() {
+    clear();
+    view.appendChild(h("p", { text: "Sign in with your Google account." }));
+    view.appendChild(btn("Sign in with Google", function () {
+      db.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+    }));
+  }
+
+  // ---------- home ----------
+  function showHome() {
+    clear();
+    view.appendChild(h("p", { text: "Signed in", class: "ok" }));
+    view.appendChild(row("Name", ME.name));
+    view.appendChild(row("Role", ME.role));
+    view.appendChild(row("Team", ME.team || "-"));
+    if (isOffice()) {
+      view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
+    } else {
+      view.appendChild(h("p", { text: "Your work screens are coming in the next steps." }));
+    }
+    view.appendChild(btn("Sign out", signOut, "grey"));
+  }
+
+  // ---------- import ----------
+  async function fetchAllIds() {
+    var ids = new Set(), from = 0, size = 1000;
+    for (;;) {
+      var r = await db.from("assets").select("objectid").order("objectid").range(from, from + size - 1);
+      if (r.error) throw r.error;
+      r.data.forEach(function (x) { ids.add(x.objectid); });
+      if (r.data.length < size) break;
+      from += size;
+    }
+    return ids;
+  }
+
+  function showImport() {
+    clear();
+    if (!isOffice()) { view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); view.appendChild(backBtn()); return; }
+    var status = h("div", { class: "msg" });
+    var out = h("div");
+    var file = h("input", { type: "file", accept: ".xlsx" });
+    view.appendChild(h("p", { text: "Choose the Excel file (.xlsx). Existing OBJECTIDs, unknown teams and repeated IDs are skipped. Nothing is overwritten." }));
+    view.appendChild(file);
+    view.appendChild(btn("Check file", function () { check(); }));
+    view.appendChild(status);
+    view.appendChild(out);
+    view.appendChild(backBtn());
+
+    async function check() {
+      out.replaceChildren(); status.textContent = "";
+      if (!file.files[0]) { status.textContent = "Choose a file first."; status.className = "msg bad"; return; }
+      try {
+        status.className = "msg"; status.textContent = "Reading file...";
+        var parsed = await ImportLogic.parseWorkbook(ExcelJS, await file.files[0].arrayBuffer());
+        if (parsed.error) { status.className = "msg bad"; status.textContent = parsed.error; return; }
+        status.textContent = "Checking against the database...";
+        var res = await Promise.all([fetchAllIds(), db.from("teams").select("code,name,type,active")]);
+        if (res[1].error) throw res[1].error;
+        var c = ImportLogic.classify(parsed.rows, res[0], res[1].data);
+        showPreview(file.files[0].name, parsed, c);
+      } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
+    }
+
+    function showPreview(fileName, parsed, c) {
+      out.replaceChildren(); status.textContent = "";
+      out.appendChild(row("Rows read", String(parsed.rows.length)));
+      out.appendChild(row("Will be added", String(c.toAdd.length)));
+      out.appendChild(row("Will be skipped", String(c.skipped.length)));
+      if (parsed.hasStatus) out.appendChild(h("p", { text: "The Status column is ignored. New objects start as Registered.", class: "note" }));
+      if (c.skipped.length) {
+        out.appendChild(skippedTable(c.skipped));
+        out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, c.skipped); }, "grey"));
+      }
+      if (c.toAdd.length) {
+        out.appendChild(btn("Import " + c.toAdd.length + " objects", function () { runImport(fileName, c); }));
+      } else {
+        out.appendChild(h("p", { text: "Nothing to import.", class: "bad" }));
+      }
+    }
+
+    async function runImport(fileName, c) {
+      out.replaceChildren(); status.className = "msg";
+      var added = [], failed = [];
+      try {
+        for (var i = 0; i < c.toAdd.length; i += 200) {
+          var batch = c.toAdd.slice(i, i + 200);
+          status.textContent = "Importing " + Math.min(i + 200, c.toAdd.length) + " of " + c.toAdd.length + "...";
+          var recs = batch.map(function (r) { return { objectid: r.objectid, sub_category: r.sub_category, defect_type: r.defect_type, pwa_eng_app: r.pwa_eng_app, zone: r.zone, lat: r.lat, lng: r.lng, team: r.team }; });
+          var ins = await db.from("assets").insert(recs);
+          if (!ins.error) { added = added.concat(batch); continue; }
+          // batch failed (e.g. someone added the same ID a moment ago): retry row by row
+          for (var j = 0; j < recs.length; j++) {
+            var one = await db.from("assets").insert(recs[j]);
+            if (one.error) failed.push({ rowNo: batch[j].rowNo, objectid: batch[j].objectid, reason: "Not added: " + one.error.message });
+            else added.push(batch[j]);
+          }
+        }
+        var skipped = c.skipped.concat(failed);
+        status.textContent = "Saving the import log...";
+        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: r.objectid, result: "added", reason: null }; })
+          .concat(skipped.map(function (s) { return { file_name: fileName, row_no: s.rowNo, objectid: s.objectid || null, result: "skipped", reason: s.reason }; }));
+        for (var k = 0; k < log.length; k += 500) {
+          var lr = await db.from("import_log").insert(log.slice(k, k + 500));
+          if (lr.error) throw new Error("Objects were added but the log failed: " + lr.error.message);
+        }
+        status.className = "msg ok"; status.textContent = "Done.";
+        out.appendChild(row("Added", String(added.length)));
+        out.appendChild(row("Skipped", String(skipped.length)));
+        if (skipped.length) {
+          out.appendChild(skippedTable(skipped));
+          out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, skipped); }, "grey"));
+        }
+      } catch (e) {
+        status.className = "msg bad";
+        status.textContent = "Stopped: " + (e.message || e) + " (" + added.length + " objects were added before this error. Run Check file again to see what is left.)";
+      }
+    }
+  }
+
+  function skippedTable(list) {
+    var t = h("table"), head = h("tr", null, h("th", { text: "Row" }), h("th", { text: "OBJECTID" }), h("th", { text: "Reason" }));
+    t.appendChild(head);
+    list.slice(0, 200).forEach(function (s) { t.appendChild(h("tr", null, h("td", { text: String(s.rowNo) }), h("td", { text: s.objectid }), h("td", { text: s.reason }))); });
+    var wrap = h("div", { class: "scroll" }, t);
+    if (list.length > 200) wrap.appendChild(h("p", { text: "Showing the first 200. Download the CSV for all.", class: "note" }));
+    return wrap;
+  }
+  function downloadSkipped(fileName, list) {
+    var lines = ["Row,OBJECTID,Reason"].concat(list.map(function (s) { return [s.rowNo, s.objectid, s.reason].map(csvCell).join(","); }));
+    var blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv" });
+    var a = h("a", { href: URL.createObjectURL(blob), download: "skipped_" + fileName.replace(/\.xlsx$/i, "") + ".csv" });
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  function backBtn() { return btn("Back", function () { location.hash = ""; }, "grey"); }
+
+  // ---------- start ----------
+  function route() {
+    if (!ME) return;
+    if (location.hash === "#import") showImport(); else showHome();
+  }
+  window.addEventListener("hashchange", route);
+
+  (async function () {
+    var s = await db.auth.getSession();
+    if (!s.data.session) { showLogin(); return; }
+    var email = (s.data.session.user.email || "").toLowerCase();
+    var r = await db.from("app_users").select("name, role, team, active").eq("email", email).maybeSingle();
+    clear();
+    if (r.error) { view.appendChild(h("p", { text: "Error: " + r.error.message, class: "bad" })); view.appendChild(btn("Sign out", signOut, "grey")); return; }
+    if (!r.data || !r.data.active) {
+      view.appendChild(h("p", { text: "No access for " + email + ". Ask the system owner to add or activate your email.", class: "bad" }));
+      view.appendChild(btn("Sign out", signOut, "grey")); return;
+    }
+    ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team };
+    route();
+  })();
+})();

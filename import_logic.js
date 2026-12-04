@@ -1,0 +1,108 @@
+/* Import logic for asset Excel files. Works in the browser and in Node (for tests). */
+(function (root) {
+  "use strict";
+
+  // Excel header (letters and numbers only, lower case) -> database field
+  var FIELD_BY_HEADER = {
+    objectid: "objectid", assetsubcategory: "sub_category", defecttype: "defect_type",
+    pwaengapp: "pwa_eng_app", zone: "zone", latitude: "lat", longitude: "lng",
+    team: "team", status: "status"
+  };
+  var REQUIRED = [["objectid", "OBJECTID"], ["zone", "Zone"], ["lat", "Latitude"],
+                  ["lng", "Longitude"], ["team", "Team"]];
+  var MAX_ROWS = 20000;
+
+  function norm(s) { return String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, ""); }
+
+  function cellValue(v) {
+    if (v === null || v === undefined) return "";
+    if (typeof v === "object") {
+      if (v instanceof Date) return v.toISOString();
+      if (v.result !== undefined) return cellValue(v.result);
+      if (Array.isArray(v.richText)) return v.richText.map(function (t) { return t.text; }).join("");
+      if (v.text !== undefined) return cellValue(v.text);
+      return "";
+    }
+    return v;
+  }
+  function text(v) { var c = cellValue(v); return c === "" ? "" : String(c).trim(); }
+  function toNumber(v) {
+    var c = cellValue(v);
+    if (typeof c === "number") return Number.isFinite(c) ? c : NaN;
+    var t = String(c).trim();
+    if (t === "") return null;
+    var n = Number(t);
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  // Read the first sheet of an .xlsx (ExcelJS library passed in).
+  async function parseWorkbook(ExcelJS, arrayBuffer) {
+    var wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(arrayBuffer);
+    var ws = wb.worksheets[0];
+    if (!ws) return { error: "The file has no sheet." };
+    if (ws.rowCount > MAX_ROWS + 1) return { error: "Too many rows (max " + MAX_ROWS + "). Split the file." };
+
+    var colOf = {};
+    ws.getRow(1).eachCell({ includeEmpty: false }, function (cell, colNumber) {
+      var f = FIELD_BY_HEADER[norm(cellValue(cell.value))];
+      if (f && !(f in colOf)) colOf[f] = colNumber;
+    });
+    var missing = REQUIRED.filter(function (r) { return !(r[0] in colOf); })
+                          .map(function (r) { return r[1]; });
+    if (missing.length) return { error: "Missing column(s) in row 1: " + missing.join(", ") };
+
+    var rows = [];
+    for (var r = 2; r <= ws.rowCount; r++) {
+      var row = ws.getRow(r), rec = { rowNo: r }, any = false;
+      Object.keys(colOf).forEach(function (f) {
+        var raw = row.getCell(colOf[f]).value;
+        rec[f] = (f === "lat" || f === "lng") ? raw : text(raw);
+        if (cellValue(raw) !== "" && String(cellValue(raw)).trim() !== "") any = true;
+      });
+      if (any) rows.push(rec);
+    }
+    return { rows: rows, sheetName: ws.name, hasStatus: "status" in colOf };
+  }
+
+  // Decide which rows can be added. NEVER overwrites. Every skipped row gets a reason.
+  function classify(rows, existingIds, teams) {
+    var existing = existingIds instanceof Set ? existingIds : new Set(existingIds);
+    var teamBy = {};
+    teams.forEach(function (t) { teamBy[norm(t.code)] = t; teamBy[norm(t.name)] = t; });
+
+    var count = {};
+    rows.forEach(function (r) { if (r.objectid) count[r.objectid] = (count[r.objectid] || 0) + 1; });
+
+    var toAdd = [], skipped = [];
+    rows.forEach(function (r) {
+      var why = [];
+      if (!r.objectid) why.push("Missing OBJECTID");
+      else {
+        if (count[r.objectid] > 1) why.push("OBJECTID repeated in file (" + count[r.objectid] + " times)");
+        if (existing.has(r.objectid)) why.push("OBJECTID already exists (not overwritten)");
+      }
+      var team = teamBy[norm(r.team)];
+      if (!r.team) why.push("Missing Team");
+      else if (!team) why.push('Unknown team "' + r.team + '"');
+      else if (team.type !== "survey") why.push('Team "' + team.code + '" is not a survey team');
+      else if (team.active === false) why.push('Team "' + team.code + '" is not active');
+      if (!r.zone) why.push("Missing Zone");
+      var lat = toNumber(r.lat), lng = toNumber(r.lng);
+      if (lat === null || Number.isNaN(lat) || lat < -90 || lat > 90) why.push("Bad Latitude");
+      if (lng === null || Number.isNaN(lng) || lng < -180 || lng > 180) why.push("Bad Longitude");
+
+      if (why.length) skipped.push({ rowNo: r.rowNo, objectid: r.objectid || "", reason: why.join("; ") });
+      else toAdd.push({
+        rowNo: r.rowNo, objectid: r.objectid,
+        sub_category: r.sub_category || null, defect_type: r.defect_type || null,
+        pwa_eng_app: r.pwa_eng_app || null, zone: r.zone, lat: lat, lng: lng, team: team.code
+      });
+    });
+    return { toAdd: toAdd, skipped: skipped };
+  }
+
+  var api = { parseWorkbook: parseWorkbook, classify: classify, norm: norm };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.ImportLogic = api;
+})(typeof window !== "undefined" ? window : globalThis);
