@@ -31,6 +31,16 @@
     }
     return all;
   }
+  // the survey's "Full sign" photo is the defect photo (earliest one if several)
+  async function fullSignMap(objectids) {
+    var m = {}, best = {};
+    for (var c of chunks(objectids, 150)) {
+      var r = await db.from("photos").select("id,objectid,taken_at").eq("owner_type", "survey").eq("category", "survey_full_sign").in("objectid", c);
+      if (r.error) throw r.error;
+      r.data.forEach(function (x) { if (!(x.objectid in best) || String(x.taken_at) < best[x.objectid]) { best[x.objectid] = String(x.taken_at); m[x.objectid] = x.id; } });
+    }
+    return m;
+  }
   async function loadWork() {
     var r = await db.from("dropdown_options").select("value,sort_order").eq("list_name", "proposal.proposed_work").eq("active", true).order("sort_order");
     return (r.data || []).map(function (x) { return x.value; });
@@ -107,10 +117,11 @@
         var sid = surveys.map(function (s) { return s.id; });
         for (var c2 of chunks(sid, 150)) { var r2 = await db.from("survey_signs").select("survey_id,slot_no,sign_id").in("survey_id", c2); if (r2.error) throw r2.error; sSigns = sSigns.concat(r2.data); }
         var sByObj = {}; surveys.forEach(function (s) { sByObj[s.objectid] = s; });
+        var fsMap = await fullSignMap(ids);
         var step = 0;
         for (var batchSel of chunks(sel, 100)) {
           step += batchSel.length; status.textContent = "Creating " + step + " of " + sel.length + "...";
-          var rows = batchSel.map(function (a) { var sv = sByObj[a.objectid]; return { objectid: a.objectid, zone: a.zone || "-", batch: batch, proposed_work: workSel.value || null, inspection_date: sv ? sv.inspection_date : null }; });
+          var rows = batchSel.map(function (a) { var sv = sByObj[a.objectid]; return { objectid: a.objectid, zone: a.zone || "-", batch: batch, proposed_work: workSel.value || null, inspection_date: sv ? sv.inspection_date : null, defect_photo_id: fsMap[a.objectid] || null }; });
           var ins = await db.from("proposals").insert(rows).select("id,objectid");
           var created = ins.data || [];
           if (ins.error) {   // retry row by row so one bad row does not stop the others
@@ -229,7 +240,9 @@
     }
     A.view.appendChild(stSel); A.view.appendChild(zSel); A.view.appendChild(bSel); A.view.appendChild(search);
     A.view.appendChild(h("label", null, selAll, h("span", { text: " Select all shown" })));
-    A.view.appendChild(list); A.view.appendChild(bulk); A.view.appendChild(out); A.view.appendChild(A.backBtn());
+    A.view.appendChild(list); A.view.appendChild(bulk); A.view.appendChild(out);
+    if (A.exportCard) A.view.appendChild(A.exportCard(rows));
+    A.view.appendChild(A.backBtn());
     render();
   }
 
@@ -254,6 +267,12 @@
       survey = rest[3].data; versions = rest[4].data || []; teams = rest[5].data || [];
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(h("p", null, A.btn("Back", function () { location.hash = "#proposals"; }, "grey"))); return; }
     status.textContent = "";
+    if (!p.defect_photo_id) {   // automatic: the survey's Full sign photo
+      try {
+        var fm = await fullSignMap([p.objectid]);
+        if (fm[p.objectid]) { var au = await db.from("proposals").update({ defect_photo_id: fm[p.objectid] }).eq("id", id); if (!au.error) p.defect_photo_id = fm[p.objectid]; }
+      } catch (e) { /* the editor still works without it */ }
+    }
     var isHM = A.getMe().role === "head_manager";
 
     A.view.appendChild(h("h2", { text: "Proposal " + p.objectid }));
@@ -375,7 +394,7 @@
       sv.appendChild(A.row("Inspected", survey.inspection_date || "-"));
     }
     var photoBox = h("div", { class: "thumbs" }), photoNote = h("div", { class: "note" });
-    var defectLine = h("div", { class: "note", text: p.defect_photo_id ? "Defect photo is set." : "No defect photo chosen yet." });
+    var defectLine = h("div", { class: "note", text: p.defect_photo_id ? "Defect photo is set (the survey Full sign photo, unless you chose another)." : "No defect photo yet (the survey has no Full sign photo)." });
     sv.appendChild(A.btn("Full survey details + all photos", function () { location.hash = "#surveydetail/" + encodeURIComponent(p.objectid); }, "small grey"));
     sv.appendChild(defectLine);
     sv.appendChild(A.btn("Show survey photos (choose defect photo)", async function () {
