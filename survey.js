@@ -138,7 +138,7 @@
     }
     search.oninput = function () { shown = 100; renderList(); };
     renderList();
-    getPosition().then(function (fix) { if (fix) renderList(); });
+    if (me.role === "survey") getPosition().then(function (fix) { if (fix) renderList(); });
   }
 
   // ---------------------------------------------------------------- FORM
@@ -187,11 +187,15 @@
       A.row("Defect type", asset.defect_type || "-"), A.row("PWA Eng. App.", asset.pwa_eng_app || "-")));
 
     // ---- location
-    var locLine = h("div", { class: "note", text: "Location: finding..." });
+    // survey teams (phone) must give a location; Office entering a survey on a PC does not
+    var needLoc = A.getMe().role === "survey";
+    var locLine = h("div", { class: "note", text: needLoc ? "Location: finding..." : "Location is not required for Office." });
     function showFix(fix) { locLine.className = fix ? "note ok" : "note bad"; locLine.textContent = fix ? "Location OK (accuracy " + Math.round(fix.acc) + " m)" : "Location not found. Turn on location, then tap Try again."; }
     A.view.appendChild(locLine);
-    A.view.appendChild(A.btn("Try location again", function () { locLine.textContent = "Location: finding..."; getPosition().then(showFix); }, "grey"));
-    getPosition().then(showFix);
+    if (needLoc) {
+      A.view.appendChild(A.btn("Try location again", function () { locLine.textContent = "Location: finding..."; getPosition().then(showFix); }, "grey"));
+      getPosition().then(showFix);
+    }
 
     // ---- saving (survey-level fields + per-sign fields)
     var fields = {};            // survey-level: key -> getter
@@ -386,12 +390,15 @@
         var p = await refreshPhotoUi(), miss = missingList(p);
         if (miss.length) { msg.className = "msg bad"; msg.textContent = "Not ready: " + miss.join(" "); return; }
         if (p.total) { msg.className = "msg bad"; msg.textContent = "Wait: " + p.total + " photo(s) are still uploading."; return; }
-        msg.textContent = "Getting your location...";
-        var fix = await getPosition() || lastFix;
-        if (!fix) { msg.className = "msg bad"; msg.textContent = "Location not found. Turn on location and try again."; return; }
+        var fix = null;
+        if (needLoc) {
+          msg.textContent = "Getting your location...";
+          fix = await getPosition() || lastFix;
+          if (!fix) { msg.className = "msg bad"; msg.textContent = "Location not found. Turn on location and try again."; return; }
+        }
         clearTimeout(timer);
         if (!(await save())) { msg.className = "msg bad"; msg.textContent = "Could not save your entries. " + saveStatus.textContent; return; }
-        var r = await db.from("surveys").update({ status: "submitted", submit_lat: fix.lat, submit_lng: fix.lng }).eq("id", survey.id);
+        var r = await db.from("surveys").update({ status: "submitted", submit_lat: fix ? fix.lat : null, submit_lng: fix ? fix.lng : null }).eq("id", survey.id);
         if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
         location.hash = "#survey";
       }));
