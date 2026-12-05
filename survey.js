@@ -3,17 +3,6 @@
   "use strict";
   var A = root.App, h = A.h, db = A.db;
 
-  var PARTS = [
-    { title: "Sign face", cond: "face_condition", cat: "survey_face" },
-    { title: "Back of sign", cond: "back_condition", cat: "survey_back" },
-    { title: "Post", cond: "post_condition", cat: "survey_post" },
-    { title: "Base plate", cond: "base_plate_condition", cat: "survey_base_plate" },
-    { title: "Anchor bolts", cond: "anchor_bolt_condition", cat: "survey_anchor_bolts" },
-    { title: "Foundation", cond: "foundation_condition", cat: "survey_foundation" }
-  ];
-  var SIZES = [["sign_size", "Sign size"], ["post_height", "Post height"], ["base_plate_size", "Base plate size"],
-               ["anchor_bolt_size", "Anchor bolt size"], ["foundation_size", "Foundation size"]];
-  var OTHERS = [["fixing_type", "Fixing type"], ["cap", "Cap"], ["back_clip", "Back clip"], ["grouting", "Grouting"]];
 
   var lastFix = null; // { lat, lng, acc }
   var unsubForm = null;
@@ -171,7 +160,6 @@
       if (s.error) throw s.error;
       survey = s.data;
       if (!survey) {
-        var me = A.getMe();
         var ins = await db.from("surveys").insert({ id: PhotoQueue.uuid(), objectid: objectid, team: asset.team, inspection_date: new Date().toISOString().slice(0, 10) }).select().single();
         if (ins.error) {
           s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
@@ -180,13 +168,13 @@
         } else survey = ins.data;
       }
       var rest = await Promise.all([
-        db.from("survey_signs").select("slot_no,sign_id").eq("survey_id", survey.id),
-        db.from("photos").select("category").eq("owner_id", survey.id),
-        db.from("photo_rules").select("category,label,min_count").eq("owner_type", "survey"),
+        db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id),
+        db.from("photos").select("category,sign_no").eq("owner_id", survey.id),
+        db.from("photo_rules").select("category,label,min_count,per").eq("owner_type", "survey"),
         loadOptions(), Signs.load(db, false)
       ]);
       signsRows = rest[0].data || [];
-      (rest[1].data || []).forEach(function (p) { counts[p.category] = (counts[p.category] || 0) + 1; });
+      (rest[1].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       (rest[2].data || []).forEach(function (r) { rules[r.category] = r; });
       options = rest[3]; catalogue = rest[4]; catById = Signs.byId(catalogue);
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backToList()); return; }
@@ -201,143 +189,209 @@
     // ---- location
     var locLine = h("div", { class: "note", text: "Location: finding..." });
     function showFix(fix) { locLine.className = fix ? "note ok" : "note bad"; locLine.textContent = fix ? "Location OK (accuracy " + Math.round(fix.acc) + " m)" : "Location not found. Turn on location, then tap Try again."; }
-    var fixBtn = A.btn("Try location again", function () { locLine.textContent = "Location: finding..."; getPosition().then(showFix); }, "grey");
-    A.view.appendChild(locLine); A.view.appendChild(fixBtn);
+    A.view.appendChild(locLine);
+    A.view.appendChild(A.btn("Try location again", function () { locLine.textContent = "Location: finding..."; getPosition().then(showFix); }, "grey"));
     getPosition().then(showFix);
 
-    var fields = {}; // key -> function returning value
-    var saveStatus = h("div", { class: "note" });
-    var timer = null, saving = false;
+    // ---- saving (survey-level fields + per-sign fields)
+    var fields = {};            // survey-level: key -> getter
+    var signVals = {};          // per sign: slot -> { key: value }
+    var saveStatus = h("div", { class: "note" }), timer = null, saving = false;
+    var SIGN_KEYS = ["face_condition", "back_condition", "sign_size", "back_clip"];
+    signsRows.forEach(function (r) { signVals[r.slot_no] = { face_condition: r.face_condition, back_condition: r.back_condition, sign_size: r.sign_size, back_clip: r.back_clip }; });
+    var slots = {}; signsRows.forEach(function (r) { slots[r.slot_no] = r.sign_id; });
 
-    function makeField(key, label, value, listName) {
-      var opts = options[listName];
-      var input;
+    function inputFor(listName, value, onChange) {
+      var opts = options[listName], input;
       if (opts && opts.length) {
-        input = h("select");
-        input.appendChild(h("option", { value: "", text: "-- choose --" }));
+        input = h("select"); input.appendChild(h("option", { value: "", text: "-- choose --" }));
         var vals = opts.slice(); if (value && vals.indexOf(value) < 0) vals.push(value);
         vals.forEach(function (v) { var o = h("option", { value: v, text: v }); if (v === value) o.selected = true; input.appendChild(o); });
       } else { input = h("input", { type: "text" }); input.value = value || ""; }
       if (readOnly) input.disabled = true;
-      input.onchange = input.oninput = queueSave;
-      fields[key] = function () { return input.value.trim() === "" ? null : input.value.trim(); };
-      return h("label", { class: "fld" }, h("span", { text: label }), input);
+      input.onchange = input.oninput = function () { onChange(input.value.trim() === "" ? null : input.value.trim()); };
+      return input;
+    }
+    function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
+    function surveyField(key, label, listName) {
+      var cur = survey[key] || null;
+      fields[key] = function () { return cur; };
+      return fld(label, inputFor(listName, cur, function (v) { cur = v; queueSave(); }));
+    }
+    function signField(n, key, label) {
+      var vals = signVals[n] = signVals[n] || {};
+      return fld(label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); }));
     }
     function collect() { var o = {}; Object.keys(fields).forEach(function (k) { o[k] = fields[k](); }); return o; }
-    function queueSave() { if (readOnly) return; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
+    function queueSave() { if (readOnly) return; saveStatus.className = "note"; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
     async function save() {
-      if (saving) { timer = setTimeout(save, 800); return; }
-      saving = true; saveStatus.textContent = "Saving...";
+      if (saving) { timer = setTimeout(save, 800); return true; }
+      saving = true; saveStatus.className = "note"; saveStatus.textContent = "Saving...";
       var r = await db.from("surveys").update(collect()).eq("id", survey.id);
+      if (!r.error) {
+        for (var n = 1; n <= 3 && !r.error; n++) {
+          if (!slots[n]) continue;
+          var patch = {}; SIGN_KEYS.forEach(function (k) { patch[k] = (signVals[n] || {})[k] || null; });
+          r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("slot_no", n);
+        }
+      }
       saving = false;
       if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not saved: " + r.error.message; return false; }
       saveStatus.className = "note ok"; saveStatus.textContent = "Saved"; return true;
     }
 
-    // ---- signs
-    var slotBox = h("div"), slots = {};
-    signsRows.forEach(function (r) { slots[r.slot_no] = r.sign_id; });
-    function renderSlots() {
-      slotBox.replaceChildren();
-      [1, 2, 3].forEach(function (n) {
-        var s = slots[n] ? catById[slots[n]] : null;
-        var line = h("div", { class: "pick" }, s ? Signs.thumb(s, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-          h("div", null, h("b", { text: "Sign " + n }), h("div", { text: s ? s.code + " - " + s.name : "not picked" })));
-        if (!readOnly) {
-          var b = h("button", { text: s ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
-            var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: n, sign_id: sign.id }, { onConflict: "survey_id,slot_no" });
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
-            slots[n] = sign.id; renderSlots();
-          }); } });
-          line.appendChild(b);
-          if (s) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
-            var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", n);
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
-            delete slots[n]; renderSlots(); } }));
-        }
-        slotBox.appendChild(line);
-      });
-    }
-    A.view.appendChild(h("h3", { text: "Signs at this location (up to 3)" }));
-    A.view.appendChild(slotBox); renderSlots();
-
-    // ---- parts with photos
+    // ---- photos (saved on the phone first, uploaded in the background)
     var photoUi = {}, localThumbs = {};
     function minFor(cat) { return rules[cat] ? rules[cat].min_count : 1; }
-    async function pendingByCat() {
+    function key(cat, n) { return cat + "|" + (n || 0); }
+    var queueNote = h("div", { class: "note" });
+    async function pendingMap() {
       var items = await PhotoQueue.all(), m = { total: 0, stuck: 0 };
-      items.forEach(function (it) { if (it.meta.ownerId === survey.id) { m[it.meta.category] = (m[it.meta.category] || 0) + 1; m.total++; if (it.status === "stuck") m.stuck++; } });
+      items.forEach(function (it) {
+        if (it.meta.ownerId !== survey.id) return;
+        var k = key(it.meta.category, it.meta.signNo); m[k] = (m[k] || 0) + 1; m.total++; if (it.status === "stuck") m.stuck++;
+      });
       return m;
     }
     async function refreshPhotoUi() {
-      var p = await pendingByCat();
-      PARTS.forEach(function (part) {
-        var done = counts[part.cat] || 0, wait = p[part.cat] || 0, min = minFor(part.cat), ui = photoUi[part.cat];
-        if (!ui) return;
-        ui.text.className = (done + wait >= min) ? "note ok" : "note bad";
-        ui.text.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + " (need " + min + ")";
+      var p = await pendingMap();
+      Object.keys(photoUi).forEach(function (k) {
+        var cat = k.split("|")[0], done = counts[k] || 0, wait = p[k] || 0, min = minFor(cat), ui = photoUi[k];
+        ui.className = (done + wait >= min) ? "note ok" : "note bad";
+        ui.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + " (need " + min + ")";
       });
       queueNote.textContent = p.total ? p.total + " photo(s) waiting to upload" + (p.stuck ? " - " + p.stuck + " failed, open Home to retry" : "") + ". Keep this app open until it reaches 0." : "";
       return p;
     }
-    var queueNote = h("div", { class: "note" });
-    A.view.appendChild(h("h3", { text: "Condition and photos" }));
-    PARTS.forEach(function (part) {
-      var thumbs = h("div", { class: "thumbs" });
-      var text = h("div", { class: "note" });
+    function photoControl(cat, n, label) {
+      var k = key(cat, n), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
+      (localThumbs[k] || []).forEach(function (u) { thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" })); });
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
         try {
           var blob = await Photos.compress(f);
-          await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: part.cat,
+          await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null,
             lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
-          thumbs.appendChild(h("img", { src: URL.createObjectURL(blob), class: "thumb", style: "width:64px" }));
+          var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push(u);
+          thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" }));
           refreshPhotoUi();
         } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = "Photo failed: " + (e.message || e); }
       };
-      photoUi[part.cat] = { text: text };
-      var cam = h("button", { text: "Take photo", class: "small", onclick: function () { file.click(); } });
+      photoUi[k] = text;
+      var cam = h("button", { text: "Take photo: " + label, class: "small", onclick: function () { file.click(); } });
       if (readOnly) cam.disabled = true;
+      return h("div", null, cam, file, text, thumbs);
+    }
+
+    // ---- 1. FULL SIGN photo comes first (it becomes the defect photo in the proposal)
+    A.view.appendChild(h("h3", { text: "1. Full sign photo" }));
+    A.view.appendChild(h("div", { class: "card2" }, h("p", { class: "note", text: "Take one photo that shows the whole sign. It is used as the defect photo in the proposal." }),
+      photoControl("survey_full_sign", 0, "Full sign")));
+
+    // ---- 2. signs (up to 3); each picked sign gets its own sign-face section
+    A.view.appendChild(h("h3", { text: "2. Signs at this location (up to 3)" }));
+    var slotBox = h("div"), signSections = h("div");
+    function renderSlots() {
+      slotBox.replaceChildren();
+      [1, 2, 3].forEach(function (n) {
+        var sg = slots[n] ? catById[slots[n]] : null;
+        var line = h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
+          h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" })));
+        if (!readOnly) {
+          line.appendChild(h("button", { text: sg ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
+            var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: n, sign_id: sign.id }, { onConflict: "survey_id,slot_no" });
+            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
+            slots[n] = sign.id; renderSlots(); renderSignSections(); refreshPhotoUi();
+          }); } }));
+          if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
+            if (!confirm("Remove sign " + n + " and its details? Photos already taken stay saved.")) return;
+            var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", n);
+            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
+            delete slots[n]; delete signVals[n]; renderSlots(); renderSignSections(); refreshPhotoUi(); } }));
+        }
+        slotBox.appendChild(line);
+      });
+    }
+    function renderSignSections() {
+      signSections.replaceChildren();
+      Object.keys(photoUi).forEach(function (k) { if (/^survey_(face|back)\|/.test(k)) delete photoUi[k]; });
+      [1, 2, 3].forEach(function (n) {
+        if (!slots[n]) return;
+        var sg = catById[slots[n]];
+        signSections.appendChild(h("div", { class: "card2" },
+          h("b", { text: "Sign " + n + (sg ? ": " + sg.code : "") + " - sign face" }),
+          signField(n, "face_condition", "Sign face condition"),
+          signField(n, "sign_size", "Sign size"),
+          signField(n, "back_condition", "Back of sign condition"),
+          signField(n, "back_clip", "Back clip"),
+          photoControl("survey_face", n, "sign face"),
+          photoControl("survey_back", n, "back of sign")));
+      });
+      if (!Object.keys(slots).length) signSections.appendChild(h("p", { class: "note", text: "Pick a sign above. Each sign then gets its own condition, size and photos." }));
+    }
+    A.view.appendChild(slotBox); A.view.appendChild(signSections);
+    renderSlots(); renderSignSections();
+
+    // ---- 3. one shared set for the whole OBJECTID
+    A.view.appendChild(h("h3", { text: "3. Post, base plate, anchor bolts, foundation (one set for all signs)" }));
+    var SHARED = [
+      { title: "Post", cond: "post_condition", cat: "survey_post", size: ["post_height", "Post height"] },
+      { title: "Base plate", cond: "base_plate_condition", cat: "survey_base_plate", size: ["base_plate_size", "Base plate size"] },
+      { title: "Anchor bolts", cond: "anchor_bolt_condition", cat: "survey_anchor_bolts", size: ["anchor_bolt_size", "Anchor bolt size"] },
+      { title: "Foundation", cond: "foundation_condition", cat: "survey_foundation", size: ["foundation_size", "Foundation size"] }
+    ];
+    SHARED.forEach(function (part) {
       A.view.appendChild(h("div", { class: "card2" }, h("b", { text: part.title }),
-        makeField(part.cond, "Condition", survey[part.cond], "survey." + part.cond), cam, file, text, thumbs));
+        surveyField(part.cond, "Condition", "survey." + part.cond),
+        surveyField(part.size[0], part.size[1], "survey." + part.size[0]),
+        photoControl(part.cat, 0, part.title.toLowerCase())));
     });
     A.view.appendChild(queueNote);
     unsubForm = PhotoQueue.onChange(function () {
-      // photos that finished uploading move from "waiting" to "saved"
-      db.from("photos").select("category").eq("owner_id", survey.id).then(function (r) {
-        if (r.data) { counts = {}; r.data.forEach(function (p) { counts[p.category] = (counts[p.category] || 0) + 1; }); }
+      db.from("photos").select("category,sign_no").eq("owner_id", survey.id).then(function (r) {
+        if (r.data) { counts = {}; r.data.forEach(function (p) { var k = key(p.category, p.sign_no); counts[k] = (counts[k] || 0) + 1; }); }
         refreshPhotoUi();
       });
     });
     refreshPhotoUi();
 
-    // ---- sizes, other, remarks, date
-    A.view.appendChild(h("h3", { text: "Sizes" }));
-    SIZES.forEach(function (x) { A.view.appendChild(makeField(x[0], x[1], survey[x[0]], "survey." + x[0])); });
-    A.view.appendChild(h("h3", { text: "Other details" }));
-    OTHERS.forEach(function (x) { A.view.appendChild(makeField(x[0], x[1], survey[x[0]], "survey." + x[0])); });
+    // ---- 4. other details
+    A.view.appendChild(h("h3", { text: "4. Other details" }));
+    [["fixing_type", "Fixing type"], ["cap", "Cap"], ["grouting", "Grouting"]].forEach(function (x) { A.view.appendChild(surveyField(x[0], x[1], "survey." + x[0])); });
     var rem = h("textarea", { rows: "3", class: "full" }); rem.value = survey.remarks || ""; if (readOnly) rem.disabled = true;
     rem.oninput = queueSave; fields.remarks = function () { return rem.value.trim() === "" ? null : rem.value.trim(); };
-    A.view.appendChild(h("label", { class: "fld" }, h("span", { text: "Remarks" }), rem));
+    A.view.appendChild(fld("Remarks", rem));
     var dateIn = h("input", { type: "date" }); dateIn.value = survey.inspection_date || ""; if (readOnly) dateIn.disabled = true;
     dateIn.onchange = queueSave; fields.inspection_date = function () { return dateIn.value || null; };
-    A.view.appendChild(h("label", { class: "fld" }, h("span", { text: "Inspection date" }), dateIn));
+    A.view.appendChild(fld("Inspection date", dateIn));
 
     A.view.appendChild(saveStatus);
     var msg = h("div", { class: "msg" });
+    // what is still missing (counts photos already saved + waiting on the phone)
+    function missingList(p) {
+      var miss = [];
+      if (!Object.keys(slots).length) miss.push("Pick at least one sign.");
+      Object.keys(rules).forEach(function (cat) {
+        var r = rules[cat];
+        if (r.per === "job") { if ((counts[key(cat, 0)] || 0) + (p[key(cat, 0)] || 0) < r.min_count) miss.push("Photo: " + r.label + "."); }
+        else Object.keys(slots).forEach(function (n) { if ((counts[key(cat, n)] || 0) + (p[key(cat, n)] || 0) < r.min_count) miss.push("Sign " + n + " photo: " + r.label + "."); });
+      });
+      return miss;
+    }
     if (!readOnly) {
       A.view.appendChild(A.btn("Save", function () { clearTimeout(timer); save(); }, "grey"));
       A.view.appendChild(A.btn("Submit survey", async function () {
         msg.className = "msg"; msg.textContent = "Checking...";
-        var p = await refreshPhotoUi();
+        var p = await refreshPhotoUi(), miss = missingList(p);
+        if (miss.length) { msg.className = "msg bad"; msg.textContent = "Not ready: " + miss.join(" "); return; }
         if (p.total) { msg.className = "msg bad"; msg.textContent = "Wait: " + p.total + " photo(s) are still uploading."; return; }
         msg.textContent = "Getting your location...";
         var fix = await getPosition() || lastFix;
         if (!fix) { msg.className = "msg bad"; msg.textContent = "Location not found. Turn on location and try again."; return; }
         clearTimeout(timer);
-        var upd = collect(); upd.status = "submitted"; upd.submit_lat = fix.lat; upd.submit_lng = fix.lng;
-        var r = await db.from("surveys").update(upd).eq("id", survey.id);
+        if (!(await save())) { msg.className = "msg bad"; msg.textContent = "Could not save your entries. " + saveStatus.textContent; return; }
+        var r = await db.from("surveys").update({ status: "submitted", submit_lat: fix.lat, submit_lng: fix.lng }).eq("id", survey.id);
         if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
         location.hash = "#survey";
       }));
