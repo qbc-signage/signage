@@ -4,17 +4,13 @@
   "use strict";
   var A = root.App, h = A.h, db = A.db;
 
-  var PARTS = [
-    { title: "Sign face", cond: "face_condition", cat: "survey_face" },
-    { title: "Back of sign", cond: "back_condition", cat: "survey_back" },
-    { title: "Post", cond: "post_condition", cat: "survey_post" },
-    { title: "Base plate", cond: "base_plate_condition", cat: "survey_base_plate" },
-    { title: "Anchor bolts", cond: "anchor_bolt_condition", cat: "survey_anchor_bolts" },
-    { title: "Foundation", cond: "foundation_condition", cat: "survey_foundation" }
+  var SHARED = [
+    { title: "Post", cond: "post_condition", cat: "survey_post", size: ["post_height", "Post height"] },
+    { title: "Base plate", cond: "base_plate_condition", cat: "survey_base_plate", size: ["base_plate_size", "Base plate size"] },
+    { title: "Anchor bolts", cond: "anchor_bolt_condition", cat: "survey_anchor_bolts", size: ["anchor_bolt_size", "Anchor bolt size"] },
+    { title: "Foundation", cond: "foundation_condition", cat: "survey_foundation", size: ["foundation_size", "Foundation size"] }
   ];
-  var DETAILS = [["sign_size", "Sign size"], ["post_height", "Post height"], ["base_plate_size", "Base plate size"],
-                 ["anchor_bolt_size", "Anchor bolt size"], ["foundation_size", "Foundation size"],
-                 ["fixing_type", "Fixing type"], ["cap", "Cap"], ["back_clip", "Back clip"], ["grouting", "Grouting"]];
+  var OTHER = [["fixing_type", "Fixing type"], ["cap", "Cap"], ["grouting", "Grouting"]];
   var urlCache = {};
 
   function dist(a, b) {
@@ -71,7 +67,7 @@
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
       if (s.error) throw s.error; survey = s.data;
       var rest = await Promise.all([
-        survey ? db.from("survey_signs").select("slot_no,sign_id").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
+        survey ? db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
         db.from("photos").select("id,category,drive_file_id,taken_at,lat,lng,uploaded_by").eq("owner_type", "survey").eq("objectid", objectid),
         db.from("proposals").select("id,cm_no,batch,status").eq("objectid", objectid),
         Signs.load(db, false),
@@ -80,6 +76,8 @@
       catById = Signs.byId(rest[3]); work = (rest[4].data || []).map(function (x) { return x.value; });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backBtn()); return; }
     status.textContent = "";
+    var slots = {}, signVals = {};
+    sRows.forEach(function (r) { slots[r.slot_no] = catById[r.sign_id]; signVals[r.slot_no] = r; });
 
     // ---- object + survey facts
     var card = h("div", { class: "card2" });
@@ -96,19 +94,14 @@
     A.view.appendChild(card);
     if (!survey) { A.view.appendChild(backBtn()); return; }
 
-    // ---- signs
-    A.view.appendChild(h("h3", { text: "Signs" }));
-    var slots = {}; sRows.forEach(function (r) { slots[r.slot_no] = catById[r.sign_id]; });
-    [1, 2, 3].forEach(function (n) {
-      var sg = slots[n];
-      if (!sg && n > 1) return;
-      A.view.appendChild(h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-        h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" }))));
+    // ---- photos by category (and by sign)
+    var load = loader(), byKey = {};
+    function k(cat, n) { return cat + "|" + (n || 0); }
+    photos.forEach(function (p) {
+      // surveys made before the per-sign form have face/back photos without a sign number: show them under sign 1
+      var n = p.sign_no || ((p.category === "survey_face" || p.category === "survey_back") ? 1 : 0);
+      (byKey[k(p.category, n)] = byKey[k(p.category, n)] || []).push(p);
     });
-
-    // ---- parts: condition + that part's photos
-    var load = loader(), byCat = {};
-    photos.forEach(function (p) { (byCat[p.category] = byCat[p.category] || []).push(p); });
     function photoCell(p) {
       var img = h("img", { class: "thumb", style: "width:130px;cursor:pointer", alt: "loading..." });
       var cell = h("div", { style: "width:130px" }, img, h("div", { class: "note", text: when(p.taken_at) }),
@@ -117,25 +110,52 @@
       load(p.drive_file_id, function (u) { img.src = u; img.removeAttribute("alt"); }, function () { img.alt = "photo not loaded"; });
       return cell;
     }
-    A.view.appendChild(h("h3", { text: "Condition and photos" }));
-    PARTS.forEach(function (part) {
-      var list = byCat[part.cat] || [], c = h("div", { class: "card2" }, h("b", { text: part.title }), rowNode("Condition", survey[part.cond] || "-"));
-      var th = h("div", { class: "thumbs" }); list.forEach(function (p) { th.appendChild(photoCell(p)); });
-      c.appendChild(list.length ? th : h("p", { class: "bad", text: "No photo" }));
+    function photoBlock(label, list) {
+      var wrap = h("div", null, h("div", { class: "note", text: label + " (" + list.length + ")" }));
+      if (!list.length) { wrap.appendChild(h("p", { class: "bad", text: "No photo" })); return wrap; }
+      var th = h("div", { class: "thumbs" }); list.forEach(function (p) { th.appendChild(photoCell(p)); }); wrap.appendChild(th); return wrap;
+    }
+
+    // ---- 1. full sign photo (= defect photo in the proposal)
+    A.view.appendChild(h("h3", { text: "Full sign photo (defect photo)" }));
+    A.view.appendChild(h("div", { class: "card2" }, photoBlock("Full sign", byKey[k("survey_full_sign", 0)] || [])));
+
+    // ---- 2. every sign has its own sign-face section
+    A.view.appendChild(h("h3", { text: "Signs" }));
+    var slotNos = Object.keys(slots).map(Number).sort();
+    if (!slotNos.length) A.view.appendChild(h("p", { class: "bad", text: "No sign was picked." }));
+    slotNos.forEach(function (n) {
+      var sg = slots[n], v = signVals[n] || {};
+      var legacy = n === slotNos[0];   // older surveys kept these on the survey itself
+      var card = h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
+        h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "unknown sign" }))));
+      card.appendChild(rowNode("Sign face condition", v.face_condition || (legacy && survey.face_condition) || "-"));
+      card.appendChild(rowNode("Sign size", v.sign_size || (legacy && survey.sign_size) || "-"));
+      card.appendChild(rowNode("Back of sign condition", v.back_condition || (legacy && survey.back_condition) || "-"));
+      card.appendChild(rowNode("Back clip", v.back_clip || (legacy && survey.back_clip) || "-"));
+      card.appendChild(photoBlock("Sign face photos", byKey[k("survey_face", n)] || []));
+      card.appendChild(photoBlock("Back of sign photos", byKey[k("survey_back", n)] || []));
+      A.view.appendChild(card);
+    });
+
+    // ---- 3. the shared set for the whole OBJECTID
+    A.view.appendChild(h("h3", { text: "Post, base plate, anchor bolts, foundation (shared by all signs)" }));
+    SHARED.forEach(function (part) {
+      var c = h("div", { class: "card2" }, h("b", { text: part.title }), rowNode("Condition", survey[part.cond] || "-"), rowNode(part.size[1], survey[part.size[0]] || "-"));
+      c.appendChild(photoBlock(part.title + " photos", byKey[k(part.cat, 0)] || []));
       A.view.appendChild(c);
     });
-    var known = {}; PARTS.forEach(function (p) { known[p.cat] = 1; });
+    var known = { survey_full_sign: 1, survey_face: 1, survey_back: 1, survey_post: 1, survey_base_plate: 1, survey_anchor_bolts: 1, survey_foundation: 1 };
     var others = photos.filter(function (p) { return !known[p.category]; });
-    if (others.length) { var oc = h("div", { class: "card2" }, h("b", { text: "Other photos" })), ot = h("div", { class: "thumbs" }); others.forEach(function (p) { ot.appendChild(photoCell(p)); }); oc.appendChild(ot); A.view.appendChild(oc); }
+    if (others.length) A.view.appendChild(h("div", { class: "card2" }, photoBlock("Other photos", others)));
     A.view.appendChild(h("p", { class: "note", text: photos.length + " photo(s) in total. Tap a picture to enlarge." }));
 
-    // ---- sizes and details
-    A.view.appendChild(h("h3", { text: "Sizes and details" }));
+    // ---- 4. other details
+    A.view.appendChild(h("h3", { text: "Other details" }));
     var dc = h("div", { class: "card2" });
-    DETAILS.forEach(function (f) { dc.appendChild(rowNode(f[1], survey[f[0]] || "-")); });
+    OTHER.forEach(function (f) { dc.appendChild(rowNode(f[1], survey[f[0]] || "-")); });
+    dc.appendChild(rowNode("Remarks", h("div", { text: survey.remarks || "-", style: "white-space:pre-wrap;text-align:right" })));
     A.view.appendChild(dc);
-    A.view.appendChild(h("h3", { text: "Remarks" }));
-    A.view.appendChild(h("div", { class: "card2" }, h("div", { text: survey.remarks || "-", style: "white-space:pre-wrap" })));
 
     // ---- this object's own proposal(s)
     var box = h("div", { class: "card2" }, h("b", { text: "Proposal for " + objectid }));
@@ -155,7 +175,8 @@
       box.appendChild(A.btn("Create this object's proposal", async function () {
         if (!batch.value.trim()) { msg.className = "msg bad"; msg.textContent = "Enter the batch (Patch #)."; return; }
         msg.className = "msg"; msg.textContent = "Creating...";
-        var ins = await db.from("proposals").insert({ objectid: objectid, zone: asset.zone || "-", batch: batch.value.trim(), proposed_work: wsel.value || null, inspection_date: survey.inspection_date || null }).select("id");
+        var fsp = (byKey[k("survey_full_sign", 0)] || [])[0];
+        var ins = await db.from("proposals").insert({ objectid: objectid, zone: asset.zone || "-", batch: batch.value.trim(), proposed_work: wsel.value || null, inspection_date: survey.inspection_date || null, defect_photo_id: fsp ? fsp.id : null }).select("id");
         if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = (ins.error && ins.error.message) || "Not created."; return; }
         var rows = sRows.map(function (r) { return { proposal_id: ins.data[0].id, slot_no: r.slot_no, sign_id: r.sign_id, qty: 1, post_qty: 1, foundation_qty: 1 }; });
         if (rows.length) { var sr = await db.from("proposal_signs").insert(rows); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs were not copied: " + sr.error.message; return; } }
