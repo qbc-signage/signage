@@ -68,14 +68,16 @@
     view.appendChild(outbox);
     watchOutbox(outbox);
     if (ME.role === "survey") view.appendChild(btn("To survey", function () { location.hash = "#survey"; }));
+    if (ME.role === "factory" || isOffice()) view.appendChild(btn("Factory", function () { location.hash = "#factory"; }));
     if (isOffice()) {
+      view.appendChild(btn("Survey list (enter a survey on PC)", function () { location.hash = "#survey"; }, "grey"));
       view.appendChild(btn("Awaiting proposal", function () { location.hash = "#awaiting"; }));
       view.appendChild(btn("Proposals", function () { location.hash = "#proposals"; }));
       view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
       view.appendChild(btn("Import sign catalogue (Excel)", function () { location.hash = "#importsigns"; }));
       view.appendChild(btn("Sign pictures (add / change)", function () { location.hash = "#signpics"; }, "grey"));
       view.appendChild(btn("Photo test", function () { location.hash = "#phototest"; }, "grey"));
-    } else if (ME.role !== "survey") {
+    } else if (ME.role !== "survey" && ME.role !== "factory") {
       view.appendChild(h("p", { text: "Your work screens are coming in the next steps." }));
     }
     view.appendChild(btn("Sign out", signOut, "grey"));
