@@ -3,6 +3,7 @@
   "use strict";
   var A = root.App, h = A.h, db = A.db;
   var unsubs = [];
+  var AW = { chosen: {}, zone: "", q: "" };   // Awaiting screen: keeps ticks and filters when you open Details and come back
 
   function today() { return new Date().toISOString().slice(0, 10); }
   function distinct(list, key) { var m = {}; list.forEach(function (x) { if (x[key]) m[x[key]] = 1; }); return Object.keys(m).sort(); }
@@ -56,7 +57,7 @@
     var batchIn = h("input", { type: "text", placeholder: "Batch / Patch #", class: "full" });
     var workSel = select([], "", "Proposed work (optional)");
     var out = h("div");
-    var assets = [], withProposal = {}, chosen = {}, shown = 100;
+    var assets = [], withProposal = {}, chosen = AW.chosen, shown = 100;
     try {
       var res = await Promise.all([
         fetchAll("assets", "objectid,zone,sub_category,defect_type,team", "objectid", function (q) { return q.eq("stage", "awaiting_proposal"); }),
@@ -67,8 +68,11 @@
     assets = assets.filter(function (a) { return !withProposal[a.objectid]; });
     distinct(assets, "zone").forEach(function (z) { zoneSel.appendChild(h("option", { value: z, text: z })); });
     status.textContent = assets.length + " object(s) waiting";
+    zoneSel.value = AW.zone; search.value = AW.q;
+    Object.keys(chosen).forEach(function (k) { if (!assets.some(function (a) { return a.objectid === k; })) delete chosen[k]; });
 
     function visible() {
+      AW.zone = zoneSel.value; AW.q = search.value;
       var q = search.value.trim().toLowerCase();
       return assets.filter(function (a) { return (!zoneSel.value || a.zone === zoneSel.value) && (!q || [a.objectid, a.sub_category, a.defect_type].join(" ").toLowerCase().indexOf(q) >= 0); });
     }
@@ -79,8 +83,9 @@
       rows.slice(0, shown).forEach(function (a) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[a.objectid];
         cb.onchange = function () { if (cb.checked) chosen[a.objectid] = a; else delete chosen[a.objectid]; createBtn.textContent = "Create " + count() + " draft proposal(s)"; };
-        list.appendChild(h("div", { class: "pick" }, cb, h("div", null, h("b", { text: a.objectid }),
-          h("div", { text: [a.zone, a.sub_category, a.defect_type].filter(Boolean).join(" - ") }))));
+        var det = h("button", { text: "Details + photos", class: "small", onclick: function () { location.hash = "#surveydetail/" + encodeURIComponent(a.objectid); } });
+        list.appendChild(h("div", { class: "pick", style: "cursor:default" }, cb, h("div", { style: "flex:1" }, h("b", { text: a.objectid }),
+          h("div", { text: [a.zone, a.sub_category, a.defect_type].filter(Boolean).join(" - ") })), det));
       });
       if (rows.length > shown) list.appendChild(A.btn("Show more (" + (rows.length - shown) + " left)", function () { shown += 100; render(); }, "grey"));
       if (!rows.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
@@ -371,6 +376,7 @@
     }
     var photoBox = h("div", { class: "thumbs" }), photoNote = h("div", { class: "note" });
     var defectLine = h("div", { class: "note", text: p.defect_photo_id ? "Defect photo is set." : "No defect photo chosen yet." });
+    sv.appendChild(A.btn("Full survey details + all photos", function () { location.hash = "#surveydetail/" + encodeURIComponent(p.objectid); }, "small grey"));
     sv.appendChild(defectLine);
     sv.appendChild(A.btn("Show survey photos (choose defect photo)", async function () {
       photoBox.replaceChildren(); photoNote.textContent = "Loading photo list...";
