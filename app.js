@@ -67,19 +67,9 @@
     var outbox = h("div", { class: "card2" });
     view.appendChild(outbox);
     watchOutbox(outbox);
-    if (ME.role === "survey") view.appendChild(btn("To survey", function () { location.hash = "#survey"; }));
-    if (ME.role === "factory" || isOffice()) view.appendChild(btn("Factory", function () { location.hash = "#factory"; }));
-    if (isOffice()) {
-      view.appendChild(btn("Survey list (enter a survey on PC)", function () { location.hash = "#survey"; }, "grey"));
-      view.appendChild(btn("Awaiting proposal", function () { location.hash = "#awaiting"; }));
-      view.appendChild(btn("Proposals", function () { location.hash = "#proposals"; }));
-      view.appendChild(btn("Import assets (Excel)", function () { location.hash = "#import"; }));
-      view.appendChild(btn("Import sign catalogue (Excel)", function () { location.hash = "#importsigns"; }));
-      view.appendChild(btn("Sign pictures (add / change)", function () { location.hash = "#signpics"; }, "grey"));
-      view.appendChild(btn("Photo test", function () { location.hash = "#phototest"; }, "grey"));
-    } else if (ME.role !== "survey" && ME.role !== "factory") {
-      view.appendChild(h("p", { text: "Your work screens are coming in the next steps." }));
-    }
+    var items = window.App.pages.menu();
+    items.forEach(function (it) { view.appendChild(btn(it.label, function () { location.hash = it.hash; }, it.grey ? "grey" : "")); });
+    if (!items.length) view.appendChild(h("p", { text: "No pages are switched on for you yet. Ask the Head Manager or Office.", class: "note" }));
     view.appendChild(btn("Sign out", signOut, "grey"));
   }
 
@@ -259,17 +249,27 @@
   function backBtn() { return btn("Back", function () { location.hash = ""; }, "grey"); }
 
   // ---------- start ----------
+  function notAllowed() {
+    clear();
+    view.appendChild(h("p", { text: "This page is not available to you.", class: "bad" }));
+    view.appendChild(backBtn());
+  }
+
   function route() {
     if (!ME) return;
     var hash = location.hash;
     for (var i = 0; i < window.App.routes.length; i++) {
       var rt = window.App.routes[i];
-      if ((rt.hash && hash === rt.hash) || (rt.prefix && hash.indexOf(rt.prefix) === 0)) { rt.fn(hash); return; }
+      if ((rt.hash && hash === rt.hash) || (rt.prefix && hash.indexOf(rt.prefix) === 0)) {
+        if (rt.page && !window.App.pages.canSee(rt.page)) { notAllowed(); return; }
+        rt.fn(hash); return;
+      }
     }
-    if (location.hash === "#import") showImport("assets");
-    else if (location.hash === "#importsigns") showImport("catalogue");
-    else if (location.hash === "#phototest") showPhotoTest();
-    else showHome();
+    if (hash === "#import" || hash === "#importsigns" || hash === "#phototest") {
+      var key = hash === "#import" ? "import_assets" : hash === "#importsigns" ? "import_signs" : "photo_test";
+      if (!window.App.pages.canSee(key)) { notAllowed(); return; }
+      if (hash === "#import") showImport("assets"); else if (hash === "#importsigns") showImport("catalogue"); else showPhotoTest();
+    } else showHome();
   }
   window.addEventListener("hashchange", route);
 
@@ -277,14 +277,14 @@
     var s = await db.auth.getSession();
     if (!s.data.session) { showLogin(); return; }
     var email = (s.data.session.user.email || "").toLowerCase();
-    var r = await db.from("app_users").select("name, role, team, active").eq("email", email).maybeSingle();
+    var r = await db.from("app_users").select("name, role, team, active, pages").eq("email", email).maybeSingle();
     clear();
     if (r.error) { view.appendChild(h("p", { text: "Error: " + r.error.message, class: "bad" })); view.appendChild(btn("Sign out", signOut, "grey")); return; }
     if (!r.data || !r.data.active) {
       view.appendChild(h("p", { text: "No access for " + email + ". Ask the system owner to add or activate your email.", class: "bad" }));
       view.appendChild(btn("Sign out", signOut, "grey")); return;
     }
-    ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team };
+    ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team, pages: r.data.pages || null };
     PhotoQueue.init(db);
     route();
   })();
