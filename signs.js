@@ -83,7 +83,7 @@
   root.Signs = Signs;
 
   // ---------- Office page: add or change sign pictures ----------
-  A.routes.push({ hash: "#signpics", fn: function () {
+  A.routes.push({ hash: "#signpics", page: "sign_pics", fn: function () {
     var db = A.db; A.clear();
     if (!A.isOffice()) { A.view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); A.view.appendChild(A.backBtn()); return; }
     var status = h("div", { class: "msg" });
