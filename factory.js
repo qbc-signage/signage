@@ -30,41 +30,122 @@
   function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
   function txt(input) { var v = input.value.trim(); return v === "" ? null : v; }
 
-  // ================================================================ LIST
+  // ================================================================ LIST (with bulk actions)
+  var SEL = {};   // selected proposals: id -> proposal (kept while you search and tick)
+  var RESULT = null;   // result of the last bulk run, shown again after the list re-reads
+
+  // a clear confirm step that shows the COUNT before anything is saved
+  function confirmBox(title, lines, okText, onOk) {
+    var box = h("div", { class: "modal" });
+    var inner = h("div", { class: "modal-in" }, h("h3", { text: title }));
+    lines.forEach(function (l) { inner.appendChild(h("p", { text: l, class: l.indexOf("skipped") >= 0 ? "bad" : "" })); });
+    inner.appendChild(A.btn(okText, function () { box.remove(); onOk(); }));
+    inner.appendChild(A.btn("Cancel", function () { box.remove(); }, "grey"));
+    box.appendChild(inner); document.body.appendChild(box);
+  }
+
   async function showList() {
     if (!allowed()) return;
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(h("h2", { text: "Factory" })); A.view.appendChild(status);
-    var props = [], recs = {};
+    var props = [], recs = {}, options = {}, teams = [];
     try {
       var r = await db.from("proposals").select("id,objectid,zone,batch,cm_no,status,stage,early_start,early_start_approved_by").in("stage", ["ready_for_factory", "factory_cm"]).order("cm_no").range(0, 999);
       if (r.error) throw r.error; props = r.data;
       var f = await db.from("factory_records").select("cm_no,s_no,cm_status").order("cm_no").range(0, 4999);
       if (f.error) throw f.error; f.data.forEach(function (x) { recs[x.cm_no] = x; });
+      options = await loadOptions();
+      var t = await db.from("teams").select("code,name,type,active").eq("type", "install");
+      teams = (t.data || []).filter(function (x) { return x.active !== false; });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
     status.textContent = "";
+    var ids = {}; props.forEach(function (p) { ids[p.id] = p; });
+    Object.keys(SEL).forEach(function (k) { if (!ids[k]) delete SEL[k]; });   // gone from the list (e.g. given to a team)
     var search = h("input", { type: "search", placeholder: "Search CM, OBJECTID, zone", class: "full" });
-    var box = h("div");
-    function section(title, stage) {
+    var box = h("div"), bulk = h("div", { class: "card2" }), out = h("div", { class: "msg" });
+
+    function rowsFor(stage) {
       var q = search.value.trim().toLowerCase();
-      var rows = props.filter(function (p) { return p.stage === stage && (!q || [p.cm_no, p.objectid, p.zone, p.batch].join(" ").toLowerCase().indexOf(q) >= 0); });
-      var wrap = h("div", null, h("h3", { text: title + " (" + rows.length + ")" }));
+      return props.filter(function (p) { return p.stage === stage && (!q || [p.cm_no, p.objectid, p.zone, p.batch].join(" ").toLowerCase().indexOf(q) >= 0); });
+    }
+    function section(title, stage) {
+      var rows = rowsFor(stage), wrap = h("div");
+      var all = h("input", { type: "checkbox" }); all.checked = rows.length > 0 && rows.every(function (p) { return SEL[p.id]; });
+      all.onchange = function () { rows.forEach(function (p) { if (all.checked) SEL[p.id] = p; else delete SEL[p.id]; }); render(); };
+      wrap.appendChild(h("h3", null, all, h("span", { text: " " + title + " (" + rows.length + ")" })));
       rows.slice(0, 200).forEach(function (p) {
         var rec = recs[p.cm_no];
-        var item = h("div", { class: "pick" }, h("div", null, h("b", { text: "CM " + (p.cm_no || "-") }),
+        var cb = h("input", { type: "checkbox" }); cb.checked = !!SEL[p.id];
+        cb.onchange = function () { if (cb.checked) SEL[p.id] = p; else delete SEL[p.id]; drawBulk(); };
+        var info = h("div", { style: "flex:1" }, h("b", { text: "CM " + (p.cm_no || "-") }),
           p.status !== "approved" && p.early_start ? h("span", { class: "badge", text: "started before approval" }) : null,
-          rec && rec.cm_status ? h("span", { class: "badge", text: rec.cm_status }) : null,
-          h("div", { class: "note", text: "OBJECTID " + p.objectid + " | Zone " + p.zone + " | Batch " + p.batch })));
-        item.onclick = function () { location.hash = "#factory/" + p.id; };
-        wrap.appendChild(item);
+          rec && rec.cm_status ? h("span", { class: "badge", text: rec.cm_status }) : null, !rec ? h("span", { class: "badge", style: "background:#e5e7eb", text: "no factory record" }) : null,
+          h("div", { class: "note", text: "OBJECTID " + p.objectid + " | Zone " + p.zone + " | Batch " + p.batch }));
+        info.onclick = function () { location.hash = "#factory/" + p.id; };
+        wrap.appendChild(h("div", { class: "pick" }, cb, info));
       });
       if (rows.length > 200) wrap.appendChild(h("p", { class: "note", text: "Showing 200. Search to narrow." }));
       if (!rows.length) wrap.appendChild(h("p", { class: "note", text: "Nothing here." }));
       return wrap;
     }
-    function render() { box.replaceChildren(); box.appendChild(section("Ready for factory", "ready_for_factory")); box.appendChild(section("Factory CM (in production)", "factory_cm")); }
+    function render() { box.replaceChildren(); box.appendChild(section("Ready for factory", "ready_for_factory")); box.appendChild(section("Factory CM (in production)", "factory_cm")); drawBulk(); }
+
+    // ---- run one change per CM, then report each result
+    async function runBulk(label, targets, action) {
+      out.className = "msg"; out.replaceChildren();
+      var ok = 0, fail = [];
+      for (var i = 0; i < targets.length; i++) {
+        out.textContent = label + " " + (i + 1) + " of " + targets.length + "...";
+        var res = await action(targets[i]);
+        if (res && res.error) fail.push("CM " + targets[i].cm_no + ": " + res.error.message); else ok++;
+      }
+      RESULT = { cls: fail.length ? "msg bad" : "msg ok", lines: [label + ": " + ok + " done, " + fail.length + " failed."].concat(fail) };
+      showResult();
+      if (ok) { setTimeout(function () { showList(); }, 50); }   // re-read the list (handed-over CMs leave it)
+    }
+    function showResult() {
+      if (!RESULT) return;
+      out.replaceChildren(); out.className = RESULT.cls;
+      RESULT.lines.forEach(function (x) { out.appendChild(h("div", { text: x })); });
+    }
+    function drawBulk() {
+      bulk.replaceChildren();
+      var chosen = Object.keys(SEL).map(function (k) { return SEL[k]; });
+      bulk.appendChild(h("b", { text: chosen.length + " selected" }));
+      if (!chosen.length) { bulk.appendChild(h("p", { class: "note", text: "Tick CMs to change many at once." })); return; }
+      var withRec = chosen.filter(function (p) { return recs[p.cm_no]; }), noRec = chosen.length - withRec.length;
+
+      // 1. status and dates
+      var st = picker(options, "factory.cm_status", ""), fab = h("input", { type: "date" }), ins = h("input", { type: "date" });
+      bulk.appendChild(h("div", { class: "card2" }, h("b", { text: "Change status / dates" }), fld("New CM status", st), fld("Set fabrication date (optional)", fab), fld("Set installation date (optional)", ins),
+        A.btn("Apply to " + withRec.length + " CM(s)", function () {
+          var status = txt(st);
+          if (!status && !fab.value && !ins.value) { out.className = "msg bad"; out.textContent = "Choose a status or a date."; return; }
+          if (!withRec.length) { out.className = "msg bad"; out.textContent = "None of the selected CMs has a factory record yet. Open each one and save its factory record first."; return; }
+          var what = [status ? "status '" + status + "'" : null, fab.value ? "fabrication date " + fab.value : null, ins.value ? "installation date " + ins.value : null].filter(Boolean).join(", ");
+          confirmBox("Confirm", ["Set " + what + " for " + withRec.length + " CM(s)." ].concat(noRec ? [noRec + " selected CM(s) will be skipped (no factory record yet)."] : []), "Confirm: change " + withRec.length + " CM(s)", function () {
+            var patch = {}; if (status) patch.cm_status = status; if (fab.value) patch.fabrication_date = fab.value; if (ins.value) patch.installation_date = ins.value;
+            runBulk("Update", withRec, function (p) { return db.from("factory_records").update(patch).eq("cm_no", p.cm_no); });
+          });
+        }), noRec ? h("p", { class: "note", text: noRec + " of the selected have no factory record and will be skipped." }) : null));
+
+      // 2. give to ONE team
+      var team = h("select"); team.appendChild(h("option", { value: "", text: "-- installation team --" }));
+      teams.forEach(function (x) { team.appendChild(h("option", { value: x.code, text: x.name + " (" + x.code + ")" })); });
+      bulk.appendChild(h("div", { class: "card2" }, h("b", { text: "Give to ONE installation team" }), team,
+        A.btn("Give " + withRec.length + " CM(s) to this team", function () {
+          if (!team.value) { out.className = "msg bad"; out.textContent = "Choose a team."; return; }
+          if (!withRec.length) { out.className = "msg bad"; out.textContent = "None of the selected CMs has a factory record yet."; return; }
+          confirmBox("Confirm", ["Give " + withRec.length + " CM(s) to " + team.value + ". Only that team will see them, and you can no longer edit them."].concat(noRec ? [noRec + " selected CM(s) will be skipped (no factory record yet)."] : []), "Confirm: give " + withRec.length + " CM(s) to " + team.value, function () {
+            runBulk("Hand over", withRec, function (p) { return db.from("install_jobs").insert({ cm_no: p.cm_no, objectid: p.objectid, team: team.value }); });
+          });
+        }, "grey")));
+    }
     search.oninput = render; render();
-    A.view.appendChild(search); A.view.appendChild(box); A.view.appendChild(A.backBtn());
+    A.view.appendChild(search); A.view.appendChild(box); A.view.appendChild(bulk); A.view.appendChild(out);
+    showResult(); RESULT = null;
+    if (A.pages.canSee("tracker")) A.view.appendChild(A.btn("CM tracker (all CMs, read-only)", function () { location.hash = "#tracker"; }, "grey"));
+    A.view.appendChild(A.backBtn());
   }
 
   // ================================================================ FORM
@@ -224,6 +305,6 @@
   }
   function backBtn() { return A.btn("Back to list", function () { location.hash = "#factory"; }, "grey"); }
 
-  A.routes.push({ hash: "#factory", fn: showList });
-  A.routes.push({ prefix: "#factory/", fn: showForm });
+  A.routes.push({ hash: "#factory", page: "factory", fn: showList });
+  A.routes.push({ prefix: "#factory/", page: "factory", fn: showForm });
 })(window);
