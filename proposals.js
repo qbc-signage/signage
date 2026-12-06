@@ -451,7 +451,7 @@
     A.view.appendChild(h("p", null, A.btn("Back to proposals", function () { location.hash = "#proposals"; }, "grey")));
   }
 
-  A.routes.push({ hash: "#awaiting", fn: showAwaiting });
-  A.routes.push({ hash: "#proposals", fn: showProposals });
-  A.routes.push({ prefix: "#proposal/", fn: showEditor });
+  A.routes.push({ hash: "#awaiting", page: "awaiting", fn: showAwaiting });
+  A.routes.push({ hash: "#proposals", page: "proposals", fn: showProposals });
+  A.routes.push({ prefix: "#proposal/", page: "proposals", fn: showEditor });
 })(window);
