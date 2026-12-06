@@ -409,7 +409,7 @@
 
   function backToList() { return A.btn("Back to list", function () { location.hash = "#survey"; }, "grey"); }
 
-  A.routes.push({ hash: "#survey", fn: showList });
-  A.routes.push({ prefix: "#survey/", fn: showForm });
+  A.routes.push({ hash: "#survey", page: "survey", fn: showList });
+  A.routes.push({ prefix: "#survey/", page: "survey", fn: showForm });
   root.SurveyUI = { dist: dist, fmtDist: fmtDist };
 })(window);
