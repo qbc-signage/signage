@@ -186,5 +186,5 @@
     A.view.appendChild(msg); A.view.appendChild(backBtn());
   }
 
-  A.routes.push({ prefix: "#surveydetail/", fn: show });
+  A.routes.push({ prefix: "#surveydetail/", page: ["awaiting", "proposals"], fn: show });
 })(window);
