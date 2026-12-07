@@ -209,40 +209,39 @@
       var size = h("input", { type: "text" }); size.value = e.size_mm || "";
       var q = h("input", { type: "number", min: "1" }); q.value = e.qty != null ? e.qty : ps.qty;
       A.view.appendChild(h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56),
-        h("div", null, h("b", { text: "Sign " + ps.slot_no + ": " + (sg.code || "?") + " - " + (sg.name || "") }), h("div", { class: "note", text: "Proposal: sign " + ps.qty + ", post " + ps.post_qty + ", foundation " + ps.foundation_qty }))),
+        h("div", null, h("b", { text: "Sign " + ps.slot_no + ": " + (sg.code || "?") + " - " + (sg.name || "") }), h("div", { class: "note", text: "Proposal: sign " + ps.qty + ". Posts and foundations are entered below by the factory." }))),
         fld("Sign face ref", face), fld("Shape", shape), fld("Material", mat), fld("Type", typ), fld("Size (mm)", size), fld("Qty", q)));
       lines.push({ kind: "sign", slot: ps.slot_no, label: "Sign " + ps.slot_no, propQty: ps.qty, get: function () {
         var n = int(q.value); if (!(n > 0)) throw new Error("Sign " + ps.slot_no + ": quantity must be 1 or more.");
         return { kind: "sign", slot_no: ps.slot_no, sign_id: ps.sign_id, face_ref: txt(face), shape: txt(shape), material: txt(mat), type: txt(typ), size_mm: txt(size), qty: n };
       } });
-      if (ps.post_qty > 0) {
-        var pe = existing("post", ps.slot_no);
-        var pt = picker(options, "factory.post_type", pe.post_type);
-        var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : "";
-        var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
-        var pq = h("input", { type: "number", min: "1" }); pq.value = pe.qty != null ? pe.qty : ps.post_qty;
-        A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Post for sign " + ps.slot_no }), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht), fld("Qty", pq)));
-        lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: ps.post_qty, get: function () {
-          var n = int(pq.value), a = int(mh.value), b = int(ht.value);
-          if (!(n > 0)) throw new Error("Post " + ps.slot_no + ": quantity must be 1 or more.");
-          if (Number.isNaN(a) || Number.isNaN(b)) throw new Error("Post " + ps.slot_no + ": heights must be whole numbers in mm.");
-          return { kind: "post", slot_no: ps.slot_no, post_type: txt(pt), mounting_height_mm: a, height_mm: b, qty: n };
-        } });
-      }
-      if (ps.foundation_qty > 0) {
-        var fe = existing("foundation", ps.slot_no);
-        var fl = h("input", { type: "number", min: "0" }); fl.value = fe.fnd_l_mm != null ? fe.fnd_l_mm : "";
-        var fw = h("input", { type: "number", min: "0" }); fw.value = fe.fnd_w_mm != null ? fe.fnd_w_mm : "";
-        var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : "";
-        var fq = h("input", { type: "number", min: "1" }); fq.value = fe.qty != null ? fe.qty : ps.foundation_qty;
-        A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation for sign " + ps.slot_no }), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh), fld("Qty", fq)));
-        lines.push({ kind: "foundation", slot: ps.slot_no, label: "Foundation " + ps.slot_no, propQty: ps.foundation_qty, get: function () {
-          var n = int(fq.value), l = int(fl.value), w = int(fw.value), hh = int(fh.value);
-          if (!(n > 0)) throw new Error("Foundation " + ps.slot_no + ": quantity must be 1 or more.");
-          if ([l, w, hh].some(Number.isNaN)) throw new Error("Foundation " + ps.slot_no + ": L, W, H must be whole numbers in mm.");
-          return { kind: "foundation", slot_no: ps.slot_no, fnd_l_mm: l, fnd_w_mm: w, fnd_h_mm: hh, qty: n };
-        } });
-      }
+      // post and foundation: entered by the factory. Blank or 0 = the factory makes none (the installer then installs 0).
+      var pe = existing("post", ps.slot_no);
+      var pt = picker(options, "factory.post_type", pe.post_type);
+      var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : "";
+      var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
+      var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : ""; pq.placeholder = "0 = no post";
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Post for sign " + ps.slot_no }), h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
+      lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: null, get: function () {
+        var n = int(pq.value), a = int(mh.value), b = int(ht.value);
+        if (Number.isNaN(n)) throw new Error("Post " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
+        if (!(n > 0)) return null;
+        if (Number.isNaN(a) || Number.isNaN(b)) throw new Error("Post " + ps.slot_no + ": heights must be whole numbers in mm.");
+        return { kind: "post", slot_no: ps.slot_no, post_type: txt(pt), mounting_height_mm: a, height_mm: b, qty: n };
+      } });
+      var fe = existing("foundation", ps.slot_no);
+      var fl = h("input", { type: "number", min: "0" }); fl.value = fe.fnd_l_mm != null ? fe.fnd_l_mm : "";
+      var fw = h("input", { type: "number", min: "0" }); fw.value = fe.fnd_w_mm != null ? fe.fnd_w_mm : "";
+      var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : "";
+      var fq = h("input", { type: "number", min: "0" }); fq.value = fe.qty != null ? fe.qty : ""; fq.placeholder = "0 = no foundation";
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation for sign " + ps.slot_no }), h("p", { class: "note", text: "Enter a quantity only if the factory makes a foundation. Leave it empty for none." }), fld("Qty", fq), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh)));
+      lines.push({ kind: "foundation", slot: ps.slot_no, label: "Foundation " + ps.slot_no, propQty: null, get: function () {
+        var n = int(fq.value), l = int(fl.value), w = int(fw.value), hh = int(fh.value);
+        if (Number.isNaN(n)) throw new Error("Foundation " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
+        if (!(n > 0)) return null;
+        if ([l, w, hh].some(Number.isNaN)) throw new Error("Foundation " + ps.slot_no + ": L, W, H must be whole numbers in mm.");
+        return { kind: "foundation", slot_no: ps.slot_no, fnd_l_mm: l, fnd_w_mm: w, fnd_h_mm: hh, qty: n };
+      } });
     });
 
     // ---- save
@@ -250,8 +249,9 @@
     async function save() {
       msg.className = "msg"; msg.textContent = "Saving...";
       try {
-        var rows = lines.map(function (l) { return l.get(); });
-        var diffs = lines.filter(function (l, i) { return rows[i].qty !== l.propQty; }).map(function (l) { return l.label; });
+        var got = lines.map(function (l) { return { l: l, row: l.get() }; });
+        var rows = got.filter(function (g) { return g.row; }).map(function (g) { return g.row; });
+        var diffs = got.filter(function (g) { return g.row && g.l.kind === "sign" && g.row.qty !== g.l.propQty; }).map(function (g) { return g.l.label; });
         var lat = latIn.value.trim() === "" ? null : Number(latIn.value), lng = lngIn.value.trim() === "" ? null : Number(lngIn.value);
         if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) throw new Error("Latitude and longitude must be numbers.");
         var sno = int(sIn.value); if (Number.isNaN(sno)) throw new Error("S.No must be a whole number.");
