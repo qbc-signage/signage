@@ -80,14 +80,26 @@
     return m;
   }
 
+  // sign quantity comes from the proposal; post and foundation quantities come from the FACTORY (0 when the factory entered none)
+  function expected(detail, slot) {
+    var s = detail.signs.filter(function (x) { return x.slot_no === slot; })[0] || {};
+    function fq(kind) { return (detail.factory || []).filter(function (x) { return x.kind === kind && x.slot_no === slot; }).reduce(function (t, x) { return t + (Number(x.qty) || 0); }, 0); }
+    return { sign: s.qty || 0, post: fq("post"), foundation: fq("foundation") };
+  }
+  // what is really counted for a slot: post / foundation are 0 when the factory made none, whatever was typed
+  function effective(detail, form, slot) {
+    var it = form.items[slot] || {}, ex = expected(detail, slot);
+    return { sign_qty: it.sign_qty == null ? 0 : it.sign_qty, post_qty: ex.post > 0 ? (it.post_qty == null ? 0 : it.post_qty) : 0, foundation_qty: ex.foundation > 0 ? (it.foundation_qty == null ? 0 : it.foundation_qty) : 0 };
+  }
+
   // ---------- the rules (same as the database): what is still missing? ----------
   function problems(detail, form, counts, pend) {
     var miss = [];
     detail.signs.forEach(function (s) {
-      var it = (form.items[s.slot_no] || {}), code = (detail.catalogue[s.sign_id] || {}).code || ("slot " + s.slot_no);
-      if ((it.sign_qty == null ? 0 : it.sign_qty) !== s.qty) miss.push("Sign " + s.slot_no + " (" + code + "): installed " + (it.sign_qty || 0) + " of " + s.qty + ".");
-      if ((it.post_qty == null ? 0 : it.post_qty) !== s.post_qty) miss.push("Sign " + s.slot_no + " posts: installed " + (it.post_qty || 0) + " of " + s.post_qty + ".");
-      if ((it.foundation_qty == null ? 0 : it.foundation_qty) !== s.foundation_qty) miss.push("Sign " + s.slot_no + " foundations: installed " + (it.foundation_qty || 0) + " of " + s.foundation_qty + ".");
+      var ef = effective(detail, form, s.slot_no), ex = expected(detail, s.slot_no), code = (detail.catalogue[s.sign_id] || {}).code || ("slot " + s.slot_no);
+      if (ef.sign_qty !== ex.sign) miss.push("Sign " + s.slot_no + " (" + code + "): installed " + ef.sign_qty + " of " + ex.sign + ".");
+      if (ef.post_qty !== ex.post) miss.push("Sign " + s.slot_no + " posts: installed " + ef.post_qty + ", factory quantity " + ex.post + ".");
+      if (ef.foundation_qty !== ex.foundation) miss.push("Sign " + s.slot_no + " foundations: installed " + ef.foundation_qty + ", factory quantity " + ex.foundation + ".");
     });
     if (!detail.signs.length) miss.push("The proposal has no signs.");
     function have(cat, n) { var k = cat + "|" + (n || 0); return (counts[k] || 0) + (pend[k] || 0); }
@@ -98,7 +110,7 @@
         if (have(r.category, 0) < r.min_count) miss.push("Photos: " + r.label + " " + have(r.category, 0) + " of " + r.min_count + ".");
       } else {
         detail.signs.forEach(function (s) {
-          var it = form.items[s.slot_no] || {};
+          var it = effective(detail, form, s.slot_no);
           var needed = (r.part === "sign" && it.sign_qty > 0) || (r.part === "post" && it.post_qty > 0) || (r.part === "foundation" && it.foundation_qty > 0) || !r.part;
           if (needed && have(r.category, s.slot_no) < r.min_count) miss.push("Sign " + s.slot_no + " photo: " + r.label + " " + have(r.category, s.slot_no) + " of " + r.min_count + ".");
         });
@@ -128,8 +140,8 @@
         if (u.error) throw u.error;
         if (jobPatch.status) detail.job.status = jobPatch.status;
         for (var i = 0; i < detail.signs.length; i++) {
-          var s = detail.signs[i], v = d.items[s.slot_no] || {};
-          var row = { job_id: jobId, proposal_sign_id: s.id, sign_no: s.slot_no, sign_qty: v.sign_qty || 0, post_qty: v.post_qty || 0, foundation_qty: v.foundation_qty || 0,
+          var s = detail.signs[i], v = d.items[s.slot_no] || {}, ex = expected(detail, s.slot_no);
+          var row = { job_id: jobId, proposal_sign_id: s.id, sign_no: s.slot_no, sign_qty: v.sign_qty || 0, post_qty: ex.post > 0 ? (v.post_qty || 0) : 0, foundation_qty: ex.foundation > 0 ? (v.foundation_qty || 0) : 0,
             sign_size_mm: txt(v.sign_size_mm), sign_thickness_mm: txt(v.sign_thickness_mm), post_height_mm: v.post_height_mm == null ? null : v.post_height_mm, post_mounting_height_mm: v.post_mounting_height_mm == null ? null : v.post_mounting_height_mm,
             post_thickness_mm: txt(v.post_thickness_mm), fnd_l_mm: v.fnd_l_mm == null ? null : v.fnd_l_mm, fnd_w_mm: v.fnd_w_mm == null ? null : v.fnd_w_mm, fnd_h_mm: v.fnd_h_mm == null ? null : v.fnd_h_mm,
             scrap_sign_size: txt(v.scrap_sign_size), scrap_post_size: txt(v.scrap_post_size), scrap_foundation_size: txt(v.scrap_foundation_size), remarks: txt(v.remarks) };
@@ -294,8 +306,8 @@
     detail.signs.forEach(function (s) {
       var sg = detail.catalogue[s.sign_id] || {}, fi = detail.factory.filter(function (x) { return x.slot_no === s.slot_no; });
       var fSign = fi.filter(function (x) { return x.kind === "sign"; })[0], fPost = fi.filter(function (x) { return x.kind === "post"; })[0], fFnd = fi.filter(function (x) { return x.kind === "foundation"; })[0];
-      var plan = h("div", { class: "note" });
-      plan.appendChild(h("div", { text: "Proposal: sign " + s.qty + ", post " + s.post_qty + ", foundation " + s.foundation_qty }));
+      var ex = expected(detail, s.slot_no), plan = h("div", { class: "note" });
+      plan.appendChild(h("div", { text: "Proposal: sign " + s.qty + ". Factory: post " + ex.post + ", foundation " + ex.foundation + "." }));
       if (fSign) plan.appendChild(h("div", { text: "Factory sign: " + [fSign.face_ref, fSign.shape, fSign.material, fSign.type, fSign.size_mm ? fSign.size_mm + " mm" : null].filter(Boolean).join(", ") }));
       if (fPost) plan.appendChild(h("div", { text: "Factory post: " + [fPost.post_type, fPost.mounting_height_mm != null ? "mounting " + fPost.mounting_height_mm + " mm" : null, fPost.height_mm != null ? "height " + fPost.height_mm + " mm" : null].filter(Boolean).join(", ") }));
       if (fFnd) plan.appendChild(h("div", { text: "Factory foundation: " + [fFnd.fnd_l_mm, fFnd.fnd_w_mm, fFnd.fnd_h_mm].map(function (v) { return v == null ? "-" : v; }).join(" x ") + " mm" }));
@@ -303,13 +315,13 @@
       card.appendChild(numInput(s.slot_no, "sign_qty", "Installed sign qty", "of " + s.qty));
       card.appendChild(textInput(s.slot_no, "sign_size_mm", "Sign size (mm)")); card.appendChild(textInput(s.slot_no, "sign_thickness_mm", "Sign thickness (mm)"));
       detail.rules.filter(function (r) { return r.per === "sign" && r.part === "sign"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
-      if (s.post_qty > 0) {
-        card.appendChild(h("b", { text: "Post" })); card.appendChild(numInput(s.slot_no, "post_qty", "Installed post qty", "of " + s.post_qty));
+      if (ex.post > 0) {
+        card.appendChild(h("b", { text: "Post" })); card.appendChild(numInput(s.slot_no, "post_qty", "Installed post qty", "of " + ex.post));
         card.appendChild(numInput(s.slot_no, "post_height_mm", "Post height (mm)")); card.appendChild(numInput(s.slot_no, "post_mounting_height_mm", "Mounting height (mm)")); card.appendChild(textInput(s.slot_no, "post_thickness_mm", "Post thickness (mm)"));
         detail.rules.filter(function (r) { return r.per === "sign" && r.part === "post"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       }
-      if (s.foundation_qty > 0) {
-        card.appendChild(h("b", { text: "Foundation" })); card.appendChild(numInput(s.slot_no, "foundation_qty", "Installed foundation qty", "of " + s.foundation_qty));
+      if (ex.foundation > 0) {
+        card.appendChild(h("b", { text: "Foundation" })); card.appendChild(numInput(s.slot_no, "foundation_qty", "Installed foundation qty", "of " + ex.foundation));
         card.appendChild(numInput(s.slot_no, "fnd_l_mm", "Length L (mm)")); card.appendChild(numInput(s.slot_no, "fnd_w_mm", "Width W (mm)")); card.appendChild(numInput(s.slot_no, "fnd_h_mm", "Height H (mm)"));
         detail.rules.filter(function (r) { return r.per === "sign" && r.part === "foundation"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       }
@@ -367,6 +379,6 @@
 
   A.routes.push({ hash: "#install", page: "install", fn: showList });
   A.routes.push({ prefix: "#install/", page: ["install", "review"], fn: showJob });
-  A.install = { syncAll: syncAll, syncJob: syncJob, problems: problems };
+  A.install = { syncAll: syncAll, syncJob: syncJob, problems: problems, expected: expected };
   setTimeout(function () { PhotoQueue.onChange(function () { if (A.getMe()) syncAll(); }); }, 0);
 })(window);
