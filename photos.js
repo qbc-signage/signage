@@ -52,5 +52,8 @@
     return "data:" + j.mime + ";base64," + j.data;
   }
 
-  root.Photos = { compress: compress, upload: upload, uploadTest: uploadTest, dataUrl: dataUrl };
+  // 60-day clean-up for one CM (Office only; the script re-checks the rules itself)
+  async function deleteCm(db, cmNo) { return call(db, { action: "delete_cm_photos", cm_no: cmNo }); }
+
+  root.Photos = { compress: compress, upload: upload, uploadTest: uploadTest, dataUrl: dataUrl, deleteCm: deleteCm };
 })(window);
