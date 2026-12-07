@@ -14,7 +14,7 @@
   }
   function emit() { listeners.slice().forEach(function (f) { try { f(); } catch (e) { /* ignore */ } }); }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(function () { PQ.process(); }, ms); }
-  function isNetwork(e) { return e instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false); }
+  function isNetwork(e) { return e instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false) || /failed to fetch|network|load failed|timed out|timeout/i.test(String((e && e.message) || e)); }
 
   var PQ = {
     uuid: uuid,
@@ -62,6 +62,9 @@
             await Store.obDel(it.id); emit();
           } catch (e) {
             var msg = String((e && e.message) || e);
+            if (isNetwork(e)) {   // no signal is not a failure of the photo: keep it, do not count a try, wait for signal
+              it.lastError = msg; await Store.obPut(it); emit(); retryLater = true; break;
+            }
             it.tries = (it.tries || 0) + 1; it.lastError = msg;
             if (PERMANENT.test(msg) || it.tries >= MAX_TRIES) it.status = "stuck";
             await Store.obPut(it); emit();
