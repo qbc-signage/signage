@@ -9,13 +9,28 @@
     { key: "awaiting", label: "Awaiting proposal", hash: "#awaiting", roles: ["office", "head_manager"] },
     { key: "proposals", label: "Proposals", hash: "#proposals", roles: ["office", "head_manager"] },
     { key: "tracker", label: "CM tracker", hash: "#tracker", roles: ["office", "head_manager", "factory"] },
+    { key: "install", label: "My jobs", hash: "#install", roles: ["install"] },
+    { key: "review", label: "Review installations", hash: "#review", roles: ["office", "head_manager"] },
     { key: "factory", label: "Factory", hash: "#factory", roles: ["factory", "office", "head_manager"] },
     { key: "import_assets", label: "Import assets (Excel)", hash: "#import", roles: ["office", "head_manager"] },
     { key: "import_signs", label: "Import sign catalogue (Excel)", hash: "#importsigns", roles: ["office", "head_manager"] },
     { key: "sign_pics", label: "Sign pictures (add / change)", hash: "#signpics", roles: ["office", "head_manager"], grey: true },
+    { key: "lists", label: "Dropdown lists", hash: "#lists", roles: ["office", "head_manager"], grey: true },
+    { key: "audit", label: "Audit log", hash: "#audit", roles: ["office", "head_manager"], grey: true },
+    { key: "cleanup", label: "Photo clean-up", hash: "#cleanup", roles: ["office", "head_manager"], grey: true },
     { key: "photo_test", label: "Photo test", hash: "#phototest", roles: ["office", "head_manager"], grey: true },
     { key: "users", label: "Users", hash: "#users", roles: ["office", "head_manager"], fixed: true }
   ];
+  // small counters on the home buttons (each returns a text like " (3 to do)" or ""; failures are ignored)
+  function head(table, apply) { var q = A.db.from(table).select("*", { count: "exact", head: true }); return Promise.resolve(apply(q)).then(function (r) { return r && !r.error ? r.count : null; }); }
+  var COUNTS = {
+    survey: function () { return head("assets", function (q) { return q.eq("stage", "registered"); }).then(function (n) { return n ? " (" + n + " to survey)" : ""; }); },
+    awaiting: function () { return head("awaiting_list", function (q) { return q; }).then(function (n) { return n ? " (" + n + ")" : ""; }); },
+    proposals: function () { return head("proposals", function (q) { return q.eq("status", "submitted"); }).then(function (n) { return n ? " (" + n + " to approve)" : ""; }); },
+    factory: function () { return head("proposals", function (q) { return q.eq("stage", "ready_for_factory"); }).then(function (n) { return n ? " (" + n + " ready)" : ""; }); },
+    install: function () { return Promise.all([head("install_jobs", function (q) { return q.in("status", ["not_started", "in_progress"]); }), head("install_jobs", function (q) { return q.eq("status", "in_progress").not("return_reason", "is", null); })]).then(function (v) { return v[0] ? " (" + v[0] + " to do" + (v[1] ? ", " + v[1] + " returned" : "") + ")" : ""; }); },
+    review: function () { return head("install_jobs", function (q) { return q.eq("status", "pending_review"); }).then(function (n) { return n ? " (" + n + " to review)" : ""; }); }
+  };
   function labelOf(p, role) { return typeof p.label === "function" ? p.label(role) : p.label; }
   function isOfficeRole(role) { return role === "office" || role === "head_manager"; }
 
@@ -38,7 +53,7 @@
     // menu entries for the home screen
     menu: function () {
       var me = A.getMe();
-      return CATALOG.filter(function (p) { return Pages.canSee(p.key); }).map(function (p) { return { key: p.key, label: labelOf(p, me.role), hash: p.hash, grey: !!p.grey }; });
+      return CATALOG.filter(function (p) { return Pages.canSee(p.key); }).map(function (p) { return { key: p.key, label: labelOf(p, me.role), hash: p.hash, grey: !!p.grey, count: COUNTS[p.key] || null }; });
     }
   };
   A.pages = Pages;
