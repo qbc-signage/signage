@@ -163,7 +163,7 @@
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(h("h2", { text: "Proposals" })); A.view.appendChild(status);
     var rows = [], chosen = {}, shown = 100;
-    try { rows = await fetchAll("proposals", "id,objectid,zone,batch,cm_no,status,stage,version", "objectid"); }
+    try { rows = await fetchAll("proposals", "id,objectid,zone,batch,cm_no,status,stage,version,on_hold", "objectid"); }
     catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
     status.textContent = rows.length + " proposal(s)";
     var stSel = select(["draft", "submitted", "approved", "rejected"], "", "All statuses");
@@ -184,7 +184,7 @@
       vis.slice(0, shown).forEach(function (p) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[p.id];
         cb.onchange = function () { if (cb.checked) chosen[p.id] = p; else delete chosen[p.id]; drawBulk(); };
-        var info = h("div", { style: "flex:1" }, h("b", { text: p.objectid }), badge(p.status),
+        var info = h("div", { style: "flex:1" }, h("b", { text: p.objectid }), badge(p.status), p.on_hold ? h("span", { class: "badge", style: "background:#fecaca", text: "on hold" }) : null,
           h("div", { class: "note", text: "Zone " + p.zone + " | Batch " + p.batch + " | CM " + (p.cm_no || "-") + (p.version > 1 ? " | v" + p.version : "") }));
         info.onclick = function () { location.hash = "#proposal/" + p.id; };
         list.appendChild(h("div", { class: "pick" }, cb, info));
@@ -222,7 +222,7 @@
       bulk.appendChild(batchIn);
       bulk.appendChild(A.btn("Set batch", function () { var b = batchIn.value.trim(); if (!b) return; bulkRun("Set batch", function () { return true; }, function () { return { batch: b }; }); }, "small"));
       bulk.appendChild(A.btn("Mark as submitted (sent to PWA)", function () {
-        bulkRun("Mark submitted", function (p) { return p.status === "draft" || p.status === "rejected"; }, function () { return { status: "submitted" }; });
+        bulkRun("Mark submitted", function (p) { return (p.status === "draft" || p.status === "rejected") && !p.on_hold; }, function () { return { status: "submitted" }; });
       }, "small"));
       var who = h("input", { type: "text", placeholder: "PWA engineer name", class: "full" });
       var when = h("input", { type: "date", class: "full" }); when.value = today();
@@ -275,7 +275,9 @@
     }
     var isHM = A.getMe().role === "head_manager";
 
+    var loadedAt = p.updated_at;   // to warn when someone else saved in the meantime
     A.view.appendChild(h("h2", { text: "Proposal " + p.objectid }));
+    if (p.on_hold) A.view.appendChild(h("p", { class: "bad", text: "ON HOLD: this object was sent back to the survey team. You cannot submit or approve until the new survey is submitted." }));
     var head = h("div", { class: "card2" }); A.view.appendChild(head);
     function drawHead() {
       head.replaceChildren(); head.appendChild(A.row("Zone", p.zone)); head.appendChild(A.row("Status", p.status));
@@ -326,6 +328,8 @@
       msg.className = "msg"; msg.textContent = "Saving...";
       if (signsChanged && p.status === "approved" && !confirm("This proposal is approved. Changing the signs sets it back to Submitted and it needs new approval before factory work continues. Continue?")) { msg.textContent = ""; return false; }
       try {
+        var cur = await db.from("proposals").select("updated_at").eq("id", id).maybeSingle();
+        if (cur.data && cur.data.updated_at !== loadedAt) throw new Error("Someone else changed this proposal after you opened it. Reload the page to see their changes, then make your change again.");
         for (var n = 1; n <= 3; n++) {
           if (slots[n]) {
             if (!(slots[n].qty > 0)) throw new Error("Sign " + n + ": sign qty must be 1 or more.");
@@ -348,7 +352,7 @@
         var r2 = await db.from("proposals").update(patch).eq("id", id);
         if (r2.error) throw r2.error;
         var fresh = await db.from("proposals").select("*").eq("id", id).maybeSingle();
-        if (fresh.data) { p = fresh.data; drawHead(); }
+        if (fresh.data) { p = fresh.data; loadedAt = p.updated_at; drawHead(); }
         msg.className = "msg ok"; msg.textContent = "Saved."; return true;
       } catch (e) { msg.className = "msg bad"; msg.textContent = friendly(e); return false; }
     }
