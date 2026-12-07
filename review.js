@@ -70,7 +70,7 @@
     if (!allowed()) return;
     var cm = decodeURIComponent(hash.slice("#review/".length));
     var status = h("div", { class: "msg", text: "Loading..." }); A.view.appendChild(status);
-    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [];
+    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [];   // fitems: factory lines (post / foundation quantities)
     try {
       var jr = await db.from("install_jobs").select("*").eq("cm_no", cm).maybeSingle(); if (jr.error) throw jr.error; if (!jr.data) throw new Error("CM not found."); job = jr.data;
       var res = await Promise.all([
@@ -81,6 +81,8 @@
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false)]);
       asset = res[0].data || {}; prop = res[1].data; items = res[2].data || []; photos = res[3].data || []; rules = res[4].data || []; res[5].forEach(function (s) { catById[s.id] = s; });
+      var fr = await db.from("factory_records").select("id").eq("cm_no", cm).maybeSingle();
+      if (fr.data) { var fi = await db.from("factory_items").select("kind,slot_no,qty").eq("factory_id", fr.data.id); if (fi.error) throw fi.error; fitems = fi.data || []; }
       if (prop) { var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no"); if (ps.error) throw ps.error; signs = ps.data || []; }
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(h("p", null, A.btn("Back", function () { location.hash = "#review"; }, "grey"))); return; }
     status.textContent = "";
@@ -100,14 +102,16 @@
     A.view.appendChild(c);
 
     // ---- quantities
-    A.view.appendChild(h("h3", { text: "Quantities: proposal vs installed" }));
+    A.view.appendChild(h("h3", { text: "Quantities: expected vs installed" }));
+    A.view.appendChild(h("p", { class: "note", text: "Signs are compared with the proposal. Posts and foundations are compared with the factory quantity (0 when the factory entered none)." }));
     var qt = h("div", { class: "card2" });
+    function factoryQty(kind, slot) { return fitems.filter(function (f) { return f.kind === kind && f.slot_no === slot; }).reduce(function (t, f) { return t + (Number(f.qty) || 0); }, 0); }
     signs.forEach(function (s) {
       var it = itemBy[s.slot_no] || {}, code = (catById[s.sign_id] || {}).code || "?";
-      [["sign", s.qty, it.sign_qty], ["post", s.post_qty, it.post_qty], ["foundation", s.foundation_qty, it.foundation_qty]].forEach(function (x) {
+      [["sign", s.qty, it.sign_qty, "proposal"], ["post", factoryQty("post", s.slot_no), it.post_qty, "factory"], ["foundation", factoryQty("foundation", s.slot_no), it.foundation_qty, "factory"]].forEach(function (x) {
         var inst = x[2] == null ? 0 : x[2], okq = inst === x[1];
-        if (!okq) issues.push("Sign " + s.slot_no + " " + x[0] + ": installed " + inst + " of " + x[1] + ".");
-        if (x[1] > 0 || inst > 0) qt.appendChild(h("div", { class: "row" }, h("span", { text: "Sign " + s.slot_no + " (" + code + ") " + x[0] }), h("b", { class: okq ? "ok" : "bad", text: "proposal " + x[1] + " | installed " + inst + (okq ? " OK" : " MISMATCH") })));
+        if (!okq) issues.push("Sign " + s.slot_no + " " + x[0] + ": installed " + inst + ", " + x[3] + " quantity " + x[1] + ".");
+        if (x[1] > 0 || inst > 0) qt.appendChild(h("div", { class: "row" }, h("span", { text: "Sign " + s.slot_no + " (" + code + ") " + x[0] }), h("b", { class: okq ? "ok" : "bad", text: x[3] + " " + x[1] + " | installed " + inst + (okq ? " OK" : " MISMATCH") })));
       });
     });
     if (!signs.length) qt.appendChild(h("p", { class: "bad", text: "No signs in the proposal." }));
