@@ -68,7 +68,10 @@
     view.appendChild(outbox);
     watchOutbox(outbox);
     var items = window.App.pages.menu();
-    items.forEach(function (it) { view.appendChild(btn(it.label, function () { location.hash = it.hash; }, it.grey ? "grey" : "")); });
+    items.forEach(function (it) {
+      var b = btn(it.label, function () { location.hash = it.hash; }, it.grey ? "grey" : ""); view.appendChild(b);
+      if (it.count && navigator.onLine !== false) it.count().then(function (t) { if (t) b.textContent = it.label + t; }, function () { /* ignore */ });
+    });
     if (!items.length) view.appendChild(h("p", { text: "No pages are switched on for you yet. Ask the Head Manager or Office.", class: "note" }));
     view.appendChild(btn("Sign out", signOut, "grey"));
   }
@@ -273,11 +276,19 @@
   }
   window.addEventListener("hashchange", route);
 
+  // Offline start: if there is no signal, use the profile saved on this phone so the field screens still open
+  async function startOffline() {
+    var cached = null; try { cached = await Store.kvGet("profile"); } catch (e) { /* ignore */ }
+    if (!cached) return false;
+    ME = cached; clear(); PhotoQueue.init(db); route(); return true;
+  }
   (async function () {
-    var s = await db.auth.getSession();
-    if (!s.data.session) { showLogin(); return; }
+    var s = { data: { session: null } };
+    try { s = await db.auth.getSession(); } catch (e) { /* offline */ }
+    if (!s.data.session) { if (navigator.onLine === false && await startOffline()) return; showLogin(); return; }
     var email = (s.data.session.user.email || "").toLowerCase();
     var r = await db.from("app_users").select("name, role, team, active, pages").eq("email", email).maybeSingle();
+    if (r.error && navigator.onLine === false && await startOffline()) return;
     clear();
     if (r.error) { view.appendChild(h("p", { text: "Error: " + r.error.message, class: "bad" })); view.appendChild(btn("Sign out", signOut, "grey")); return; }
     if (!r.data || !r.data.active) {
@@ -285,6 +296,7 @@
       view.appendChild(btn("Sign out", signOut, "grey")); return;
     }
     ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team, pages: r.data.pages || null };
+    try { await Store.kvSet("profile", ME); } catch (e) { /* ignore */ }
     PhotoQueue.init(db);
     route();
   })();
