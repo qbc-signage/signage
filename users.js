@@ -73,6 +73,7 @@
       box.appendChild(fld("Username (optional)", uname));
       if (isSelf) box.appendChild(h("p", { class: "note", text: "You cannot change your own role, team or pages." })); else box.appendChild(pagesBox);
       if (!u) box.appendChild(h("p", { class: "note", text: "A Factory user is created OFF. Only the Head Manager can switch it on." }));
+      if (u) box.appendChild(h("p", { class: "note", text: "To change a person\u0027s Google account: add the new email as a new user, then switch this one off. Their history stays with the old user." }));
       var out = h("div", { class: "msg" });
       box.appendChild(A.btn(u ? "Save changes" : "Add user", async function () {
         out.className = "msg"; out.textContent = "Saving...";
