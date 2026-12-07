@@ -1,0 +1,190 @@
+/* Office / Head Manager: review installations, mark Complete, return to the team with a reason. */
+(function (root) {
+  "use strict";
+  var A = root.App, h = A.h, db = A.db;
+  var FAR_M = 100;   // warn when the installer submitted further than this from the asset pin
+
+  function dist(a, b) { var R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r; var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
+  function when(v) { return v ? String(v).slice(0, 16).replace("T", " ") : "-"; }
+  function chunks(arr, n) { var o = []; for (var i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; }
+  function allowed() { A.clear(); if (A.pages.canSee("review")) return true; A.view.appendChild(h("p", { text: "This page is not available to you.", class: "bad" })); A.view.appendChild(A.backBtn()); return false; }
+  // distance check used in the list and the detail page
+  function locCheck(job, asset) {
+    if (job.submit_lat == null || job.submit_lng == null) return { level: "warn", text: "No submit location" };
+    if (!asset || asset.lat == null) return { level: "ok", text: "" };
+    var m = dist({ lat: asset.lat, lng: asset.lng }, { lat: job.submit_lat, lng: job.submit_lng });
+    return m > FAR_M ? { level: "warn", text: "Submitted " + Math.round(m) + " m from the asset pin (more than " + FAR_M + " m)", m: m } : { level: "ok", text: "Submitted " + Math.round(m) + " m from the asset pin", m: m };
+  }
+  function flag(text, bad) { return h("span", { class: "badge", style: "background:" + (bad ? "#fecaca" : "#fde68a"), text: text }); }
+
+  // ================================================================ LIST
+  async function showList() {
+    if (!allowed()) return;
+    var status = h("div", { class: "msg", text: "Loading..." });
+    A.view.appendChild(h("h2", { text: "Review installations" })); A.view.appendChild(status);
+    var cols = "id,cm_no,objectid,team,status,return_reason,installer_completed_at,office_completed_at,submit_lat,submit_lng";
+    var pending = [], returned = [], done = [], assets = {}, props = {};
+    try {
+      var r1 = await db.from("install_jobs").select(cols).eq("status", "pending_review").order("installer_completed_at").range(0, 999); if (r1.error) throw r1.error; pending = r1.data;
+      var r2 = await db.from("install_jobs").select(cols).eq("status", "in_progress").not("return_reason", "is", null).order("cm_no").range(0, 999); if (r2.error) throw r2.error; returned = r2.data;
+      var r3 = await db.from("install_jobs").select(cols).eq("status", "complete").order("office_completed_at", { ascending: false }).limit(30); if (r3.error) throw r3.error; done = r3.data;
+      var all = pending.concat(returned, done), oids = all.map(function (j) { return j.objectid; }), cms = all.map(function (j) { return j.cm_no; });
+      for (var c of chunks(oids, 150)) { var a = await db.from("assets").select("objectid,lat,lng").in("objectid", c); if (a.error) throw a.error; a.data.forEach(function (x) { assets[x.objectid] = x; }); }
+      for (var c2 of chunks(cms, 150)) { var p = await db.from("proposals").select("cm_no,status,early_start,early_start_approved_by").in("cm_no", c2); if (p.error) throw p.error; p.data.forEach(function (x) { props[x.cm_no] = x; }); }
+    } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(A.backBtn()); return; }
+    status.textContent = "";
+    var teams = {}; pending.concat(returned, done).forEach(function (j) { teams[j.team] = 1; });
+    var tsel = h("select"); tsel.appendChild(h("option", { value: "", text: "All teams" })); Object.keys(teams).sort().forEach(function (t) { tsel.appendChild(h("option", { value: t, text: t })); });
+    var search = h("input", { type: "search", placeholder: "Search CM or OBJECTID", class: "full" }), box = h("div");
+    function row(j) {
+      var lc = (j.status === "pending_review" || j.status === "complete") ? locCheck(j, assets[j.objectid]) : { level: "ok", text: "" }, pr = props[j.cm_no], notApproved = pr && pr.status !== "approved" && !(pr.early_start && pr.early_start_approved_by);
+      var item = h("div", { class: "pick" }, h("div", { style: "flex:1" }, h("b", { text: "CM " + j.cm_no }), h("span", { class: "badge", text: j.team }),
+        lc.level === "warn" ? flag(lc.text, true) : null, notApproved ? flag("proposal not approved", true) : null,
+        h("div", { class: "note", text: "OBJECTID " + j.objectid + " | installer completed " + when(j.installer_completed_at) + (j.office_completed_at ? " | office completed " + when(j.office_completed_at) : "") }),
+        j.return_reason && j.status === "in_progress" ? h("div", { class: "note", text: "Returned: " + j.return_reason }) : null));
+      item.onclick = function () { location.hash = "#review/" + encodeURIComponent(j.cm_no); };
+      return item;
+    }
+    function render() {
+      var q = search.value.trim().toLowerCase(); box.replaceChildren();
+      function sec(title, list) {
+        var v = list.filter(function (j) { return (!tsel.value || j.team === tsel.value) && (!q || (j.cm_no + " " + j.objectid).toLowerCase().indexOf(q) >= 0); });
+        box.appendChild(h("h3", { text: title + " (" + v.length + ")" })); v.forEach(function (j) { box.appendChild(row(j)); });
+        if (!v.length) box.appendChild(h("p", { class: "note", text: "Nothing here." }));
+      }
+      sec("Pending review", pending); sec("Returned to the team", returned); sec("Recently completed", done);
+    }
+    tsel.onchange = render; search.oninput = render; render();
+    A.view.appendChild(tsel); A.view.appendChild(search); A.view.appendChild(box); A.view.appendChild(A.backBtn());
+  }
+
+  // ================================================================ ONE CM
+  function loader() {
+    var queue = [], active = 0, cache = {};
+    function next() { while (active < 3 && queue.length) { (function (job) { active++; var done = function () { active--; next(); }; if (cache[job.id]) { job.ok(cache[job.id]); done(); return; } Photos.dataUrl(db, job.id).then(function (u) { cache[job.id] = u; job.ok(u); done(); }, function (e) { job.fail(e); done(); }); })(queue.shift()); } }
+    return function (id, ok, fail) { queue.push({ id: id, ok: ok, fail: fail }); next(); };
+  }
+  function zoom(src) { var box = h("div", { class: "modal" }, h("div", { class: "modal-in" }, h("img", { src: src, style: "width:100%" }), A.btn("Close", function () { box.remove(); }, "grey"))); document.body.appendChild(box); }
+
+  async function showDetail(hash) {
+    if (!allowed()) return;
+    var cm = decodeURIComponent(hash.slice("#review/".length));
+    var status = h("div", { class: "msg", text: "Loading..." }); A.view.appendChild(status);
+    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [];
+    try {
+      var jr = await db.from("install_jobs").select("*").eq("cm_no", cm).maybeSingle(); if (jr.error) throw jr.error; if (!jr.data) throw new Error("CM not found."); job = jr.data;
+      var res = await Promise.all([
+        db.from("assets").select("objectid,zone,lat,lng").eq("objectid", job.objectid).maybeSingle(),
+        db.from("proposals").select("id,cm_no,status,approved_by,approved_at,early_start,early_start_approved_by,proposed_work").eq("cm_no", cm).maybeSingle(),
+        db.from("install_items").select("*").eq("job_id", job.id),
+        db.from("photos").select("id,category,sign_no,drive_file_id,taken_at,lat,lng,owner_type").eq("owner_id", job.id).is("removed_at", null),
+        db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
+        Signs.load(db, false)]);
+      asset = res[0].data || {}; prop = res[1].data; items = res[2].data || []; photos = res[3].data || []; rules = res[4].data || []; res[5].forEach(function (s) { catById[s.id] = s; });
+      if (prop) { var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no"); if (ps.error) throw ps.error; signs = ps.data || []; }
+    } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(h("p", null, A.btn("Back", function () { location.hash = "#review"; }, "grey"))); return; }
+    status.textContent = "";
+    var byKey = {}; photos.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); (byKey[k] = byKey[k] || []).push(p); });
+    var itemBy = {}; items.forEach(function (i) { itemBy[i.sign_no] = i; });
+    var issues = [];
+
+    A.view.appendChild(h("h2", { text: "CM " + cm }));
+    var approved = prop && (prop.status === "approved" || (prop.early_start && prop.early_start_approved_by));
+    if (!approved) issues.push("The proposal is not approved.");
+    var lc = locCheck(job, asset); if (lc.level === "warn") issues.push(lc.text + ".");
+    var c = h("div", { class: "card2" });
+    [["OBJECTID", job.objectid], ["Zone", asset.zone || "-"], ["Team", job.team], ["Status", job.status], ["Installer completed", when(job.installer_completed_at)], ["Office completed", when(job.office_completed_at)],
+     ["Approval", approved ? "Approved" + (prop.approved_by ? " by " + prop.approved_by : "") : (prop ? prop.status : "no proposal")]].forEach(function (x) { c.appendChild(A.row(x[0], String(x[1]))); });
+    c.appendChild(h("div", { class: lc.level === "warn" ? "bad" : "note", text: lc.text || "Location: no pin to compare." }));
+    if (job.return_reason && job.status === "in_progress") c.appendChild(h("div", { class: "note", text: "Returned to the team: " + job.return_reason }));
+    A.view.appendChild(c);
+
+    // ---- quantities
+    A.view.appendChild(h("h3", { text: "Quantities: proposal vs installed" }));
+    var qt = h("div", { class: "card2" });
+    signs.forEach(function (s) {
+      var it = itemBy[s.slot_no] || {}, code = (catById[s.sign_id] || {}).code || "?";
+      [["sign", s.qty, it.sign_qty], ["post", s.post_qty, it.post_qty], ["foundation", s.foundation_qty, it.foundation_qty]].forEach(function (x) {
+        var inst = x[2] == null ? 0 : x[2], okq = inst === x[1];
+        if (!okq) issues.push("Sign " + s.slot_no + " " + x[0] + ": installed " + inst + " of " + x[1] + ".");
+        if (x[1] > 0 || inst > 0) qt.appendChild(h("div", { class: "row" }, h("span", { text: "Sign " + s.slot_no + " (" + code + ") " + x[0] }), h("b", { class: okq ? "ok" : "bad", text: "proposal " + x[1] + " | installed " + inst + (okq ? " OK" : " MISMATCH") })));
+      });
+    });
+    if (!signs.length) qt.appendChild(h("p", { class: "bad", text: "No signs in the proposal." }));
+    A.view.appendChild(qt);
+
+    // ---- photos by group (loaded 3 at a time; tap to enlarge)
+    var load = loader();
+    function cell(p) {
+      var img = h("img", { class: "thumb", style: "width:110px;cursor:pointer", alt: "loading..." });
+      var d = h("div", { style: "width:110px" }, img, h("div", { class: "note", text: when(p.taken_at) }));
+      img.onclick = function () { if (img.src) zoom(img.src); };
+      load(p.drive_file_id, function (u) { img.src = u; img.removeAttribute("alt"); }, function () { img.alt = "not loaded"; }); return d;
+    }
+    function block(label, list, min) {
+      var w = h("div", null, h("div", { class: list.length >= min ? "note" : "bad", text: label + " (" + list.length + (min ? " of " + min : "") + ")" }));
+      if (list.length < min) issues.push("Photos: " + label + " " + list.length + " of " + min + ".");
+      if (list.length) { var t = h("div", { class: "thumbs" }); list.forEach(function (p) { t.appendChild(cell(p)); }); w.appendChild(t); }
+      return w;
+    }
+    var GROUPS = [["Before", "before"], ["During", "during"], ["After", "after"], ["Size and test", "size_test"], ["Scrap", "scrap"]];
+    A.view.appendChild(h("h3", { text: "Photos (tap to enlarge)" }));
+    GROUPS.forEach(function (g) {
+      var gr = rules.filter(function (r) { return g[1] === "scrap" ? r.owner_type === "scrap" : (r.owner_type === "install" && r.pdf_group === g[1]); });
+      var card = h("div", { class: "card2" }, h("b", { text: g[0] })), any = false;
+      gr.forEach(function (r) {
+        if (r.per === "job") {
+          var need = r.owner_type === "scrap" ? ((r.category === "scrap_sign" && job.scrap_sign) || (r.category === "scrap_post" && job.scrap_post) || (r.category === "scrap_foundation" && job.scrap_foundation)) : true;
+          var list = byKey[r.category + "|0"] || [];
+          if (need || list.length) { card.appendChild(block(r.label, list, need ? r.min_count : 0)); any = true; }
+        } else {
+          signs.forEach(function (s) {
+            var it = itemBy[s.slot_no] || {};
+            var needed = (r.part === "sign" && it.sign_qty > 0) || (r.part === "post" && it.post_qty > 0) || (r.part === "foundation" && it.foundation_qty > 0) || !r.part;
+            var list = byKey[r.category + "|" + s.slot_no] || [];
+            if (needed || list.length) { card.appendChild(block("Sign " + s.slot_no + ": " + r.label, list, needed ? r.min_count : 0)); any = true; }
+          });
+        }
+      });
+      if (!any) card.appendChild(h("p", { class: "note", text: g[1] === "scrap" ? "Nothing was removed." : "No photos." }));
+      A.view.appendChild(card);
+    });
+    if (job.scrap_sign || job.scrap_post || job.scrap_foundation) {
+      var first = signs.length ? itemBy[signs[0].slot_no] || {} : {};
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Scrap sizes" }), A.row("Sign", first.scrap_sign_size || "-"), A.row("Post", first.scrap_post_size || "-"), A.row("Foundation", first.scrap_foundation_size || "-")));
+    }
+    if (job.notes) A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Installer notes" }), h("div", { text: job.notes, style: "white-space:pre-wrap" })));
+
+    // ---- decision
+    A.view.appendChild(h("h3", { text: "Decision" }));
+    var box = h("div", { class: "card2" }), msg = h("div", { class: "msg" });
+    box.appendChild(issues.length ? h("div", { class: "bad" }, h("b", { text: issues.length + " thing(s) to check:" }), ...issues.slice(0, 15).map(function (t) { return h("div", { text: t }); })) : h("div", { class: "ok", text: "Approval, quantities, photos and location all look correct." }));
+    if (job.status === "pending_review") {
+      box.appendChild(A.btn("Mark Complete", async function () {
+        var txt = issues.length ? "There are " + issues.length + " thing(s) to check. Mark Complete anyway?" : "Mark CM " + cm + " Complete?";
+        if (!confirm(txt)) return;
+        var r = await db.from("install_jobs").update({ status: "complete" }).eq("cm_no", cm);
+        if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
+        location.hash = "#review";
+      }));
+    }
+    if (job.status === "pending_review" || job.status === "complete") {
+      var reason = h("textarea", { rows: "2", class: "full", placeholder: "Reason for sending it back (required)" });
+      box.appendChild(reason);
+      box.appendChild(A.btn("Return to the team", async function () {
+        if (!reason.value.trim()) { msg.className = "msg bad"; msg.textContent = "Write the reason first."; return; }
+        if (!confirm("Send CM " + cm + " back to " + job.team + "?")) return;
+        var r = await db.from("install_jobs").update({ status: "in_progress", return_reason: reason.value.trim() }).eq("cm_no", cm);
+        if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
+        location.hash = "#review";
+      }, "grey"));
+    }
+    box.appendChild(A.btn("Edit the recorded data", function () { location.hash = "#install/" + job.id; }, "grey"));
+    box.appendChild(msg); A.view.appendChild(box);
+    A.view.appendChild(h("p", null, A.btn("Back", function () { location.hash = "#review"; }, "grey")));
+  }
+
+  A.routes.push({ hash: "#review", page: "review", fn: showList });
+  A.routes.push({ prefix: "#review/", page: "review", fn: showDetail });
+  A.review = { locCheck: locCheck, FAR_M: FAR_M };
+})(window);
