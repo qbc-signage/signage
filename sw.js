@@ -2,12 +2,13 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-v7";
+var VERSION = "signage-v8";
 var CORE = ["./", "index.html", "config.js", "import_logic.js", "export_logic.js", "photos.js", "store.js", "photoqueue.js", "app.js", "pages.js", "signs.js", "survey.js",
-  "proposals.js", "surveyview.js", "exportproposal.js", "factory.js", "tracker.js", "users.js", "install.js", "review.js", "lists.js", "audit.js", "cleanup.js",
+  "proposals.js", "surveyview.js", "exportproposal.js", "factory.js", "tracker.js", "users.js", "install.js", "review.js", "lists.js", "audit.js", "cleanup.js", "pack_logic.js", "closingpack.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 var LIBS = ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.7/dist/umd/supabase.min.js", "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js",
-  "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js", "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"];
+  "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js", "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css",
+  "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js", "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) {
