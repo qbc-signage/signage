@@ -11,6 +11,7 @@
     { key: "tracker", label: "CM tracker", hash: "#tracker", roles: ["office", "head_manager", "factory"] },
     { key: "install", label: "My jobs", hash: "#install", roles: ["install"] },
     { key: "review", label: "Review installations", hash: "#review", roles: ["office", "head_manager"] },
+    { key: "packs", label: "Closing packs (PDF + photos)", hash: "#packs", roles: ["office", "head_manager"] },
     { key: "factory", label: "Factory", hash: "#factory", roles: ["factory", "office", "head_manager"] },
     { key: "import_assets", label: "Import assets (Excel)", hash: "#import", roles: ["office", "head_manager"] },
     { key: "import_signs", label: "Import sign catalogue (Excel)", hash: "#importsigns", roles: ["office", "head_manager"] },
