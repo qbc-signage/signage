@@ -86,7 +86,6 @@
       var pick = pickPhotos(o.rules || [], (o.photosByJob || {})[j.id] || []);
       return { job: j, date: qatarDate(j.installer_completed_at), row: jobRow(j, o.assetsById[j.objectid]), beforeId: pick.before ? pick.before.drive_file_id : null, afterId: pick.after ? pick.after.drive_file_id : null };
     });
-    var firstJobSlide = 3 + Math.max(1, Math.ceil(jobs.length / LIST_ROWS));   // cover + summary + works summary slide(s)
     return {
       kindLabel: kindLabel,
       title: kindLabel + " Signage Progress Report",
@@ -96,7 +95,7 @@
       toDate: summaryToDate(cum, o.assetsById, o.to),
       periodTable: summaryPeriod(sel, o.assetsById),
       listHead: LIST_HEAD,
-      listRows: jobs.map(function (x, i) { return [String(firstJobSlide + i)].concat(x.row); }),
+      listRows: jobs.map(function (x, i) { return [String(i + 1)].concat(x.row); }),   // "Slide" column is a serial number (1, 2, 3...) like the ZF-091 deck
       jobs: jobs
     };
   }
