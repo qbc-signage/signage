@@ -51,10 +51,20 @@
     var rows = groups.map(function (g) { return [fmtShort(endDate), g.key, String(g.count)]; });
     return { head: ["To Date", "Asset Type", "No. of Works Done"], rows: rows, total: ["Total Location Work Done", String(cumJobs.length)] };
   }
-  // summary table 2: the report period itself, one row per day + zone + asset type
-  function summaryPeriod(sel, assetsById) {
-    var groups = groupCount(sel, function (j) { var a = assetsById[j.objectid] || {}; return qatarDate(j.installer_completed_at) + "|" + (a.zone || "-") + "|" + (a.sub_category || "-"); });
-    var rows = groups.sort(function (x, y) { return x.key < y.key ? -1 : 1; }).map(function (g) { var p = g.key.split("|"); return [fmtShort(p[0]), "Zone " + p[1], p[2], String(g.count)]; });
+  // summary table 2: the report period itself, one row per asset type (daily) or per day + asset type (weekly);
+  // zones merge into the row: "Zone 91", or "Zones 91, 92" when the works span several
+  function zoneText(zones) { return zones.length === 1 ? "Zone " + zones[0] : "Zones " + zones.join(", "); }
+  function summaryPeriod(sel, assetsById, kind) {
+    var m = {}, order = [];
+    sel.forEach(function (j) {
+      var a = assetsById[j.objectid] || {};
+      var d = qatarDate(j.installer_completed_at), type = a.sub_category || "-";
+      var k = (kind === "weekly" ? d + "|" : "") + type;
+      if (!m[k]) { m[k] = { date: d, type: type, zones: [], count: 0 }; order.push(k); }
+      if (m[k].zones.indexOf(a.zone || "-") < 0) m[k].zones.push(a.zone || "-");
+      m[k].count++;
+    });
+    var rows = order.sort().map(function (k) { var g = m[k]; return [fmtShort(g.date), zoneText(g.zones.sort()), g.type, String(g.count)]; });
     return { head: ["Date", "Zone", "Asset Type", "No. of Works Done"], rows: rows, total: ["Total", String(sel.length)] };
   }
 
@@ -93,7 +103,7 @@
       coverLine2: "Road Maintenance Department",
       period: period,
       toDate: summaryToDate(cum, o.assetsById, o.to),
-      periodTable: summaryPeriod(sel, o.assetsById),
+      periodTable: summaryPeriod(sel, o.assetsById, o.kind),
       listHead: LIST_HEAD,
       listRows: jobs.map(function (x, i) { return [String(i + 1)].concat(x.row); }),   // "Slide" column is a serial number (1, 2, 3...) like the ZF-091 deck
       jobs: jobs
@@ -122,7 +132,7 @@
     //      the second table's position is computed from the first table's row count so they can never overlap)
     s = pptx.addSlide();
     s.addText("Summary", { x: 0.95, y: 1.25, w: 9.8, h: 0.85, fontSize: 40, bold: true, color: MAGENTA, fontFace: "Calibri" });
-    var SX = 0.93, SW = 9.8, BAND_H = 0.85, HEAD_H = 0.5, TOT_H = 0.35, GAP = 0.7;
+    var SX = 0.93, SW = 9.8, BAND_H = 0.85, HEAD_H = 0.5, TOT_H = 0.35, GAP = 0.9, GROW = 1.35;   // GROW: safety factor for viewers (phones) that render rows taller than asked, used only when computing where table 2 starts
     function summaryTable(t, title, y, dataH) {
       var rows = [[{ text: title, options: { colspan: t.head.length, fill: MAGENTA, color: "000000", bold: true, align: "center", fontSize: 14 } }]];
       rows.push(t.head.map(function (h) { return { text: h, options: { fill: MAGENTA, color: "000000", bold: true, align: "center", fontSize: 12 } }; }));
@@ -137,7 +147,11 @@
       return BAND_H + HEAD_H + n * dh + TOT_H;
     }
     var h1 = summaryTable(model.toDate, "Progress Report", 2.13, 0.32);
-    summaryTable(model.periodTable, model.kindLabel + " Progress Report", 2.13 + h1 + GAP, 0.35);
+    var n2 = model.periodTable.rows.length;
+    var h1safe = (BAND_H + HEAD_H + model.toDate.rows.length * 0.32 + TOT_H) * GROW;
+    var y2 = 2.13 + h1safe + GAP;
+    y2 = Math.min(y2, 7.95 - (BAND_H + HEAD_H + n2 * 0.22 + TOT_H));   // keep table 2 on the slide even with many rows
+    summaryTable(model.periodTable, model.kindLabel + " Progress Report", y2, 0.35);
 
     // ---- works summary list (one or more slides)
     var chunks = [];
