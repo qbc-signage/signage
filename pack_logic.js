@@ -10,10 +10,10 @@
     { key: "size_test", title: "Size & Test", pdf: "Size & Test" }
   ];
 
-  function qatarDate(iso) {   // calendar day in Qatar (UTC+3), the day work counts on
+  function qatarDate(iso, startHour) {   // work day of a timestamp: Qatar day of (time minus the working-hours start hour); 0 = plain Qatar calendar day
     if (!iso) return "";
     var t = Date.parse(iso); if (isNaN(t)) return String(iso).slice(0, 10);
-    return new Date(t + 3 * 3600 * 1000).toISOString().slice(0, 10);
+    return new Date(t + (3 - (Number(startHour) || 0)) * 3600 * 1000).toISOString().slice(0, 10);
   }
   function qatarTime(iso) {
     var t = Date.parse(iso); if (isNaN(t)) return "";
@@ -83,11 +83,11 @@
 
   // everything for one CM: [{ path: ["CM"...,"file"], bytes }]
   // job: { cm_no, objectid, team, installer_completed_at }, info: { zone, batch }
-  async function buildCmFiles(PDFLib, job, info, ordered, layout) {
+  async function buildCmFiles(PDFLib, job, info, ordered, layout, workStart) {
     var cm = safe(job.cm_no), base = [];
-    if (layout === "by_date") base.push(safe(qatarDate(job.installer_completed_at) || "no date"));
+    if (layout === "by_date") base.push(safe(qatarDate(job.installer_completed_at, workStart) || "no date"));
     base.push(cm);
-    var files = [], sub = "Zone " + (info.zone || "-") + "   |   OBJECTID " + job.objectid + "   |   Team " + (job.team || "-") + "   |   Installer completed " + (qatarDate(job.installer_completed_at) || "-");
+    var files = [], sub = "Zone " + (info.zone || "-") + "   |   OBJECTID " + job.objectid + "   |   Team " + (job.team || "-") + "   |   Installer completed " + (qatarDate(job.installer_completed_at, workStart) || "-");
     for (var i = 0; i < GROUPS.length; i++) {
       var g = GROUPS[i], list = ordered.filter(function (x) { return x.group === g.key; });
       var bytes = await buildPdf(PDFLib, "CM " + job.cm_no + " - " + g.title, sub, list.map(function (x) { return { bytes: x.bytes, caption: x.caption, when: qatarTime(x.p.taken_at) }; }));
