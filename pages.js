@@ -17,11 +17,12 @@
     { key: "import_assets", label: "Import assets (Excel)", hash: "#import", roles: ["office", "head_manager"] },
     { key: "import_signs", label: "Import sign catalogue (Excel)", hash: "#importsigns", roles: ["office", "head_manager"] },
     { key: "sign_pics", label: "Sign pictures (add / change)", hash: "#signpics", roles: ["office", "head_manager"], grey: true },
-    { key: "lists", label: "Dropdown lists", hash: "#lists", roles: ["office", "head_manager"], grey: true },
+    { key: "lists", label: "Dropdown lists", hash: "#lists", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "audit", label: "Audit log", hash: "#audit", roles: ["office", "head_manager"], grey: true },
     { key: "cleanup", label: "Photo clean-up", hash: "#cleanup", roles: ["office", "head_manager"], grey: true },
     { key: "photo_test", label: "Photo test", hash: "#phototest", roles: ["office", "head_manager"], grey: true },
-    { key: "photo_rules", label: "Photo rules (types + minimum)", hash: "#photorules", roles: ["office", "head_manager"], grey: true },
+    { key: "photo_rules", label: "Photo rules (types + minimum)", hash: "#photorules", roles: ["office", "head_manager"], grey: true, group: "Settings" },
+    { key: "work_hours", label: "Working hours", hash: "#hoursettings", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "users", label: "Users", hash: "#users", roles: ["office", "head_manager"], fixed: true }
   ];
   // small counters on the home buttons (each returns a text like " (3 to do)" or ""; failures are ignored)
@@ -56,7 +57,7 @@
     // menu entries for the home screen
     menu: function () {
       var me = A.getMe();
-      return CATALOG.filter(function (p) { return Pages.canSee(p.key); }).map(function (p) { return { key: p.key, label: labelOf(p, me.role), hash: p.hash, grey: !!p.grey, count: COUNTS[p.key] || null }; });
+      return CATALOG.filter(function (p) { return Pages.canSee(p.key); }).map(function (p) { return { key: p.key, label: labelOf(p, me.role), hash: p.hash, grey: !!p.grey, group: p.group || null, count: COUNTS[p.key] || null }; });
     }
   };
   A.pages = Pages;
