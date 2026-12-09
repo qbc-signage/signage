@@ -16,11 +16,12 @@
   async function show() {
     A.clear();
     var status = h("div", { class: "msg" });
+    var hours = await root.SettingsLogic.load(db);   // the working-hours window defines the work day
     A.view.appendChild(h("h2", { text: "Daily / weekly report (PowerPoint)" }));
     A.view.appendChild(h("p", { class: "note", text: "Builds the signage progress report as a PowerPoint file, in the same layout as the ZF-091 deck: cover, summary totals, works list, then one slide per job with the before and after photos. Use this on a PC (Chrome or Edge); the file downloads at the end. Photos are read from Google Drive, so each job takes a little while." }));
 
     // ---- controls
-    var today = ReportLogic.qatarToday(), wk = ReportLogic.weekSunSat(today);
+    var today = ReportLogic.qatarToday(hours.start), wk = ReportLogic.weekSunSat(today);
     var rDaily = h("input", { type: "radio", name: "rkind", checked: "checked" }), rWeekly = h("input", { type: "radio", name: "rkind" });
     var day = h("input", { type: "date", class: "full", value: today });
     var wFrom = h("input", { type: "date", class: "full", value: wk.from }), wTo = h("input", { type: "date", class: "full", value: wk.to });
@@ -87,7 +88,7 @@
           p.data.forEach(function (x) { (photosByJob[x.owner_id] = photosByJob[x.owner_id] || []).push(x); });
         }
 
-        var model = ReportLogic.buildModel({ kind: k, from: from, to: to, jobs: jobs, assetsById: assetsById, rules: rr.data, photosByJob: photosByJob, approvedBy: approvedNames });
+        var model = ReportLogic.buildModel({ kind: k, from: from, to: to, jobs: jobs, assetsById: assetsById, rules: rr.data, photosByJob: photosByJob, approvedBy: approvedNames, workStart: hours.start });
 
         // read the two photos per job from Drive (3 at a time, like the closing packs)
         var imageData = {}, wanted = [];
