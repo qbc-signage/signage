@@ -24,7 +24,7 @@
     A.clear();
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(h("h2", { text: "Closing packs" })); A.view.appendChild(status);
-    var jobs = [], zones = {}, rules = [];
+    var jobs = [], zones = {}, rules = [], hours = await root.SettingsLogic.load(db);
     try {
       var r = await db.from("install_jobs").select("id,cm_no,objectid,team,installer_completed_at,office_completed_at,pack_downloaded_at").eq("status", "complete").order("office_completed_at", { ascending: false }).range(0, 999);
       if (r.error) throw r.error; jobs = r.data;
@@ -41,7 +41,7 @@
     function visible() {
       var q = search.value.trim().toLowerCase();
       return jobs.filter(function (j) {
-        var d = PackLogic.qatarDate(j.installer_completed_at);
+        var d = PackLogic.qatarDate(j.installer_completed_at, hours.start);
         return (!teamSel.value || j.team === teamSel.value) && (!from.value || d >= from.value) && (!to.value || d <= to.value) && (!onlyNew.checked || !j.pack_downloaded_at) && (!q || (j.cm_no + " " + j.objectid).toLowerCase().indexOf(q) >= 0);
       });
     }
@@ -52,7 +52,7 @@
       vis.slice(0, shown).forEach(function (j) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[j.id]; cb.onchange = function () { if (cb.checked) chosen[j.id] = j; else delete chosen[j.id]; drawBtns(); };
         list.appendChild(h("div", { class: "pick", style: "cursor:default" }, cb, h("div", null, h("b", { text: "CM " + j.cm_no }), j.pack_downloaded_at ? h("span", { class: "badge", style: "background:#bbf7d0", text: "pack downloaded " + String(j.pack_downloaded_at).slice(0, 10) }) : null,
-          h("div", { class: "note", text: "OBJECTID " + j.objectid + " | Zone " + (zones[j.objectid] || "-") + " | " + j.team + " | installer completed " + (PackLogic.qatarDate(j.installer_completed_at) || "-") }))));
+          h("div", { class: "note", text: "OBJECTID " + j.objectid + " | Zone " + (zones[j.objectid] || "-") + " | " + j.team + " | installer completed " + (PackLogic.qatarDate(j.installer_completed_at, hours.start) || "-") }))));
       });
       if (vis.length > shown) list.appendChild(A.btn("Show more (" + (vis.length - shown) + " left)", function () { shown += 100; render(); }, "grey"));
       if (!vis.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
@@ -85,7 +85,7 @@
         if (!zip || !zipJobs.length) return; part++;
         progress.textContent = "Building ZIP file " + part + "...";
         var blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
-        var name = "Closing packs " + (PackLogic.qatarDate(new Date().toISOString())) + " part " + part + ".zip";
+        var name = "Closing packs " + (PackLogic.qatarDate(new Date().toISOString(), hours.start)) + " part " + part + ".zip";
         var a = h("a", { href: URL.createObjectURL(blob), download: name }); document.body.appendChild(a); a.click(); a.remove();
         var batch = zipJobs.slice(), line = h("div", { class: "card2" }, h("b", { text: name }), h("p", { class: "note", text: batch.length + " CM(s): " + batch.map(function (j) { return j.cm_no; }).join(", ") }));
         line.appendChild(A.btn("Yes, I saved this file: mark these CMs as downloaded", async function (ev) { try { await markDownloaded(batch); ev.target.disabled = true; ev.target.textContent = "Marked as downloaded"; render(); } catch (e) { out.className = "msg bad"; out.textContent = "Not marked: " + (e.message || e); } }, "small"));
@@ -103,7 +103,7 @@
               function (d, n) { progress.textContent = "CM " + j.cm_no + " (" + (i + 1) + " of " + sel.length + "): photos " + d + " of " + n + "..."; });
             if (bad) throw new Error(bad + " photo(s) could not be loaded from Drive. Try again.");
             progress.textContent = "CM " + j.cm_no + ": building the PDFs...";
-            var files = await PackLogic.buildCmFiles(root.PDFLib, j, { zone: zones[j.objectid] }, ordered, layout);
+            var files = await PackLogic.buildCmFiles(root.PDFLib, j, { zone: zones[j.objectid] }, ordered, layout, hours.start);
             if (mode === "folder") { for (var f of files) await writeFile(dir, f.path, f.bytes); await markDownloaded([j]); okList.push(j); }
             else { if (!zip) zip = new root.JSZip(); files.forEach(function (f) { zip.file(f.path.join("/"), f.bytes, { binary: true, compression: "STORE" }); }); zipJobs.push(j); okList.push(j); if (zipJobs.length >= ZIP_CMS) await flushZip(); }
           } catch (e) { fails.push("CM " + j.cm_no + ": " + (e.message || e)); }
