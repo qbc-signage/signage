@@ -78,6 +78,7 @@
 
         // read the two photos per job from Drive (3 at a time, like the closing packs)
         var imageData = {}, wanted = [];
+        if (root.COVER_BG) imageData.__cover = root.COVER_BG;
         model.jobs.forEach(function (x) { if (x.beforeId) wanted.push(x.beforeId); if (x.afterId) wanted.push(x.afterId); });
         wanted = wanted.filter(function (v, i) { return wanted.indexOf(v) === i; });
         var fails = 0;
@@ -90,8 +91,10 @@
         progress.textContent = "Building the PowerPoint file...";
         var pptx = ReportLogic.buildPptx(root.PptxGenJS, model, imageData);
         var name = ReportLogic.fileName(model, from, to);
-        var blob = await pptx.write({ outputType: "blob" });
-        var a2 = h("a", { href: URL.createObjectURL(blob), download: name }); document.body.appendChild(a2); a2.click(); a2.remove();
+        var data = await pptx.write({ outputType: "arraybuffer" });
+        var blob = new Blob([data], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+        var a2 = h("a", { href: URL.createObjectURL(blob), download: name }); document.body.appendChild(a2); a2.click();
+        setTimeout(function () { URL.revokeObjectURL(a2.href); a2.remove(); }, 10000);
         progress.textContent = "";
         out.className = "msg ok";
         out.textContent = "Done: " + name + " (" + model.jobs.length + " job(s), " + (3 + Math.max(1, Math.ceil(model.jobs.length / 14)) + model.jobs.length) + " slides). Check your downloads."
