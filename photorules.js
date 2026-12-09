@@ -1,0 +1,98 @@
+/* Photo rules page (Office / Head Manager): add or remove photo types and set the minimum quantity.
+   Edits the photo_rules table. Survey, install and scrap checklists all read from this table. */
+(function (root) {
+  "use strict";
+  var A = root.App, h = A.h, db = A.db;
+  var OWNERS = [["survey", "Survey"], ["install", "Installation"], ["scrap", "Removed (scrap)"]];
+  var PERS = [["job", "Whole job (one set of photos)"], ["sign", "Each sign slot"]];
+  var PARTS = [["", "(whole sign slot)"], ["sign", "Sign"], ["post", "Post"], ["foundation", "Foundation"]];
+  var PDFGROUPS = [["", "(not in PDF)"], ["before", "Before"], ["during", "During"], ["after", "After"], ["size_test", "Sizes / tests"]];
+
+  function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
+  function sel(options, current) {
+    var s = h("select");
+    options.forEach(function (o) { var op = h("option", { value: o[0], text: o[1] }); if (o[0] === current) op.selected = true; s.appendChild(op); });
+    return s;
+  }
+  function ownerLabel(o) { var x = OWNERS.filter(function (q) { return q[0] === o; })[0]; return x ? x[1] : o; }
+  function friendly(e) {
+    var m = (e && e.message) || String(e);
+    if (/duplicate key/.test(m)) return "This category is already used. Pick another one.";
+    if (/row-level security|permission denied/i.test(m)) return "The database refused the change. The photo_rules table may need a write policy for Office users.";
+    return m;
+  }
+
+  async function show() {
+    A.clear();
+    var status = h("div", { class: "msg", text: "Loading..." });
+    A.view.appendChild(h("h2", { text: "Photo rules" })); A.view.appendChild(status);
+    var rows = [];
+    try {
+      var r = await db.from("photo_rules").select("owner_type,per,part,category,label,min_count,pdf_group,sort_order").order("owner_type").order("sort_order").range(0, 999);
+      if (r.error) throw r.error; rows = r.data || [];
+    } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(A.backBtn()); return; }
+    status.textContent = "";
+    A.view.appendChild(h("p", { class: "note", text: "These rules decide which photos the survey and installation checklists ask for, and the minimum number of each. Removing a rule does not delete photos already taken." }));
+    var msg = h("div", { class: "msg" }), body = h("div");
+    A.view.appendChild(msg); A.view.appendChild(body);
+
+    function draw() {
+      body.replaceChildren();
+      OWNERS.forEach(function (ow) {
+        var list = rows.filter(function (x) { return x.owner_type === ow[0]; }).sort(function (a, b) { return a.sort_order - b.sort_order; });
+        body.appendChild(h("h3", { text: ow[1] + " (" + list.length + ")" }));
+        if (!list.length) body.appendChild(h("p", { class: "note", text: "No rules." }));
+        list.forEach(function (rule) {
+          var min = h("input", { type: "number", min: "0", max: "20", value: String(rule.min_count), style: "width:70px" });
+          var line = h("div", { class: "card2" },
+            h("b", { text: rule.label }),
+            h("div", { class: "note", text: rule.category + " | " + (rule.per === "sign" ? "each sign" + (rule.part ? ", " + rule.part : "") : "whole job") + (rule.pdf_group ? " | PDF: " + rule.pdf_group : "") + " | order " + rule.sort_order }),
+            fld("Minimum photos", min),
+            A.btn("Save minimum", async function () {
+              var v = parseInt(min.value, 10);
+              if (isNaN(v) || v < 0 || v > 20) { msg.className = "msg bad"; msg.textContent = "Minimum must be a number from 0 to 20."; return; }
+              var r = await db.from("photo_rules").update({ min_count: v }).eq("category", rule.category);
+              if (r.error) { msg.className = "msg bad"; msg.textContent = friendly(r.error); return; }
+              rule.min_count = v; msg.className = "msg ok"; msg.textContent = "Saved."; draw();
+            }, "small"),
+            A.btn("Remove", async function () {
+              if (!confirm("Remove the photo type '" + rule.label + "' (" + rule.category + ")? Photos already taken stay, but the checklist will no longer ask for this photo.")) return;
+              var r = await db.from("photo_rules").delete().eq("category", rule.category);
+              if (r.error) { msg.className = "msg bad"; msg.textContent = friendly(r.error); return; }
+              rows = rows.filter(function (x) { return x !== rule; }); msg.className = "msg ok"; msg.textContent = "Removed."; draw();
+            }, "small grey"));
+          body.appendChild(line);
+        });
+      });
+
+      // ---- add a new rule
+      var nOwner = sel(OWNERS, "install"), nPer = sel(PERS, "job"), nPart = sel(PARTS, ""), nPdf = sel(PDFGROUPS, "");
+      var nLabel = h("input", { type: "text", placeholder: "e.g. After: side of sign", class: "full" });
+      var nCat = h("input", { type: "text", placeholder: "e.g. after_side (small letters, no spaces)", class: "full" });
+      var nMin = h("input", { type: "number", min: "0", max: "20", value: "1", style: "width:70px" });
+      var nSort = h("input", { type: "number", min: "0", max: "999", value: "50", style: "width:70px" });
+      function syncPart() { nPart.disabled = nPer.value !== "sign"; }
+      nPer.onchange = syncPart; syncPart();
+      body.appendChild(h("h3", { text: "Add a photo type" }));
+      body.appendChild(h("div", { class: "card2" },
+        fld("Where", nOwner), fld("Label (what people see)", nLabel), fld("Category (short code)", nCat),
+        fld("Photos needed per", nPer), fld("Part", nPart), fld("PDF section", nPdf),
+        fld("Minimum photos", nMin), fld("Order", nSort),
+        A.btn("Add", async function () {
+          var label = nLabel.value.trim(), cat = nCat.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+          var v = parseInt(nMin.value, 10), so = parseInt(nSort.value, 10);
+          if (!label || !cat) { msg.className = "msg bad"; msg.textContent = "Type the label and the category first."; return; }
+          if (isNaN(v) || v < 0 || v > 20) { msg.className = "msg bad"; msg.textContent = "Minimum must be a number from 0 to 20."; return; }
+          if (isNaN(so) || so < 0 || so > 999) { msg.className = "msg bad"; msg.textContent = "Order must be a number from 0 to 999."; return; }
+          if (rows.some(function (x) { return x.category === cat; })) { msg.className = "msg bad"; msg.textContent = "This category is already used. Pick another one."; return; }
+          var rec = { owner_type: nOwner.value, per: nPer.value, part: nPer.value === "sign" ? (nPart.value || null) : null, category: cat, label: label, min_count: v, pdf_group: nPdf.value || null, sort_order: so };
+          var r = await db.from("photo_rules").insert(rec).select("owner_type,per,part,category,label,min_count,pdf_group,sort_order");
+          if (r.error) { msg.className = "msg bad"; msg.textContent = friendly(r.error); return; }
+          rows.push(r.data[0]); msg.className = "msg ok"; msg.textContent = "Added. It shows in the checklists now."; draw();
+        })));
+    }
+    draw();
+    A.view.appendChild(A.backBtn());
+  }
+  A.routes.push({ hash: "#photorules", page: "photo_rules", fn: show });
+})(window);
