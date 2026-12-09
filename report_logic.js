@@ -54,19 +54,17 @@
     return { head: ["To Date", "Asset Type", "No. of Works Done"], rows: rows, total: ["Total Location Work Done", String(cumJobs.length)] };
   }
   // summary table 2: the report period itself, one row per asset type (daily) or per day + asset type (weekly);
-  // zones merge into the row: "Zone 91", or "Zones 91, 92" when the works span several
-  function zoneText(zones) { return zones.length === 1 ? "Zone " + zones[0] : "Zones " + zones.join(", "); }
+  // one line per zone per asset type; works of the same type in the same zone merge with summed qty
   function summaryPeriod(sel, assetsById, kind) {
     var m = {}, order = [];
     sel.forEach(function (j) {
       var a = assetsById[j.objectid] || {};
-      var d = qatarDate(j.installer_completed_at), type = a.sub_category || "-";
-      var k = (kind === "weekly" ? d + "|" : "") + type;
-      if (!m[k]) { m[k] = { date: d, type: type, zones: [], count: 0 }; order.push(k); }
-      if (m[k].zones.indexOf(a.zone || "-") < 0) m[k].zones.push(a.zone || "-");
+      var d = qatarDate(j.installer_completed_at), type = a.sub_category || "-", zone = a.zone || "-";
+      var k = (kind === "weekly" ? d + "|" : "") + zone + "|" + type;
+      if (!m[k]) { m[k] = { date: d, zone: zone, type: type, count: 0 }; order.push(k); }
       m[k].count++;
     });
-    var rows = order.sort().map(function (k) { var g = m[k]; return [fmtShort(g.date), zoneText(g.zones.sort()), g.type, String(g.count)]; });
+    var rows = order.sort().map(function (k) { var g = m[k]; return [fmtShort(g.date), "Zone " + g.zone, g.type, String(g.count)]; });
     return { head: ["Date", "Zone", "Asset Type", "No. of Works Done"], rows: rows, total: ["Total", String(sel.length)] };
   }
 
