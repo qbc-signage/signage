@@ -109,13 +109,15 @@
     pptx.layout = "A4L";
     var W = 11.69, M = 0.55, CW = W - 2 * M;
 
-    // ---- slide 1: cover
+    // ---- slide 1: cover (layout matches the ZF-091 deck: photo + diagonal + logo are baked into one background image)
     var s = pptx.addSlide();
     s.background = { color: MAGENTA };
-    s.addText(model.coverLine1, { x: M, y: 0.35, w: CW, h: 0.5, fontSize: 24, bold: true, color: "FFFFFF", fontFace: "Calibri" });
-    s.addText(model.coverLine2, { x: M, y: 0.95, w: CW, h: 0.4, fontSize: 18, bold: true, color: TAN, fontFace: "Calibri" });
-    s.addText(model.title, { x: M, y: 3.4, w: CW, h: 1.6, fontSize: 44, bold: true, color: "FFFFFF", fontFace: "Calibri" });
-    s.addText(model.period, { x: M, y: 5.2, w: CW, h: 0.5, fontSize: 18, color: "FFFFFF", fontFace: "Calibri" });
+    var cover = imageData.__cover || (typeof root !== "undefined" && root.COVER_BG) || (typeof COVER_BG !== "undefined" ? COVER_BG : null);
+    if (cover) s.addImage({ data: cover, x: 0, y: 0, w: W, h: 8.27 });
+    s.addText(model.coverLine1, { x: 0.1, y: 0.24, w: 9.8, h: 0.55, fontSize: 30, bold: true, color: "FFFFFF", fontFace: "Calibri" });
+    s.addText(model.coverLine2, { x: 0.1, y: 1.1, w: 8, h: 0.5, fontSize: 28, bold: true, color: "D2B199", fontFace: "Calibri" });
+    s.addText([{ text: model.kindLabel + " Signage", options: { breakLine: true } }, { text: "Progress Report" }],
+      { x: 0.14, y: 4.1, w: 7.5, h: 1.5, fontSize: 44, bold: true, color: "FFFFFF", fontFace: "Calibri", lineSpacing: 54 });
 
     // ---- slide 2: summary
     s = pptx.addSlide();
