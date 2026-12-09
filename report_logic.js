@@ -1,0 +1,184 @@
+/* Daily and weekly PowerPoint progress reports (Office / Head Manager, on a PC).
+   Follows Saleem's ZF-091 deck: magenta cover, Summary slide, Works Summary list,
+   then one slide per job with the first Before work photo and the After: front of sign photo of sign 1.
+   Pure functions: work in the browser and in Node (tests). */
+(function (root) {
+  "use strict";
+
+  var MAGENTA = "8E1D58", TAN = "D6C28A", BLUE = "4472C4", ORANGE = "ED7D31", HEAD_FILL = "D0D8E7", GREY = "666666";
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  var DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var LIST_HEAD = ["Slide", "OBJECT ID", "Work Order", "Asset Name", "Zone", "Coordinates", "PWA ENG."];
+  var JOB_HEAD = ["OBJECT ID", "Work Order", "Asset Name", "Zone", "Coordinates", "PWA ENG."];
+  var LIST_ROWS = 14;   // job rows per Works Summary slide
+
+  // ---------- dates (all report days are Qatar days, UTC+3) ----------
+  function qatarDate(iso) {   // calendar day in Qatar of a timestamp
+    if (!iso) return "";
+    var t = Date.parse(iso); if (isNaN(t)) return String(iso).slice(0, 10);
+    return new Date(t + 3 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+  function qatarToday() { return qatarDate(new Date().toISOString()); }
+  function addDays(d, n) { var t = Date.parse(d + "T00:00:00Z"); return new Date(t + n * 86400000).toISOString().slice(0, 10); }
+  function dayName(d) { return DAYS[new Date(Date.parse(d + "T00:00:00Z")).getUTCDay()]; }
+  function fmtShort(d) { if (!d) return "-"; var p = d.split("-"); return String(Number(p[2])) + "-" + MONTHS[Number(p[1]) - 1] + "-" + p[0].slice(2); }   // 25-Nov-26
+  function fmtLong(d) { if (!d) return "-"; var p = d.split("-"); return dayName(d) + ", " + Number(p[2]) + "-" + MONTHS[Number(p[1]) - 1] + "-" + p[0]; }   // Wednesday, 25-Nov-2026
+  function weekSunSat(d) { var back = new Date(Date.parse(d + "T00:00:00Z")).getUTCDay(); return { from: addDays(d, -back), to: addDays(d, 6 - back) }; }
+  function inRange(d, from, to) { return d && d >= from && d <= to; }
+
+  // ---------- rows ----------
+  function coords(a) {
+    if (!a || a.lng == null || a.lat == null) return "-";
+    return String(a.lng) + "," + String(a.lat);   // same order as the ZF-091 deck (longitude, latitude)
+  }
+  function jobRow(j, a) {
+    a = a || {};
+    return [String(j.objectid || "-"), String(j.cm_no || "-"), a.sub_category || "-", a.zone || "-", coords(a), a.pwa_eng_app || "-"];
+  }
+  function selectJobs(jobs, from, to) {
+    return jobs.filter(function (j) { return inRange(qatarDate(j.installer_completed_at), from, to); })
+      .sort(function (x, y) { var dx = qatarDate(x.installer_completed_at), dy = qatarDate(y.installer_completed_at); return dx < dy ? -1 : dx > dy ? 1 : (String(x.cm_no) < String(y.cm_no) ? -1 : 1); });
+  }
+  function groupCount(rows, keyFn) {
+    var m = {}, order = [];
+    rows.forEach(function (r) { var k = keyFn(r); if (m[k] == null) { m[k] = 0; order.push(k); } m[k]++; });
+    return order.map(function (k) { return { key: k, count: m[k] }; });
+  }
+
+  // summary table 1: everything done up to the end of the report period, one row per asset type
+  function summaryToDate(cumJobs, assetsById, endDate) {
+    var groups = groupCount(cumJobs, function (j) { return (assetsById[j.objectid] || {}).sub_category || "-"; });
+    var rows = groups.map(function (g) { return [fmtShort(endDate), g.key, String(g.count)]; });
+    return { head: ["To Date", "Asset Type", "No. of Works Done"], rows: rows, total: ["Total Location Work Done", String(cumJobs.length)] };
+  }
+  // summary table 2: the report period itself, one row per day + zone + asset type
+  function summaryPeriod(sel, assetsById) {
+    var groups = groupCount(sel, function (j) { var a = assetsById[j.objectid] || {}; return qatarDate(j.installer_completed_at) + "|" + (a.zone || "-") + "|" + (a.sub_category || "-"); });
+    var rows = groups.sort(function (x, y) { return x.key < y.key ? -1 : 1; }).map(function (g) { var p = g.key.split("|"); return [fmtShort(p[0]), "Zone " + p[1], p[2], String(g.count)]; });
+    return { head: ["Date", "Zone", "Asset Type", "No. of Works Done"], rows: rows, total: ["Total", String(sel.length)] };
+  }
+
+  // ---------- photos: first "Before work" photo and "After: front of sign" of sign 1 ----------
+  function pickPhotos(rules, photos) {
+    var inst = rules.filter(function (r) { return r.owner_type === "install"; }).sort(function (a, b) { return (a.sort_order || 999) - (b.sort_order || 999); });
+    var beforeRule = inst.filter(function (r) { return r.pdf_group === "before"; })[0] || inst.filter(function (r) { return /^before/i.test(r.label || ""); })[0];
+    var afterRule = inst.filter(function (r) { return r.pdf_group === "after" && /front/i.test(r.label || ""); })[0] || inst.filter(function (r) { return r.pdf_group === "after"; })[0];
+    function first(cat, sign1) {
+      var list = photos.filter(function (p) { return p.category === cat && (!sign1 || p.sign_no === 1); });
+      if (!list.length && sign1) list = photos.filter(function (p) { return p.category === cat; });
+      list.sort(function (a, b) { return String(a.taken_at) < String(b.taken_at) ? -1 : 1; });
+      return list[0] || null;
+    }
+    return {
+      before: beforeRule ? first(beforeRule.category, false) : null,
+      after: afterRule ? first(afterRule.category, true) : null
+    };
+  }
+
+  // ---------- the whole deck as data ----------
+  // o: { kind: "daily"|"weekly", from, to, jobs (all with installer_completed_at), assetsById, rules, photosByJob }
+  function buildModel(o) {
+    var sel = selectJobs(o.jobs, o.from, o.to);
+    var cum = o.jobs.filter(function (j) { var d = qatarDate(j.installer_completed_at); return d && d <= o.to; });
+    var kindLabel = o.kind === "weekly" ? "Weekly" : "Daily";
+    var period = o.kind === "weekly" ? fmtLong(o.from) + "  to  " + fmtLong(o.to) : fmtLong(o.from);
+    var jobs = sel.map(function (j) {
+      var pick = pickPhotos(o.rules || [], (o.photosByJob || {})[j.id] || []);
+      return { job: j, date: qatarDate(j.installer_completed_at), row: jobRow(j, o.assetsById[j.objectid]), beforeId: pick.before ? pick.before.drive_file_id : null, afterId: pick.after ? pick.after.drive_file_id : null };
+    });
+    var firstJobSlide = 3 + Math.max(1, Math.ceil(jobs.length / LIST_ROWS));   // cover + summary + works summary slide(s)
+    return {
+      kindLabel: kindLabel,
+      title: kindLabel + " Signage Progress Report",
+      coverLine1: "ZF_091 Maintenance Qatar South & Outer Doha",
+      coverLine2: "Road Maintenance Department",
+      period: period,
+      toDate: summaryToDate(cum, o.assetsById, o.to),
+      periodTable: summaryPeriod(sel, o.assetsById),
+      listHead: LIST_HEAD,
+      listRows: jobs.map(function (x, i) { return [String(firstJobSlide + i)].concat(x.row); }),
+      jobs: jobs
+    };
+  }
+
+  // ---------- model -> .pptx (PptxGenJS is passed in; works in the browser and in Node) ----------
+  function buildPptx(PptxGenJS, model, imageData) {
+    imageData = imageData || {};   // drive_file_id -> data URL ("data:image/jpeg;base64,...")
+    var pptx = new PptxGenJS();
+    pptx.defineLayout({ name: "A4L", width: 11.69, height: 8.27 });
+    pptx.layout = "A4L";
+    var W = 11.69, M = 0.55, CW = W - 2 * M;
+
+    // ---- slide 1: cover
+    var s = pptx.addSlide();
+    s.background = { color: MAGENTA };
+    s.addText(model.coverLine1, { x: M, y: 0.35, w: CW, h: 0.5, fontSize: 24, bold: true, color: "FFFFFF", fontFace: "Calibri" });
+    s.addText(model.coverLine2, { x: M, y: 0.95, w: CW, h: 0.4, fontSize: 18, bold: true, color: TAN, fontFace: "Calibri" });
+    s.addText(model.title, { x: M, y: 3.4, w: CW, h: 1.6, fontSize: 44, bold: true, color: "FFFFFF", fontFace: "Calibri" });
+    s.addText(model.period, { x: M, y: 5.2, w: CW, h: 0.5, fontSize: 18, color: "FFFFFF", fontFace: "Calibri" });
+
+    // ---- slide 2: summary
+    s = pptx.addSlide();
+    s.addText("Summary", { x: M, y: 0.45, w: CW, h: 0.7, fontSize: 32, bold: true, color: MAGENTA, fontFace: "Calibri" });
+    function summaryTable(t, title, y) {
+      var rows = [[{ text: title, options: { colspan: t.head.length, fill: MAGENTA, color: "FFFFFF", bold: true, align: "center", fontSize: 14 } }]];
+      rows.push(t.head.map(function (h) { return { text: h, options: { fill: MAGENTA, color: "FFFFFF", bold: true, align: "center", fontSize: 12 } }; }));
+      t.rows.forEach(function (r) { rows.push(r.map(function (c, i) { return { text: c, options: { align: "center", fontSize: 12, bold: i === r.length - 1 } }; })); });
+      var tot = t.total.map(function (c, i) { return { text: c, options: { align: "center", fontSize: 12, bold: true, colspan: i === 0 ? t.head.length - 1 : 1 } }; });
+      rows.push(tot);
+      s.addTable(rows, { x: M, y: y, w: CW, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: 0.32, autoPage: false });
+    }
+    summaryTable(model.toDate, "Progress Report", 1.35);
+    summaryTable(model.periodTable, model.kindLabel + " Progress Report", 3.85);
+
+    // ---- works summary list (one or more slides)
+    var chunks = [];
+    for (var i = 0; i < model.listRows.length; i += LIST_ROWS) chunks.push(model.listRows.slice(i, i + LIST_ROWS));
+    if (!chunks.length) chunks = [[]];
+    chunks.forEach(function (chunk) {
+      var sl = pptx.addSlide();
+      sl.addText("Works Summary", { x: M, y: 0.35, w: CW, h: 0.6, fontSize: 28, bold: true, color: MAGENTA, align: "center", fontFace: "Calibri" });
+      var rows = [model.listHead.map(function (h) { return { text: h, options: { fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } }; })];
+      chunk.forEach(function (r) { rows.push(r.map(function (c) { return { text: c, options: { align: "center", fontSize: 10.5 } }; })); });
+      if (!chunk.length) rows.push([{ text: "No work was completed in this period.", options: { colspan: model.listHead.length, align: "center", fontSize: 12, color: GREY } }]);
+      sl.addTable(rows, { x: 0.35, y: 1.1, w: W - 0.7, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: 0.3, autoPage: false });
+    });
+
+    // ---- one slide per job: date, the job row, before / after photos
+    model.jobs.forEach(function (x) {
+      var sl = pptx.addSlide();
+      sl.addText("Maintenance Qatar South & Outer Doha_ ZF091", { x: M, y: 0.15, w: CW, h: 0.45, fontSize: 16, bold: true, color: BLUE, fontFace: "Calibri" });
+      sl.addShape("rect", { x: M, y: 0.62, w: CW, h: 0.035, fill: ORANGE, line: { type: "none" } });
+      var rows = [
+        [{ text: fmtLong(x.date), options: { colspan: JOB_HEAD.length, bold: true, align: "center", fontSize: 13 } }],
+        JOB_HEAD.map(function (h) { return { text: h, options: { fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } }; }),
+        x.row.map(function (c) { return { text: c, options: { align: "center", fontSize: 10.5, bold: true } }; }),
+        [{ text: "Before Photo", options: { colspan: 3, fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } },
+         { text: "After Photo", options: { colspan: 3, fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } }]
+      ];
+      sl.addTable(rows, { x: M, y: 0.78, w: CW, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: 0.32, autoPage: false });
+      var picY = 2.35, picH = 5.35, picW = (CW - 0.2) / 2;
+      function pic(dataUrl, px, label) {
+        if (dataUrl) { sl.addImage({ data: dataUrl, x: px, y: picY, w: picW, h: picH, sizing: { type: "contain", w: picW, h: picH } }); }
+        else {
+          sl.addShape("rect", { x: px, y: picY, w: picW, h: picH, fill: "F5F5F5", line: { color: "BBBBBB", pt: 0.75 } });
+          sl.addText("No " + label + " photo was recorded", { x: px, y: picY + picH / 2 - 0.2, w: picW, h: 0.4, align: "center", fontSize: 12, color: "B00020", fontFace: "Calibri" });
+        }
+      }
+      pic(x.beforeId && imageData[x.beforeId], M, "before");
+      pic(x.afterId && imageData[x.afterId], M + picW + 0.2, "after");
+    });
+
+    return pptx;
+  }
+
+  function fileName(model, from, to) {
+    if (model.kindLabel === "Weekly") return "Weekly Signage Progress Report " + from + " to " + to + ".pptx";
+    return "Daily Signage Progress Report " + from + ".pptx";
+  }
+
+  var api = { qatarDate: qatarDate, qatarToday: qatarToday, addDays: addDays, fmtShort: fmtShort, fmtLong: fmtLong, weekSunSat: weekSunSat,
+    selectJobs: selectJobs, jobRow: jobRow, coords: coords, pickPhotos: pickPhotos, summaryToDate: summaryToDate, summaryPeriod: summaryPeriod,
+    buildModel: buildModel, buildPptx: buildPptx, fileName: fileName, LIST_HEAD: LIST_HEAD, JOB_HEAD: JOB_HEAD };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.ReportLogic = api;
+})(typeof window !== "undefined" ? window : globalThis);
