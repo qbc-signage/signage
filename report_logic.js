@@ -13,12 +13,12 @@
   var LIST_ROWS = 14;   // job rows per Works Summary slide
 
   // ---------- dates (all report days are Qatar days, UTC+3) ----------
-  function qatarDate(iso) {   // calendar day in Qatar of a timestamp
+  function qatarDate(iso, startHour) {   // work day of a timestamp: Qatar day of (time minus the working-hours start hour); 0 = plain Qatar calendar day
     if (!iso) return "";
     var t = Date.parse(iso); if (isNaN(t)) return String(iso).slice(0, 10);
-    return new Date(t + 3 * 3600 * 1000).toISOString().slice(0, 10);
+    return new Date(t + (3 - (Number(startHour) || 0)) * 3600 * 1000).toISOString().slice(0, 10);
   }
-  function qatarToday() { return qatarDate(new Date().toISOString()); }
+  function qatarToday(startHour) { return qatarDate(new Date().toISOString(), startHour); }
   function addDays(d, n) { var t = Date.parse(d + "T00:00:00Z"); return new Date(t + n * 86400000).toISOString().slice(0, 10); }
   function dayName(d) { return DAYS[new Date(Date.parse(d + "T00:00:00Z")).getUTCDay()]; }
   function fmtShort(d) { if (!d) return "-"; var p = d.split("-"); return String(Number(p[2])) + "-" + MONTHS[Number(p[1]) - 1] + "-" + p[0].slice(2); }   // 25-Nov-26
@@ -37,9 +37,9 @@
     var eng = (approvedBy && approvedBy[j.objectid]) || a.pwa_eng_app || "-";
     return [String(j.objectid || "-"), String(j.cm_no || "-"), a.sub_category || "-", a.zone || "-", coords(a), eng];
   }
-  function selectJobs(jobs, from, to) {
-    return jobs.filter(function (j) { return inRange(qatarDate(j.installer_completed_at), from, to); })
-      .sort(function (x, y) { var dx = qatarDate(x.installer_completed_at), dy = qatarDate(y.installer_completed_at); return dx < dy ? -1 : dx > dy ? 1 : (String(x.cm_no) < String(y.cm_no) ? -1 : 1); });
+  function selectJobs(jobs, from, to, startHour) {
+    return jobs.filter(function (j) { return inRange(qatarDate(j.installer_completed_at, startHour), from, to); })
+      .sort(function (x, y) { var dx = qatarDate(x.installer_completed_at, startHour), dy = qatarDate(y.installer_completed_at, startHour); return dx < dy ? -1 : dx > dy ? 1 : (String(x.cm_no) < String(y.cm_no) ? -1 : 1); });
   }
   function groupCount(rows, keyFn) {
     var m = {}, order = [];
@@ -55,11 +55,11 @@
   }
   // summary table 2: the report period itself, one row per asset type (daily) or per day + asset type (weekly);
   // one line per zone per asset type; works of the same type in the same zone merge with summed qty
-  function summaryPeriod(sel, assetsById, kind) {
+  function summaryPeriod(sel, assetsById, kind, startHour) {
     var m = {}, order = [];
     sel.forEach(function (j) {
       var a = assetsById[j.objectid] || {};
-      var d = qatarDate(j.installer_completed_at), type = a.sub_category || "-", zone = a.zone || "-";
+      var d = qatarDate(j.installer_completed_at, startHour), type = a.sub_category || "-", zone = a.zone || "-";
       var k = (kind === "weekly" ? d + "|" : "") + zone + "|" + type;
       if (!m[k]) { m[k] = { date: d, zone: zone, type: type, count: 0 }; order.push(k); }
       m[k].count++;
@@ -88,13 +88,14 @@
   // ---------- the whole deck as data ----------
   // o: { kind: "daily"|"weekly", from, to, jobs (all with installer_completed_at), assetsById, rules, photosByJob }
   function buildModel(o) {
-    var sel = selectJobs(o.jobs, o.from, o.to);
-    var cum = o.jobs.filter(function (j) { var d = qatarDate(j.installer_completed_at); return d && d <= o.to; });
+    var ws = o.workStart || 0;   // working-hours start hour: the work day runs from this hour to the same hour the next day
+    var sel = selectJobs(o.jobs, o.from, o.to, ws);
+    var cum = o.jobs.filter(function (j) { var d = qatarDate(j.installer_completed_at, ws); return d && d <= o.to; });
     var kindLabel = o.kind === "weekly" ? "Weekly" : "Daily";
     var period = o.kind === "weekly" ? fmtLong(o.from) + "  to  " + fmtLong(o.to) : fmtLong(o.from);
     var jobs = sel.map(function (j) {
       var pick = pickPhotos(o.rules || [], (o.photosByJob || {})[j.id] || []);
-      return { job: j, date: qatarDate(j.installer_completed_at), row: jobRow(j, o.assetsById[j.objectid], o.approvedBy), beforeId: pick.before ? pick.before.drive_file_id : null, afterId: pick.after ? pick.after.drive_file_id : null };
+      return { job: j, date: qatarDate(j.installer_completed_at, ws), row: jobRow(j, o.assetsById[j.objectid], o.approvedBy), beforeId: pick.before ? pick.before.drive_file_id : null, afterId: pick.after ? pick.after.drive_file_id : null };
     });
     return {
       kindLabel: kindLabel,
@@ -103,7 +104,7 @@
       coverLine2: "Road Maintenance Department",
       period: period,
       toDate: summaryToDate(cum, o.assetsById, o.to),
-      periodTable: summaryPeriod(sel, o.assetsById, o.kind),
+      periodTable: summaryPeriod(sel, o.assetsById, o.kind, ws),
       listHead: LIST_HEAD,
       listRows: jobs.map(function (x, i) { return [String(i + 1)].concat(x.row); }),   // "Slide" column is a serial number (1, 2, 3...) like the ZF-091 deck
       jobs: jobs
