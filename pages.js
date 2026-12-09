@@ -21,6 +21,7 @@
     { key: "audit", label: "Audit log", hash: "#audit", roles: ["office", "head_manager"], grey: true },
     { key: "cleanup", label: "Photo clean-up", hash: "#cleanup", roles: ["office", "head_manager"], grey: true },
     { key: "photo_test", label: "Photo test", hash: "#phototest", roles: ["office", "head_manager"], grey: true },
+    { key: "photo_rules", label: "Photo rules (types + minimum)", hash: "#photorules", roles: ["office", "head_manager"], grey: true },
     { key: "users", label: "Users", hash: "#users", roles: ["office", "head_manager"], fixed: true }
   ];
   // small counters on the home buttons (each returns a text like " (3 to do)" or ""; failures are ignored)
