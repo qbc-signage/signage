@@ -23,7 +23,7 @@
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(h("h2", { text: "Review installations" })); A.view.appendChild(status);
     var cols = "id,cm_no,objectid,team,status,return_reason,installer_completed_at,office_completed_at,submit_lat,submit_lng";
-    var pending = [], returned = [], done = [], assets = {}, props = {};
+    var pending = [], returned = [], done = [], assets = {}, props = {}, hours = await root.SettingsLogic.load(db);
     try {
       var r1 = await db.from("install_jobs").select(cols).eq("status", "pending_review").order("installer_completed_at").range(0, 999); if (r1.error) throw r1.error; pending = r1.data;
       var r2 = await db.from("install_jobs").select(cols).eq("status", "in_progress").not("return_reason", "is", null).order("cm_no").range(0, 999); if (r2.error) throw r2.error; returned = r2.data;
@@ -38,8 +38,9 @@
     var search = h("input", { type: "search", placeholder: "Search CM or OBJECTID", class: "full" }), box = h("div");
     function row(j) {
       var lc = (j.status === "pending_review" || j.status === "complete") ? locCheck(j, assets[j.objectid]) : { level: "ok", text: "" }, pr = props[j.cm_no], notApproved = pr && pr.status !== "approved" && !(pr.early_start && pr.early_start_approved_by);
+      var outsideHours = hours && j.installer_completed_at && !root.SettingsLogic.inWindow(j.installer_completed_at, hours);
       var item = h("div", { class: "pick" }, h("div", { style: "flex:1" }, h("b", { text: "CM " + j.cm_no }), h("span", { class: "badge", text: j.team }),
-        lc.level === "warn" ? flag(lc.text, true) : null, notApproved ? flag("proposal not approved", true) : null,
+        lc.level === "warn" ? flag(lc.text, true) : null, notApproved ? flag("proposal not approved", true) : null, outsideHours ? flag("outside working hours", true) : null,
         h("div", { class: "note", text: "OBJECTID " + j.objectid + " | installer completed " + when(j.installer_completed_at) + (j.office_completed_at ? " | office completed " + when(j.office_completed_at) : "") }),
         j.return_reason && j.status === "in_progress" ? h("div", { class: "note", text: "Returned: " + j.return_reason }) : null));
       item.onclick = function () { location.hash = "#review/" + encodeURIComponent(j.cm_no); };
@@ -94,6 +95,8 @@
     var approved = prop && (prop.status === "approved" || (prop.early_start && prop.early_start_approved_by));
     if (!approved) issues.push("The proposal is not approved.");
     var lc = locCheck(job, asset); if (lc.level === "warn") issues.push(lc.text + ".");
+    var hours = await root.SettingsLogic.load(db);
+    if (hours && job.installer_completed_at && !root.SettingsLogic.inWindow(job.installer_completed_at, hours)) issues.push("Submitted outside working hours (" + root.SettingsLogic.windowText(hours) + ").");
     var c = h("div", { class: "card2" });
     [["OBJECTID", job.objectid], ["Zone", asset.zone || "-"], ["Team", job.team], ["Status", job.status], ["Installer completed", when(job.installer_completed_at)], ["Office completed", when(job.office_completed_at)],
      ["Approval", approved ? "Approved" + (prop.approved_by ? " by " + prop.approved_by : "") : (prop ? prop.status : "no proposal")]].forEach(function (x) { c.appendChild(A.row(x[0], String(x[1]))); });
