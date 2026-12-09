@@ -146,11 +146,15 @@
       sl.addTable(rows, { x: 0.35, y: 1.1, w: W - 0.7, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: 0.3, autoPage: false });
     });
 
-    // ---- one slide per job: date, the job row, before / after photos
+    // ---- one slide per job: header with both logos, date, the job row, before / after photos (matches the ZF-091 deck)
+    var logoAshghal = imageData.__ashghal || (typeof root !== "undefined" && root.LOGO_ASHGHAL) || null;
+    var logoQbc = imageData.__qbc || (typeof root !== "undefined" && root.LOGO_QBC) || null;
     model.jobs.forEach(function (x) {
       var sl = pptx.addSlide();
-      sl.addText("Maintenance Qatar South & Outer Doha_ ZF091", { x: M, y: 0.15, w: CW, h: 0.45, fontSize: 16, bold: true, color: BLUE, fontFace: "Calibri" });
-      sl.addShape("rect", { x: M, y: 0.62, w: CW, h: 0.035, fill: ORANGE, line: { type: "none" } });
+      sl.addText("Maintenance Qatar South & Outer Doha_ ZF091", { x: 0.07, y: 0.05, w: W - 0.14, h: 0.5, fontSize: 28, bold: true, color: "95B3D7", fontFace: "Calibri" });
+      if (logoAshghal) sl.addImage({ data: logoAshghal, x: 0.23, y: 0.75, w: 1.3, h: 1.17 });
+      if (logoQbc) sl.addImage({ data: logoQbc, x: 8.75, y: 1.08, w: 2.6, h: 0.72 });
+      sl.addShape("rect", { x: 0.27, y: 2.02, w: 11.15, h: 0.05, fill: ORANGE, line: { type: "none" } });
       var rows = [
         [{ text: fmtLong(x.date), options: { colspan: JOB_HEAD.length, bold: true, align: "center", fontSize: 13 } }],
         JOB_HEAD.map(function (h) { return { text: h, options: { fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } }; }),
@@ -158,17 +162,16 @@
         [{ text: "Before Photo", options: { colspan: 3, fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } },
          { text: "After Photo", options: { colspan: 3, fill: HEAD_FILL, bold: true, align: "center", fontSize: 11 } }]
       ];
-      sl.addTable(rows, { x: M, y: 0.78, w: CW, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: 0.32, autoPage: false });
-      var picY = 2.35, picH = 5.35, picW = (CW - 0.2) / 2;
-      function pic(dataUrl, px, label) {
-        if (dataUrl) { sl.addImage({ data: dataUrl, x: px, y: picY, w: picW, h: picH, sizing: { type: "contain", w: picW, h: picH } }); }
-        else {
-          sl.addShape("rect", { x: px, y: picY, w: picW, h: picH, fill: "F5F5F5", line: { color: "BBBBBB", pt: 0.75 } });
-          sl.addText("No " + label + " photo was recorded", { x: px, y: picY + picH / 2 - 0.2, w: picW, h: 0.4, align: "center", fontSize: 12, color: "B00020", fontFace: "Calibri" });
-        }
+      sl.addTable(rows, { x: 0.25, y: 2.33, w: 10.92, colW: [1.83, 1.92, 1.72, 0.95, 2.08, 2.42], border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: [0.65, 0.43, 0.43, 0.55], autoPage: false });
+      // photo row: two bordered cells filled light blue-grey, each photo centered inside its cell (matches the ZF-091 deck)
+      var picY = 4.42, picH = 3.55, cellW = 5.46, imgW = 4.6, imgH = 3.45, imgY = 4.45;
+      function pic(dataUrl, cx, label) {
+        sl.addShape("rect", { x: cx, y: picY, w: cellW, h: picH, fill: "E9ECF3", line: { color: "000000", pt: 0.75 } });
+        if (dataUrl) { sl.addImage({ data: dataUrl, x: cx + (cellW - imgW) / 2, y: imgY, w: imgW, h: imgH, sizing: { type: "contain", w: imgW, h: imgH } }); }
+        else { sl.addText("No " + label + " photo was recorded", { x: cx, y: picY + picH / 2 - 0.2, w: cellW, h: 0.4, align: "center", fontSize: 12, color: "B00020", fontFace: "Calibri" }); }
       }
-      pic(x.beforeId && imageData[x.beforeId], M, "before");
-      pic(x.afterId && imageData[x.afterId], M + picW + 0.2, "after");
+      pic(x.beforeId && imageData[x.beforeId], 0.25, "before");
+      pic(x.afterId && imageData[x.afterId], 0.25 + cellW, "after");
     });
 
     return pptx;
