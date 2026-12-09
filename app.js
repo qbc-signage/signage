@@ -68,9 +68,16 @@
     view.appendChild(outbox);
     watchOutbox(outbox);
     var items = window.App.pages.menu();
-    items.forEach(function (it) {
+    function menuBtn(it) {
       var b = btn(it.label, function () { location.hash = it.hash; }, it.grey ? "grey" : ""); view.appendChild(b);
       if (it.count && navigator.onLine !== false) it.count().then(function (t) { if (t) b.textContent = it.label + t; }, function () { /* ignore */ });
+    }
+    var groups = [];
+    items.forEach(function (it) { if (it.group && groups.indexOf(it.group) < 0) groups.push(it.group); });
+    items.filter(function (it) { return !it.group; }).forEach(menuBtn);
+    groups.forEach(function (g) {
+      view.appendChild(h("h3", { text: g }));
+      items.filter(function (it) { return it.group === g; }).forEach(menuBtn);
     });
     if (!items.length) view.appendChild(h("p", { text: "No pages are switched on for you yet. Ask the Head Manager or Office.", class: "note" }));
     view.appendChild(btn("Sign out", signOut, "grey"));
