@@ -227,6 +227,7 @@
     A.clear();
     var jobId = hash.slice("#install/".length);
     var me = A.getMe(), isOfficeUser = A.isOffice();
+    var hours = await root.SettingsLogic.load(db);   // working-hours window (warn-only outside it)
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(status);
     var detail;
@@ -345,6 +346,9 @@
 
     if (!locked) {
       A.view.appendChild(A.btn("Save (in progress)", async function () { clearTimeout(saveTimer); d0.dirty = true; await persist(); msg.className = "msg"; msg.textContent = navigator.onLine === false ? "Saved on this phone. It is sent when there is signal." : "Saving..."; await syncJob(jobId); var dd = await getDraft(jobId); msg.className = dd && dd.lastError ? "msg bad" : "msg ok"; msg.textContent = dd && dd.lastError ? dd.lastError : (navigator.onLine === false ? "Saved on this phone. It is sent when there is signal." : "Saved."); }, "grey"));
+      if (!isOfficeUser && hours && !root.SettingsLogic.inWindow(new Date().toISOString(), hours)) {
+        A.view.appendChild(h("p", { class: "note bad", text: "Outside working hours (" + root.SettingsLogic.windowText(hours) + "). You can still submit; Office will see an outside-hours flag." }));
+      }
       if (!isOfficeUser) A.view.appendChild(A.btn("Submit for review", async function () {
         pend = await pendingFor(jobId);
         var miss = problems(detail, form, counts, pend);
