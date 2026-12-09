@@ -31,9 +31,11 @@
     if (!a || a.lng == null || a.lat == null) return "-";
     return String(a.lng) + "," + String(a.lat);   // same order as the ZF-091 deck (longitude, latitude)
   }
-  function jobRow(j, a) {
+  function jobRow(j, a, approvedBy) {
     a = a || {};
-    return [String(j.objectid || "-"), String(j.cm_no || "-"), a.sub_category || "-", a.zone || "-", coords(a), a.pwa_eng_app || "-"];
+    // PWA ENG = the engineer who approved the proposal for this work; fall back to the asset's PWA engineer when no approval is recorded
+    var eng = (approvedBy && approvedBy[j.objectid]) || a.pwa_eng_app || "-";
+    return [String(j.objectid || "-"), String(j.cm_no || "-"), a.sub_category || "-", a.zone || "-", coords(a), eng];
   }
   function selectJobs(jobs, from, to) {
     return jobs.filter(function (j) { return inRange(qatarDate(j.installer_completed_at), from, to); })
@@ -94,7 +96,7 @@
     var period = o.kind === "weekly" ? fmtLong(o.from) + "  to  " + fmtLong(o.to) : fmtLong(o.from);
     var jobs = sel.map(function (j) {
       var pick = pickPhotos(o.rules || [], (o.photosByJob || {})[j.id] || []);
-      return { job: j, date: qatarDate(j.installer_completed_at), row: jobRow(j, o.assetsById[j.objectid]), beforeId: pick.before ? pick.before.drive_file_id : null, afterId: pick.after ? pick.after.drive_file_id : null };
+      return { job: j, date: qatarDate(j.installer_completed_at), row: jobRow(j, o.assetsById[j.objectid], o.approvedBy), beforeId: pick.before ? pick.before.drive_file_id : null, afterId: pick.after ? pick.after.drive_file_id : null };
     });
     return {
       kindLabel: kindLabel,
