@@ -60,6 +60,19 @@
         }
         var rr = await db.from("photo_rules").select("category,label,owner_type,pdf_group,sort_order").in("owner_type", ["install"]); if (rr.error) throw rr.error;
 
+        // PWA ENG column: the engineer who approved each work's proposal (latest approval wins)
+        var approvedBy = {};
+        for (var c of chunks(jobs.map(function (j) { return j.objectid; }), 150)) {
+          if (cancelled) throw new Error("Cancelled.");
+          var ap = await db.from("proposals").select("objectid,approved_by,approved_at").in("objectid", c).eq("status", "approved");
+          if (ap.error) throw ap.error;
+          ap.data.forEach(function (p) {
+            if (!p.approved_by) return;
+            if (!approvedBy[p.objectid] || String(p.approved_at) > approvedBy[p.objectid].at) approvedBy[p.objectid] = { name: p.approved_by, at: String(p.approved_at) };
+          });
+        }
+        var approvedNames = {}; Object.keys(approvedBy).forEach(function (k) { approvedNames[k] = approvedBy[k].name; });
+
         var sel = ReportLogic.selectJobs(jobs, from, to);
         if (!sel.length) {
           progress.textContent = "";
@@ -74,7 +87,7 @@
           p.data.forEach(function (x) { (photosByJob[x.owner_id] = photosByJob[x.owner_id] || []).push(x); });
         }
 
-        var model = ReportLogic.buildModel({ kind: k, from: from, to: to, jobs: jobs, assetsById: assetsById, rules: rr.data, photosByJob: photosByJob });
+        var model = ReportLogic.buildModel({ kind: k, from: from, to: to, jobs: jobs, assetsById: assetsById, rules: rr.data, photosByJob: photosByJob, approvedBy: approvedNames });
 
         // read the two photos per job from Drive (3 at a time, like the closing packs)
         var imageData = {}, wanted = [];
