@@ -2,7 +2,7 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-v14";
+var VERSION = "signage-v15";
 var CORE = ["./", "index.html", "config.js", "import_logic.js", "export_logic.js", "photos.js", "store.js", "photoqueue.js", "app.js", "pages.js", "signs.js", "survey.js",
   "proposals.js", "surveyview.js", "exportproposal.js", "factory.js", "tracker.js", "users.js", "install.js", "review.js", "lists.js", "audit.js", "cleanup.js", "pack_logic.js", "closingpack.js", "report_logic.js", "reports.js", "cover_bg.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png"];
