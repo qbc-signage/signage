@@ -5,7 +5,7 @@
 (function (root) {
   "use strict";
 
-  var MAGENTA = "8E1D58", TAN = "D6C28A", BLUE = "4472C4", ORANGE = "ED7D31", HEAD_FILL = "D0D8E7", GREY = "666666";
+  var MAGENTA = "8B2D58", TAN = "D6C28A", BLUE = "4472C4", ORANGE = "ED7D31", HEAD_FILL = "D0D8E7", GREY = "666666";
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   var LIST_HEAD = ["Slide", "OBJECT ID", "Work Order", "Asset Name", "Zone", "Coordinates", "PWA ENG."];
@@ -119,19 +119,26 @@
     s.addText([{ text: model.kindLabel + " Signage", options: { breakLine: true } }, { text: "Progress Report" }],
       { x: 0.14, y: 4.1, w: 7.5, h: 1.5, fontSize: 44, bold: true, color: "FFFFFF", fontFace: "Calibri", lineSpacing: 54 });
 
-    // ---- slide 2: summary
+    // ---- slide 2: summary (geometry matches the ZF-091 deck: title low and big, tables x 0.93 w 9.8;
+    //      the second table's position is computed from the first table's row count so they can never overlap)
     s = pptx.addSlide();
-    s.addText("Summary", { x: M, y: 0.45, w: CW, h: 0.7, fontSize: 32, bold: true, color: MAGENTA, fontFace: "Calibri" });
-    function summaryTable(t, title, y) {
-      var rows = [[{ text: title, options: { colspan: t.head.length, fill: MAGENTA, color: "FFFFFF", bold: true, align: "center", fontSize: 14 } }]];
-      rows.push(t.head.map(function (h) { return { text: h, options: { fill: MAGENTA, color: "FFFFFF", bold: true, align: "center", fontSize: 12 } }; }));
+    s.addText("Summary", { x: 0.95, y: 1.25, w: 9.8, h: 0.85, fontSize: 40, bold: true, color: MAGENTA, fontFace: "Calibri" });
+    var SX = 0.93, SW = 9.8, BAND_H = 0.85, HEAD_H = 0.5, TOT_H = 0.35, GAP = 0.7;
+    function summaryTable(t, title, y, dataH) {
+      var rows = [[{ text: title, options: { colspan: t.head.length, fill: MAGENTA, color: "000000", bold: true, align: "center", fontSize: 14 } }]];
+      rows.push(t.head.map(function (h) { return { text: h, options: { fill: MAGENTA, color: "000000", bold: true, align: "center", fontSize: 12 } }; }));
       t.rows.forEach(function (r) { rows.push(r.map(function (c, i) { return { text: c, options: { align: "center", fontSize: 12, bold: i === r.length - 1 } }; })); });
       var tot = t.total.map(function (c, i) { return { text: c, options: { align: "center", fontSize: 12, bold: true, colspan: i === 0 ? t.head.length - 1 : 1 } }; });
       rows.push(tot);
-      s.addTable(rows, { x: M, y: y, w: CW, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: 0.32, autoPage: false });
+      var n = t.rows.length;
+      var avail = 7.95 - y - BAND_H - HEAD_H - TOT_H;
+      var dh = Math.min(dataH, avail / Math.max(1, n));
+      var rh = [BAND_H, HEAD_H].concat(t.rows.map(function () { return dh; })).concat([TOT_H]);
+      s.addTable(rows, { x: SX, y: y, w: SW, border: { pt: 0.75, color: "999999" }, fontFace: "Calibri", rowH: rh, autoPage: false });
+      return BAND_H + HEAD_H + n * dh + TOT_H;
     }
-    summaryTable(model.toDate, "Progress Report", 1.35);
-    summaryTable(model.periodTable, model.kindLabel + " Progress Report", 3.85);
+    var h1 = summaryTable(model.toDate, "Progress Report", 2.13, 0.32);
+    summaryTable(model.periodTable, model.kindLabel + " Progress Report", 2.13 + h1 + GAP, 0.35);
 
     // ---- works summary list (one or more slides)
     var chunks = [];
