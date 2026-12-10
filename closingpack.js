@@ -98,9 +98,10 @@
             var pr = await db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at").eq("owner_id", j.id).is("removed_at", null);
             if (pr.error) throw pr.error;
             if (!pr.data.length) throw new Error("no photos (they may have been removed in a clean-up)");
-            var ordered = PackLogic.orderPhotos(rules, pr.data), bad = 0;
-            await pool(ordered.map(function (x) { return function () { return Photos.dataUrl(db, x.p.drive_file_id).then(function (u) { x.bytes = PackLogic.dataUrlToBytes(u); }, function () { bad++; }); }; }), 3,
+            var ordered = PackLogic.orderPhotos(rules, pr.data), bad = 0, authBad = 0;
+            await pool(ordered.map(function (x) { return function () { return Photos.dataUrl(db, x.p.drive_file_id).then(function (u) { x.bytes = PackLogic.dataUrlToBytes(u); }, function (e) { if (e && e.auth) authBad++; else bad++; }); }; }), 3,
               function (d, n) { progress.textContent = "CM " + j.cm_no + " (" + (i + 1) + " of " + sel.length + "): photos " + d + " of " + n + "..."; });
+            if (authBad) throw new Error("Your sign-in expired. Sign in again and retry.");
             if (bad) throw new Error(bad + " photo(s) could not be loaded from Drive. Try again.");
             progress.textContent = "CM " + j.cm_no + ": building the PDFs...";
             var files = await PackLogic.buildCmFiles(root.PDFLib, j, { zone: zones[j.objectid] }, ordered, layout, hours.start);
