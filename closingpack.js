@@ -26,7 +26,7 @@
     A.view.appendChild(h("h2", { text: "Closing packs" })); A.view.appendChild(status);
     var jobs = [], zones = {}, rules = [], hours = await root.SettingsLogic.load(db);
     try {
-      var r = await db.from("install_jobs").select("id,cm_no,objectid,team,installer_completed_at,office_completed_at,pack_downloaded_at").eq("status", "complete").order("office_completed_at", { ascending: false }).range(0, 999);
+      var r = await db.from("install_jobs").select("id,cm_no,objectid,team,installer_completed_at,office_completed_at,pack_downloaded_at,scrap_sign_qty,scrap_post_qty,scrap_foundation_qty").eq("status", "complete").order("office_completed_at", { ascending: false }).range(0, 999);
       if (r.error) throw r.error; jobs = r.data;
       for (var c of chunks(jobs.map(function (j) { return j.objectid; }), 150)) { var a = await db.from("assets").select("objectid,zone").in("objectid", c); if (a.error) throw a.error; a.data.forEach(function (x) { zones[x.objectid] = x.zone; }); }
       var rr = await db.from("photo_rules").select("category,label,owner_type,pdf_group,sort_order").in("owner_type", ["install", "scrap"]); if (rr.error) throw rr.error; rules = rr.data;
