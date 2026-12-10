@@ -54,7 +54,7 @@
     var oids = props.map(function (p) { return p.objectid; }), pids = props.map(function (p) { return p.id; });
     var res = await Promise.all([
       fetchIn("assets", "objectid,sub_category,defect_type,pwa_eng_app,lat,lng", "objectid", oids),
-      fetchIn("proposal_signs", "proposal_id,slot_no,sign_id", "proposal_id", pids),
+      fetchIn("proposal_signs", "proposal_id,slot_no,sign_id,plate_sign_ids", "proposal_id", pids),
       fetchIn("surveys", "*", "objectid", oids),
       Signs.load(db, false)]);
     var assetBy = {}; res[0].forEach(function (a) { assetBy[a.objectid] = a; });
@@ -80,7 +80,7 @@
       var ph = photoBy[p.defect_photo_id] || fallback[p.objectid] || null;
       return { objectid: p.objectid, sub_category: a.sub_category, defect_type: a.defect_type, pwa_eng_app: a.pwa_eng_app, zone: p.zone,
         lat: a.lat, lng: a.lng, batch: p.batch, cm_no: p.cm_no, inspection_date: p.inspection_date || (sv && sv.inspection_date) || null,
-        sign_refs: psigns.map(function (x) { return (catById[x.sign_id] || {}).code || "?"; }).join("\n"),
+        sign_refs: psigns.map(function (x) { return [((catById[x.sign_id] || {}).code || "?")].concat((x.plate_sign_ids || []).map(function (pid) { return (catById[pid] || {}).code || "?"; })).join(" + "); }).join("\n"),
         survey_text: ExportLogic.surveyText(sv, ssigns), proposed_work: p.proposed_work, status: p.status, _photo: ph };
     });
 
