@@ -6,6 +6,8 @@
 
   function dist(a, b) { var R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r; var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
   function when(v) { return v ? String(v).slice(0, 16).replace("T", " ") : "-"; }
+  // how many units of a scrap item were removed (old jobs have no qty: treat as 1 when the item is on)
+  function scrapQty(job, cat) { var q = Number(cat === "scrap_sign" ? job.scrap_sign_qty : cat === "scrap_post" ? job.scrap_post_qty : job.scrap_foundation_qty); return isFinite(q) && q >= 1 ? Math.min(99, Math.floor(q)) : 1; }
   function chunks(arr, n) { var o = []; for (var i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; }
   function allowed() { A.clear(); if (A.pages.canSee("review")) return true; A.view.appendChild(h("p", { text: "This page is not available to you.", class: "bad" })); A.view.appendChild(A.backBtn()); return false; }
   // distance check used in the list and the detail page
@@ -143,7 +145,7 @@
         if (r.per === "job") {
           var need = r.owner_type === "scrap" ? ((r.category === "scrap_sign" && job.scrap_sign) || (r.category === "scrap_post" && job.scrap_post) || (r.category === "scrap_foundation" && job.scrap_foundation)) : true;
           var list = byKey[r.category + "|0"] || [];
-          if (need || list.length) { card.appendChild(block(r.label, list, need ? r.min_count : 0)); any = true; }
+          if (need || list.length) { card.appendChild(block(r.label, list, need ? (r.owner_type === "scrap" ? r.min_count * scrapQty(job, r.category) : r.min_count) : 0)); any = true; }
         } else {
           signs.forEach(function (s) {
             var it = itemBy[s.slot_no] || {};
@@ -158,7 +160,10 @@
     });
     if (job.scrap_sign || job.scrap_post || job.scrap_foundation) {
       var first = signs.length ? itemBy[signs[0].slot_no] || {} : {};
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Scrap sizes" }), A.row("Sign", first.scrap_sign_size || "-"), A.row("Post", first.scrap_post_size || "-"), A.row("Foundation", first.scrap_foundation_size || "-")));
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Removed (scrap)" }),
+        job.scrap_sign ? A.row("Sign", scrapQty(job, "scrap_sign") + " removed, size " + (first.scrap_sign_size || "-")) : null,
+        job.scrap_post ? A.row("Post", scrapQty(job, "scrap_post") + " removed, size " + (first.scrap_post_size || "-")) : null,
+        job.scrap_foundation ? A.row("Foundation", scrapQty(job, "scrap_foundation") + " removed, size " + (first.scrap_foundation_size || "-")) : null));
     }
     if (job.notes) A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Installer notes" }), h("div", { text: job.notes, style: "white-space:pre-wrap" })));
 
