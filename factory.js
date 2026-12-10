@@ -162,7 +162,7 @@
       if (!p.cm_no) throw new Error("This proposal has no CM number.");
       var rest = await Promise.all([
         db.from("assets").select("objectid,zone,lat,lng,pwa_eng_app").eq("objectid", p.objectid).maybeSingle(),
-        db.from("proposal_signs").select("slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", id).order("slot_no"),
+        db.from("proposal_signs").select("slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id).order("slot_no"),
         Signs.load(db, false),
         db.from("factory_records").select("*").eq("cm_no", p.cm_no).maybeSingle(),
         db.from("install_jobs").select("team,status").eq("cm_no", p.cm_no).maybeSingle(),
@@ -208,8 +208,10 @@
       var face = h("input", { type: "text" }); face.value = e.face_ref || sg.code || "";
       var size = h("input", { type: "text" }); size.value = e.size_mm || "";
       var q = h("input", { type: "number", min: "1" }); q.value = e.qty != null ? e.qty : ps.qty;
+      var plateCodes = (ps.plate_sign_ids || []).map(function (pid) { var c = catById[pid]; return c ? c.code : "?"; });
+      var propNote = "Proposal: " + (ps.sign_action || "install") + " " + ps.qty + " sign " + (sg.code || "?") + (plateCodes.length ? " and " + plateCodes.join(" and ") : "") + (ps.sign_size_mm ? " size " + ps.sign_size_mm : "") + ". Posts and foundations are entered below by the factory.";
       A.view.appendChild(h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56),
-        h("div", null, h("b", { text: "Sign " + ps.slot_no + ": " + (sg.code || "?") + " - " + (sg.name || "") }), h("div", { class: "note", text: "Proposal: sign " + ps.qty + ". Posts and foundations are entered below by the factory." }))),
+        h("div", null, h("b", { text: "Sign " + ps.slot_no + ": " + (sg.code || "?") + " - " + (sg.name || "") + (plateCodes.length ? " (plates: " + plateCodes.join(", ") + ")" : "") }), h("div", { class: "note", text: propNote }))),
         fld("Sign face ref", face), fld("Shape", shape), fld("Material", mat), fld("Type", typ), fld("Size (mm)", size), fld("Qty", q)));
       lines.push({ kind: "sign", slot: ps.slot_no, label: "Sign " + ps.slot_no, propQty: ps.qty, get: function () {
         var n = int(q.value); if (!(n > 0)) throw new Error("Sign " + ps.slot_no + ": quantity must be 1 or more.");
@@ -221,7 +223,8 @@
       var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : "";
       var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
       var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : ""; pq.placeholder = "0 = no post";
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Post for sign " + ps.slot_no }), h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
+      var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.post_action || "install") + " post" + (ps.post_type ? " type " + ps.post_type : "") + (ps.post_size_mm ? " size " + ps.post_size_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Post for sign " + ps.slot_no }), postNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
       lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: null, get: function () {
         var n = int(pq.value), a = int(mh.value), b = int(ht.value);
         if (Number.isNaN(n)) throw new Error("Post " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
@@ -234,7 +237,8 @@
       var fw = h("input", { type: "number", min: "0" }); fw.value = fe.fnd_w_mm != null ? fe.fnd_w_mm : "";
       var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : "";
       var fq = h("input", { type: "number", min: "0" }); fq.value = fe.qty != null ? fe.qty : ""; fq.placeholder = "0 = no foundation";
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation for sign " + ps.slot_no }), h("p", { class: "note", text: "Enter a quantity only if the factory makes a foundation. Leave it empty for none." }), fld("Qty", fq), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh)));
+      var fndNote = (ps.foundation_action || ps.fnd_l_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.foundation_action || "install") + " foundation" + (ps.fnd_l_mm && ps.fnd_w_mm && ps.fnd_h_mm ? " size " + ps.fnd_l_mm + "x" + ps.fnd_w_mm + "x" + ps.fnd_h_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation for sign " + ps.slot_no }), fndNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a foundation. Leave it empty for none." }), fld("Qty", fq), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh)));
       lines.push({ kind: "foundation", slot: ps.slot_no, label: "Foundation " + ps.slot_no, propQty: null, get: function () {
         var n = int(fq.value), l = int(fl.value), w = int(fw.value), hh = int(fh.value);
         if (Number.isNaN(n)) throw new Error("Foundation " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
