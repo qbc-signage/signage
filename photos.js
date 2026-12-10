@@ -27,15 +27,20 @@
     });
   }
 
+  function authError(msg) { var e = new Error(msg); e.auth = true; return e; }   // e.auth marks sign-in failures, so pages can say so instead of blaming Drive
   async function call(db, body) {
     var s = await db.auth.getSession();
-    if (!s.data.session) throw new Error("Not signed in");
+    if (!s.data.session) throw authError("Not signed in");
     body.token = s.data.session.access_token;
     // text/plain keeps this a "simple" request (no browser pre-check needed)
     var r = await fetch(window.APP_CONFIG.PHOTO_URL, { method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
+    if (r.status === 401 || r.status === 403) throw authError("Sign-in expired (" + r.status + ")");
     var j = await r.json();
-    if (!j.ok) throw new Error(j.error || "Photo service error");
+    if (!j.ok) {
+      if (j.error && /token|auth|sign.?in|jwt|expired|unauthorized/i.test(String(j.error))) throw authError(j.error);
+      throw new Error(j.error || "Photo service error");
+    }
     return j;
   }
 
