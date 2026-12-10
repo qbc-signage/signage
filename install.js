@@ -24,6 +24,8 @@
   function emit() { listeners.slice().forEach(function (f) { try { f(); } catch (e) { /* ignore */ } }); }
   function int(v) { var t = String(v == null ? "" : v).trim(); if (t === "") return null; var n = Number(t); return Number.isInteger(n) && n >= 0 ? n : NaN; }
   function txt(v) { var t = String(v == null ? "" : v).trim(); return t === "" ? null : t; }
+  // how many units of a scrap item were removed (old jobs have no qty: treat as 1 when the item is on)
+  function scrapQty(job, cat) { var q = Number(cat === "scrap_sign" ? job.scrap_sign_qty : cat === "scrap_post" ? job.scrap_post_qty : job.scrap_foundation_qty); return isFinite(q) && q >= 1 ? Math.min(99, Math.floor(q)) : 1; }
 
   // ---------- data: jobs list and one job (cached on the phone for offline use) ----------
   async function loadJobs() {
@@ -107,7 +109,8 @@
       if (r.min_count <= 0) return;
       if (r.per === "job") {
         if (r.owner_type === "scrap" && !((r.category === "scrap_sign" && form.job.scrap_sign) || (r.category === "scrap_post" && form.job.scrap_post) || (r.category === "scrap_foundation" && form.job.scrap_foundation))) return;
-        if (have(r.category, 0) < r.min_count) miss.push("Photos: " + r.label + " " + have(r.category, 0) + " of " + r.min_count + ".");
+        var need = r.owner_type === "scrap" ? r.min_count * scrapQty(form.job, r.category) : r.min_count;   // each removed unit needs its own photo
+        if (have(r.category, 0) < need) miss.push("Photos: " + r.label + " " + have(r.category, 0) + " of " + need + ".");
       } else {
         detail.signs.forEach(function (s) {
           var it = effective(detail, form, s.slot_no);
@@ -134,7 +137,8 @@
       var detail = await kvGet("jobdetail:" + jobId); if (!detail) detail = await loadDetail(jobId);
       var me = A.getMe();
       if (d.dirty) {
-        var jobPatch = { scrap_sign: !!d.job.scrap_sign, scrap_post: !!d.job.scrap_post, scrap_foundation: !!d.job.scrap_foundation, notes: txt(d.job.notes) };
+        var jobPatch = { scrap_sign: !!d.job.scrap_sign, scrap_post: !!d.job.scrap_post, scrap_foundation: !!d.job.scrap_foundation,
+          scrap_sign_qty: d.job.scrap_sign ? scrapQty(d.job, "scrap_sign") : 0, scrap_post_qty: d.job.scrap_post ? scrapQty(d.job, "scrap_post") : 0, scrap_foundation_qty: d.job.scrap_foundation ? scrapQty(d.job, "scrap_foundation") : 0, notes: txt(d.job.notes) };
         if (me.role === "install" && detail.job.status === "not_started") jobPatch.status = "in_progress";
         var u = await db.from("install_jobs").update(jobPatch).eq("id", jobId);
         if (u.error) throw u.error;
@@ -237,7 +241,7 @@
 
     // ---- form state (from the draft if there is one, else from the database)
     var draft = await getDraft(jobId);
-    var form = draft ? { job: draft.job, items: draft.items } : { job: { scrap_sign: job.scrap_sign, scrap_post: job.scrap_post, scrap_foundation: job.scrap_foundation, notes: job.notes }, items: {} };
+    var form = draft ? { job: draft.job, items: draft.items } : { job: { scrap_sign: job.scrap_sign, scrap_sign_qty: job.scrap_sign_qty, scrap_post: job.scrap_post, scrap_post_qty: job.scrap_post_qty, scrap_foundation: job.scrap_foundation, scrap_foundation_qty: job.scrap_foundation_qty, notes: job.notes }, items: {} };
     if (!draft) detail.items.forEach(function (it) { form.items[it.sign_no] = { sign_qty: it.sign_qty, post_qty: it.post_qty, foundation_qty: it.foundation_qty, sign_size_mm: it.sign_size_mm, sign_thickness_mm: it.sign_thickness_mm, post_height_mm: it.post_height_mm, post_mounting_height_mm: it.post_mounting_height_mm, post_thickness_mm: it.post_thickness_mm, fnd_l_mm: it.fnd_l_mm, fnd_w_mm: it.fnd_w_mm, fnd_h_mm: it.fnd_h_mm, scrap_sign_size: it.scrap_sign_size, scrap_post_size: it.scrap_post_size, scrap_foundation_size: it.scrap_foundation_size, remarks: it.remarks }; });
     var counts = detail.counts, photoUi = {}, saveTimer = null;
     var d0 = draft || { dirty: false, submitRequested: false, lastError: null };
@@ -265,7 +269,8 @@
 
     // ---- photo control (saved on the phone first, uploaded in the background)
     var localThumbs = {};
-    function photoControl(rule, n) {
+    function photoControl(rule, n, minOv) {
+      var min = minOv || rule.min_count;
       var k = rule.category + "|" + (n || 0), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
       (localThumbs[k] || []).forEach(function (u) { thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" })); });
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
@@ -278,8 +283,8 @@
           refresh();
         } catch (e) { msg.className = "msg bad"; msg.textContent = "Photo failed: " + (e.message || e); }
       };
-      photoUi[k] = { text: text, min: rule.min_count };
-      var cam = h("button", { text: "Take photo: " + rule.label + (rule.min_count > 1 ? " (min " + rule.min_count + ")" : ""), class: "small", onclick: function () { file.click(); } });
+      photoUi[k] = { text: text, min: min };
+      var cam = h("button", { text: "Take photo: " + rule.label + (min > 1 ? " (min " + min + ")" : ""), class: "small", onclick: function () { file.click(); } });
       if (locked && !isOfficeUser) cam.disabled = true;
       return h("div", null, cam, file, text, thumbs);
     }
@@ -334,7 +339,19 @@
     var first = detail.signs.length ? detail.signs[0].slot_no : 1, sc = h("div", { class: "card2" });
     [["scrap_sign", "scrap_sign_size", "Sign removed"], ["scrap_post", "scrap_post_size", "Post removed"], ["scrap_foundation", "scrap_foundation_size", "Foundation removed"]].forEach(function (x) {
       var cb = h("input", { type: "checkbox" }); cb.checked = !!form.job[x[0]]; if (locked) cb.disabled = true;
-      var inner = h("div"); function draw() { inner.replaceChildren(); if (form.job[x[0]]) { inner.appendChild(textInput(first, x[1], "Scrap size (mm)")); if (rulesBy[x[0]]) inner.appendChild(photoControl(rulesBy[x[0]], 0)); } refresh(); }
+      var inner = h("div");
+      function draw() {
+        inner.replaceChildren();
+        if (form.job[x[0]]) {
+          if (form.job[x[0] + "_qty"] == null) form.job[x[0] + "_qty"] = 1;
+          var qi = h("input", { type: "number", min: "1", max: "99", inputmode: "numeric" }); qi.value = form.job[x[0] + "_qty"]; if (locked) qi.disabled = true;
+          qi.oninput = function () { var n = parseInt(qi.value, 10); form.job[x[0] + "_qty"] = Number.isNaN(n) ? null : n; changed(); draw(); };
+          inner.appendChild(fld("How many removed?", qi));
+          inner.appendChild(textInput(first, x[1], "Scrap size (mm)"));
+          if (rulesBy[x[0]]) inner.appendChild(photoControl(rulesBy[x[0]], 0, rulesBy[x[0]].min_count * scrapQty(form.job, x[0])));
+        }
+        refresh();
+      }
       cb.onchange = function () { form.job[x[0]] = cb.checked; changed(); draw(); };
       sc.appendChild(h("label", { style: "display:block;margin-top:8px" }, cb, h("span", { text: " " + x[2] }))); sc.appendChild(inner); draw();
     });
