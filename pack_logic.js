@@ -88,6 +88,8 @@
     if (layout === "by_date") base.push(safe(qatarDate(job.installer_completed_at, workStart) || "no date"));
     base.push(cm);
     var files = [], sub = "Zone " + (info.zone || "-") + "   |   OBJECTID " + job.objectid + "   |   Team " + (job.team || "-") + "   |   Installer completed " + (qatarDate(job.installer_completed_at, workStart) || "-");
+    var removed = [["sign", job.scrap_sign_qty], ["post", job.scrap_post_qty], ["foundation", job.scrap_foundation_qty]].filter(function (x) { return Number(x[1]) > 0; }).map(function (x) { return Number(x[1]) + " " + x[0] + (Number(x[1]) > 1 ? "s" : ""); });
+    if (removed.length) sub += "   |   Removed: " + removed.join(", ");
     for (var i = 0; i < GROUPS.length; i++) {
       var g = GROUPS[i], list = ordered.filter(function (x) { return x.group === g.key; });
       var bytes = await buildPdf(PDFLib, "CM " + job.cm_no + " - " + g.title, sub, list.map(function (x) { return { bytes: x.bytes, caption: x.caption, when: qatarTime(x.p.taken_at) }; }));
