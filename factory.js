@@ -218,14 +218,17 @@
         var n = int(q.value); if (!(n > 0)) throw new Error("Sign " + ps.slot_no + ": quantity must be 1 or more.");
         return { kind: "sign", slot_no: ps.slot_no, sign_id: ps.sign_id, face_ref: txt(face), shape: txt(shape), material: txt(mat), type: txt(typ), size_mm: txt(size), qty: n };
       } });
+      // A new shared proposal stores its support plan on the first sign slot only. Keep any already-saved Factory items accessible.
+      var primary = !p.shared_supports || ps.slot_no === psigns[0].slot_no;
+      if (!primary && !existing("post", ps.slot_no).id && !existing("foundation", ps.slot_no).id) return;
       // post and foundation: entered by the factory. Blank or 0 = the factory makes none (the installer then installs 0).
       var pe = existing("post", ps.slot_no);
       var pt = picker(options, "factory.post_type", pe.post_type);
       var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : "";
       var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
       var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : ""; pq.placeholder = "0 = no post";
-      var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.post_action || "install") + " post" + (ps.post_type ? " type " + ps.post_type : "") + (ps.post_size_mm ? " size " + ps.post_size_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Post for sign " + ps.slot_no }), postNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
+      var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.post_action || "install") + (p.shared_supports && ps.post_action !== "none" ? " " + ps.post_qty : "") + (p.shared_supports && ps.post_qty !== 1 ? " posts" : " post") + (ps.post_type ? " type " + ps.post_type : "") + (ps.post_size_mm ? " size " + ps.post_size_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? "Shared post" : "Post for sign " + ps.slot_no }), postNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
       lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: null, get: function () {
         var n = int(pq.value), a = int(mh.value), b = int(ht.value);
         if (Number.isNaN(n)) throw new Error("Post " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
@@ -238,8 +241,8 @@
       var fw = h("input", { type: "number", min: "0" }); fw.value = fe.fnd_w_mm != null ? fe.fnd_w_mm : "";
       var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : "";
       var fq = h("input", { type: "number", min: "0" }); fq.value = fe.qty != null ? fe.qty : ""; fq.placeholder = "0 = no foundation";
-      var fndNote = (ps.foundation_action || ps.fnd_l_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.foundation_action || "install") + " foundation" + (ps.fnd_l_mm && ps.fnd_w_mm && ps.fnd_h_mm ? " size " + ps.fnd_l_mm + "x" + ps.fnd_w_mm + "x" + ps.fnd_h_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation for sign " + ps.slot_no }), fndNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a foundation. Leave it empty for none." }), fld("Qty", fq), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh)));
+      var fndNote = (ps.foundation_action || ps.fnd_l_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.foundation_action || "install") + (p.shared_supports && ps.foundation_action !== "none" ? " " + ps.foundation_qty : "") + (p.shared_supports && ps.foundation_qty !== 1 ? " foundations" : " foundation") + (ps.fnd_l_mm && ps.fnd_w_mm && ps.fnd_h_mm ? " size " + ps.fnd_l_mm + "x" + ps.fnd_w_mm + "x" + ps.fnd_h_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? "Shared foundation" : "Foundation for sign " + ps.slot_no }), fndNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a foundation. Leave it empty for none." }), fld("Qty", fq), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh)));
       lines.push({ kind: "foundation", slot: ps.slot_no, label: "Foundation " + ps.slot_no, propQty: null, get: function () {
         var n = int(fq.value), l = int(fl.value), w = int(fw.value), hh = int(fh.value);
         if (Number.isNaN(n)) throw new Error("Foundation " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
