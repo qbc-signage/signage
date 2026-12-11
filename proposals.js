@@ -41,10 +41,6 @@
     }
     return m;
   }
-  async function loadWork() {
-    var r = await db.from("dropdown_options").select("value,sort_order").eq("list_name", "proposal.proposed_work").eq("active", true).order("sort_order");
-    return (r.data || []).map(function (x) { return x.value; });
-  }
   function select(values, current, blankText) {
     var s = h("select"); s.appendChild(h("option", { value: "", text: blankText || "-- choose --" }));
     values.forEach(function (v) { var o = h("option", { value: v, text: v }); if (v === current) o.selected = true; s.appendChild(o); });
@@ -65,15 +61,13 @@
     var zoneSel = select([], "", "All zones"), search = h("input", { type: "search", placeholder: "Search OBJECTID, type", class: "full" });
     var list = h("div"), selAll = h("input", { type: "checkbox" });
     var batchIn = h("input", { type: "text", placeholder: "Batch / Patch #", class: "full" });
-    var workSel = select([], "", "Proposed work (optional)");
     var out = h("div");
     var assets = [], withProposal = {}, chosen = AW.chosen, shown = 100;
     try {
       var res = await Promise.all([
         fetchAll("assets", "objectid,zone,sub_category,defect_type,team", "objectid", function (q) { return q.eq("stage", "awaiting_proposal"); }),
-        fetchAll("proposals", "objectid", "objectid"), loadWork()]);
+        fetchAll("proposals", "objectid", "objectid")]);
       assets = res[0]; res[1].forEach(function (p) { withProposal[p.objectid] = 1; });
-      res[2].forEach(function (v) { workSel.appendChild(h("option", { value: v, text: v })); });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
     assets = assets.filter(function (a) { return !withProposal[a.objectid]; });
     distinct(assets, "zone").forEach(function (z) { zoneSel.appendChild(h("option", { value: z, text: z })); });
@@ -121,7 +115,7 @@
         var step = 0;
         for (var batchSel of chunks(sel, 100)) {
           step += batchSel.length; status.textContent = "Creating " + step + " of " + sel.length + "...";
-          var rows = batchSel.map(function (a) { var sv = sByObj[a.objectid]; return { objectid: a.objectid, zone: a.zone || "-", batch: batch, proposed_work: workSel.value || null, inspection_date: sv ? sv.inspection_date : null, defect_photo_id: fsMap[a.objectid] || null }; });
+          var rows = batchSel.map(function (a) { var sv = sByObj[a.objectid]; return { objectid: a.objectid, zone: a.zone || "-", batch: batch, inspection_date: sv ? sv.inspection_date : null, defect_photo_id: fsMap[a.objectid] || null }; });
           var ins = await db.from("proposals").insert(rows).select("id,objectid");
           var created = ins.data || [];
           if (ins.error) {   // retry row by row so one bad row does not stop the others
@@ -152,7 +146,7 @@
     A.view.appendChild(zoneSel); A.view.appendChild(search);
     A.view.appendChild(h("label", null, selAll, h("span", { text: " Select all shown" })));
     A.view.appendChild(list);
-    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "New proposals" }), batchIn, workSel, createBtn, out));
+    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "New proposals" }), batchIn, createBtn, out));
     A.view.appendChild(A.backBtn());
     render();
   }
@@ -252,21 +246,21 @@
     var id = hash.slice("#proposal/".length);
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(status);
-    var p, signs = [], catalogue, catById, work, survey = null, versions = [], teams = [], postTypes = [];
+    var p, signs = [], catalogue, catById, survey = null, versions = [], teams = [], postTypes = [];
     try {
       var r = await db.from("proposals").select("*").eq("id", id).maybeSingle();
       if (r.error) throw r.error; if (!r.data) throw new Error("Proposal not found.");
       p = r.data;
       var rest = await Promise.all([
         db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id),
-        Signs.load(db, true), loadWork(),
+        Signs.load(db, true),
         db.from("surveys").select("*").eq("objectid", p.objectid).maybeSingle(),
         db.from("proposal_versions").select("version,status,changed_by,changed_at,snapshot").eq("proposal_id", id).order("changed_at", { ascending: false }),
         db.from("teams").select("code,name,type").eq("type", "survey"),
         db.from("dropdown_options").select("value,sort_order").eq("list_name", "factory.post_type").eq("active", true).order("sort_order")]);
-      signs = rest[0].data || []; catalogue = rest[1]; catById = Signs.byId(catalogue); work = rest[2];
-      survey = rest[3].data; versions = rest[4].data || []; teams = rest[5].data || [];
-      postTypes = (rest[6].data || []).map(function (x) { return x.value; });
+      signs = rest[0].data || []; catalogue = rest[1]; catById = Signs.byId(catalogue);
+      survey = rest[2].data; versions = rest[3].data || []; teams = rest[4].data || [];
+      postTypes = (rest[5].data || []).map(function (x) { return x.value; });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(h("p", null, A.btn("Back", function () { location.hash = "#proposals"; }, "grey"))); return; }
     status.textContent = "";
     if (!p.defect_photo_id) {   // automatic: the survey's Full sign photo
@@ -291,8 +285,6 @@
     // ---- fields
     var batchIn = h("input", { type: "text" }); batchIn.value = p.batch || "";
     var cmIn = h("input", { type: "text" }); cmIn.value = p.cm_no || "";
-    var workSel = work.length ? select(work, p.proposed_work) : h("input", { type: "text" });
-    if (!work.length) workSel.value = p.proposed_work || "";
     var dateIn = h("input", { type: "date" }); dateIn.value = p.inspection_date || "";
     function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
     A.view.appendChild(fld("Batch (Patch #)", batchIn)); A.view.appendChild(fld("CM #", cmIn));
@@ -302,13 +294,11 @@
     // ---- signs, posts and foundations: each part picked with an action, the sentence built from the picks
     var ACTIONS = [["install", "Install"], ["replace", "Replace"], ["none", "No action"]];
     var slots = {}; signs.forEach(function (s) { slots[s.slot_no] = { sign_id: s.sign_id, qty: s.qty, post_qty: s.post_qty, foundation_qty: s.foundation_qty, sign_action: s.sign_action, sign_size_mm: s.sign_size_mm, sign_size_l_mm: s.sign_size_l_mm, sign_size_w_mm: s.sign_size_w_mm, plates: (s.plate_sign_ids || []).slice(), post_action: s.post_action, post_type: s.post_type, post_size_mm: s.post_size_mm, foundation_action: s.foundation_action, fnd_l_mm: s.fnd_l_mm, fnd_w_mm: s.fnd_w_mm, fnd_h_mm: s.fnd_h_mm }; });
-    function hasStructured(s) { return !!(s.sign_action || s.sign_size_mm != null || s.sign_size_l_mm != null || s.sign_size_w_mm != null || (s.plates && s.plates.length) || s.post_action || s.post_type || s.post_size_mm != null || s.foundation_action || s.fnd_l_mm != null || s.fnd_w_mm != null || s.fnd_h_mm != null); }
-    var structured = signs.some(hasStructured);
     var signBox = h("div"), signsChanged = false;
     function num(v) { var n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : 0; }
     function optNum(v) { var t = String(v == null ? "" : v).trim(); if (t === "") return null; var n = Number(t); return Number.isInteger(n) && n > 0 ? n : NaN; }
     function actionSel(cur) { var el = h("select"); el.appendChild(h("option", { value: "", text: "-- action --" })); ACTIONS.forEach(function (a) { var o = h("option", { value: a[0], text: a[1] }); if (a[0] === cur) o.selected = true; el.appendChild(o); }); return el; }
-    function touched() { signsChanged = true; structured = true; drawWork(); }
+    function touched() { signsChanged = true; drawWork(); }
     function slotSentence(s) {
       var sign = catById[s.sign_id], parts = [];
       if (!sign) return "";
@@ -328,10 +318,14 @@
       var t = sents.join("; ");
       return t.charAt(0).toUpperCase() + t.slice(1);
     }
+    var savedSentence = buildSentence();
     function drawWork() {
       workBox.replaceChildren();
-      if (structured) workBox.appendChild(fld("Proposed work (built from the picks below)", h("div", { class: "note", text: buildSentence() || "Pick the actions below and the sentence is built here." })));
-      else workBox.appendChild(fld("Proposed work", workSel));
+      var sentence = buildSentence();
+      workBox.appendChild(fld("Proposed work (built from the picks below)", h("div", { class: "note", text: sentence || "Pick a sign, then choose the actions for the sign, post and foundation." })));
+      if (p.proposed_work && p.proposed_work !== sentence) {
+        workBox.appendChild(fld("Saved proposed work (read-only)", h("div", { class: "note", text: p.proposed_work })));
+      }
     }
     function sizeInput(cur, set) {
       var inp = h("input", { type: "number", min: "1", placeholder: "mm" }); if (cur != null) inp.value = cur;
@@ -450,8 +444,10 @@
             if (["sign_size_mm", "sign_size_l_mm", "sign_size_w_mm", "post_size_mm", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"].some(function (k) { return Number.isNaN(sv2[k]); })) throw new Error("Sign " + n + ": sizes must be whole numbers in mm.");
           }
         }
-        var useStructured = structured && [1, 2, 3].some(function (n) { return slots[n] && hasStructured(slots[n]); });
-        var patch = Object.assign({ batch: batchIn.value.trim(), cm_no: cmIn.value.trim() || null, proposed_work: useStructured ? (buildSentence() || null) : (workSel.value.trim() || null), inspection_date: dateIn.value || null }, extra || {});
+        var patch = Object.assign({ batch: batchIn.value.trim(), cm_no: cmIn.value.trim() || null, inspection_date: dateIn.value || null }, extra || {});
+        var sentence = buildSentence();
+        // A metadata-only save or a sign pick without actions must not erase an older saved description.
+        if (signsChanged && sentence && sentence !== savedSentence) patch.proposed_work = sentence;
         if (!patch.batch) throw new Error("Batch is required.");
         if (signsChanged) {
           for (var k = 1; k <= 3; k++) {
@@ -469,7 +465,7 @@
         var r2 = await db.from("proposals").update(patch).eq("id", id);
         if (r2.error) throw r2.error;
         var fresh = await db.from("proposals").select("*").eq("id", id).maybeSingle();
-        if (fresh.data) { p = fresh.data; loadedAt = p.updated_at; drawHead(); }
+        if (fresh.data) { p = fresh.data; savedSentence = sentence; loadedAt = p.updated_at; drawHead(); drawWork(); }
         msg.className = "msg ok"; msg.textContent = "Saved."; return true;
       } catch (e) { msg.className = "msg bad"; msg.textContent = friendly(e); return false; }
     }
