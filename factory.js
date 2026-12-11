@@ -209,7 +209,7 @@
       var size = h("input", { type: "text" }); size.value = e.size_mm || "";
       var q = h("input", { type: "number", min: "1" }); q.value = e.qty != null ? e.qty : ps.qty;
       var plateCodes = (ps.plate_sign_ids || []).map(function (pid) { var c = catById[pid]; return c ? c.code : "?"; });
-      var propSize = sg.shape === "rectangle/square" ? (ps.sign_size_l_mm && ps.sign_size_w_mm ? " size " + ps.sign_size_l_mm + "x" + ps.sign_size_w_mm : "") : (ps.sign_size_mm ? " size " + ps.sign_size_mm : "");
+      var propSize = Signs.sizeText(sg, ps);
       var propNote = "Proposal: " + (ps.sign_action || "install") + " " + ps.qty + " sign " + (sg.code || "?") + (plateCodes.length ? " and " + plateCodes.join(" and ") : "") + propSize + ". Posts and foundations are entered below by the factory.";
       A.view.appendChild(h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56),
         h("div", null, h("b", { text: "Sign " + ps.slot_no + ": " + (sg.code || "?") + " - " + (sg.name || "") + (plateCodes.length ? " (plates: " + plateCodes.join(", ") + ")" : "") }), h("div", { class: "note", text: propNote }))),
