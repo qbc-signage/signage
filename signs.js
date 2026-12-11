@@ -7,7 +7,7 @@
   async function fetchAll(db) {
     var all = [], from = 0, size = 200;
     for (;;) {
-      var r = await db.from("sign_catalogue").select("id,code,name,photo_data").order("code").order("name").range(from, from + size - 1);
+      var r = await db.from("sign_catalogue").select("id,code,name,shape,photo_data").order("code").order("name").range(from, from + size - 1);
       if (r.error) throw r.error;
       all = all.concat(r.data);
       if (r.data.length < size) break;
@@ -118,6 +118,92 @@
       if (!res.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
     }
     search.oninput = render; onlyMissing.onchange = render;
+    status.textContent = "Loading signs...";
+    Signs.load(db, true).then(function (r) { rows = r; status.textContent = ""; render(); })
+      .catch(function (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); });
+  } });
+
+  // ---------- Office page: add / edit / remove signs ----------
+  var SHAPES = ["rectangle/square", "triangle", "circle", "octagon", "diamond", "pictogram"];
+  A.routes.push({ hash: "#signs", page: "sign_admin", fn: function () {
+    var db = A.db; A.clear();
+    if (!A.isOffice()) { A.view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); A.view.appendChild(A.backBtn()); return; }
+    var status = h("div", { class: "msg" });
+    var search = h("input", { type: "search", placeholder: "Search code or name", class: "full" });
+    var list = h("div"), rows = [];
+    function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
+    function shapeSel(cur) {
+      var s = h("select"); s.appendChild(h("option", { value: "", text: "-- shape --" }));
+      SHAPES.forEach(function (v) { var o = h("option", { value: v, text: v }); if (v === cur) o.selected = true; s.appendChild(o); });
+      return s;
+    }
+    function signForm(sign, onSaved) {
+      var codeIn = h("input", { type: "text" }); codeIn.value = sign ? sign.code : "";
+      var nameIn = h("input", { type: "text" }); nameIn.value = sign ? sign.name : "";
+      var sh = shapeSel(sign && sign.shape);
+      var file = h("input", { type: "file", accept: "image/*" });
+      var msg = h("div", { class: "msg" });
+      var box = h("div", { class: "card2" }, h("b", { text: sign ? "Edit " + sign.code : "Add a sign" }),
+        fld("Code", codeIn), fld("Name", nameIn), fld("Shape", sh), fld("Picture (optional)", file), msg,
+        A.btn(sign ? "Save changes" : "Add sign", async function () {
+          msg.className = "msg"; msg.textContent = "Saving...";
+          try {
+            var code = codeIn.value.trim(), name = nameIn.value.trim();
+            if (!code) throw new Error("Code is required.");
+            if (!name) throw new Error("Name is required.");
+            var patch = { code: code, name: name, shape: sh.value || null };
+            if (file.files[0]) patch.photo_data = await Signs.shrinkToDataUrl(file.files[0]);
+            var r = sign ? await db.from("sign_catalogue").update(patch).eq("id", sign.id)
+                         : await db.from("sign_catalogue").insert(patch);
+            if (r.error) throw r.error;
+            await Signs.invalidate(); msg.className = "msg ok"; msg.textContent = "Saved.";
+            onSaved();
+          } catch (e) { msg.className = "msg bad"; msg.textContent = /duplicate key/.test((e && e.message) || "") ? "This code is already used." : "Error: " + (e.message || e); }
+        }, "small"));
+      return box;
+    }
+    async function removeSign(s, card) {
+      status.className = "msg"; status.textContent = "Checking where " + s.code + " is used...";
+      try {
+        var counts = await Promise.all([
+          db.from("survey_signs").select("*", { count: "exact", head: true }).eq("sign_id", s.id),
+          db.from("proposal_signs").select("*", { count: "exact", head: true }).eq("sign_id", s.id),
+          db.from("factory_items").select("*", { count: "exact", head: true }).eq("sign_id", s.id)]);
+        var used = (counts[0].count || 0) + (counts[1].count || 0) + (counts[2].count || 0);
+        if (used > 0) { status.className = "msg bad"; status.textContent = s.code + " is used in " + used + " survey(s)/proposal(s)/factory item(s) and cannot be removed. Editing it works."; return; }
+        if (!confirm("Remove " + s.code + " - " + s.name + " from the catalogue? It is not used anywhere.")) { status.textContent = ""; return; }
+        var r = await db.from("sign_catalogue").delete().eq("id", s.id);
+        if (r.error) throw r.error;
+        await Signs.invalidate(); status.className = "msg ok"; status.textContent = "Removed " + s.code + ".";
+        rows = rows.filter(function (x) { return x.id !== s.id; }); render();
+      } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
+    }
+    function render() {
+      var q = search.value.trim().toLowerCase();
+      var res = rows.filter(function (s) { return !q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0; });
+      list.replaceChildren();
+      res.slice(0, 40).forEach(function (s) {
+        var card = h("div", { class: "card2" });
+        card.appendChild(h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(s, 56),
+          h("div", { style: "flex:1" }, h("b", { text: s.code }), h("div", { text: s.name }), h("div", { class: "note", text: s.shape || "no shape recorded" }))));
+        var editBtn = h("button", { text: "Edit", class: "small", onclick: function () {
+          if (card.querySelector(".editform")) { card.querySelector(".editform").remove(); return; }
+          var f = h("div", { class: "editform" }, signForm(s, function () { Signs.load(db, true).then(function (r) { rows = r; render(); }); }));
+          card.appendChild(f);
+        } });
+        var delBtn = h("button", { text: "Remove", class: "small grey", onclick: function () { removeSign(s, card); } });
+        card.appendChild(h("div", null, editBtn, delBtn));
+        list.appendChild(card);
+      });
+      if (res.length > 40) list.appendChild(h("p", { class: "note", text: "Showing 40 of " + res.length + ". Search to narrow." }));
+      if (!res.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
+    }
+    search.oninput = render;
+    A.view.appendChild(h("p", { text: "Add, edit or remove catalogue signs. A sign that is used in a survey, proposal or factory item cannot be removed; edit it instead." }));
+    function addBtn() { return A.btn("Add a new sign", function () { addBox.replaceChildren(signForm(null, function () { Signs.load(db, true).then(function (r) { rows = r; render(); }); addBox.replaceChildren(); addBox.appendChild(addBtn()); })); }, "grey"); }
+    var addBox = h("div"); A.view.appendChild(addBox);
+    addBox.appendChild(addBtn());
+    A.view.appendChild(search); A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(A.backBtn());
     status.textContent = "Loading signs...";
     Signs.load(db, true).then(function (r) { rows = r; status.textContent = ""; render(); })
       .catch(function (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); });
