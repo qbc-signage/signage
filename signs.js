@@ -3,6 +3,7 @@
   "use strict";
   var A = root.App, h = A.h;
   var TTL = 12 * 3600 * 1000;
+  var CATALOGUE_SCHEMA = 2;
 
   async function fetchAll(db) {
     var all = [], from = 0, size = 200;
@@ -21,15 +22,23 @@
     load: async function (db, force) {
       var cached = null;
       try { cached = await Store.kvGet("catalogue"); } catch (e) { /* ignore */ }
-      if (cached && !force && Date.now() - cached.at < TTL) return cached.rows;
+      if (cached && cached.schema === CATALOGUE_SCHEMA && !force && Date.now() - cached.at < TTL) return cached.rows;
       try {
         var rows = await fetchAll(db);
-        try { await Store.kvSet("catalogue", { at: Date.now(), rows: rows }); } catch (e) { /* ignore */ }
+        try { await Store.kvSet("catalogue", { at: Date.now(), rows: rows, schema: CATALOGUE_SCHEMA }); } catch (e) { /* ignore */ }
         return rows;
       } catch (e) {
         if (cached) return cached.rows;
         throw e;
       }
+    },
+    sizeMode: function (sign) {
+      return !sign || sign.code === "UNKNOWN" ? "none" : sign.shape === "rectangle/square" ? "custom" : "standard";
+    },
+    sizeText: function (sign, row) {
+      var mode = Signs.sizeMode(sign);
+      if (mode === "custom" && row.sign_size_l_mm > 0 && row.sign_size_w_mm > 0) return " size " + row.sign_size_l_mm + "x" + row.sign_size_w_mm;
+      return mode === "standard" && row.sign_size_mm > 0 ? " size " + row.sign_size_mm : "";
     },
     invalidate: function () { return Store.kvDel("catalogue"); },
     byId: function (rows) { var m = {}; rows.forEach(function (s) { m[s.id] = s; }); return m; },
@@ -151,6 +160,7 @@
             var code = codeIn.value.trim(), name = nameIn.value.trim();
             if (!code) throw new Error("Code is required.");
             if (!name) throw new Error("Name is required.");
+            if (code.toUpperCase() === "UNKNOWN") throw new Error("Unknown sign is a reserved survey option.");
             var patch = { code: code, name: name, shape: sh.value || null };
             if (file.files[0]) patch.photo_data = await Signs.shrinkToDataUrl(file.files[0]);
             var r = sign ? await db.from("sign_catalogue").update(patch).eq("id", sign.id)
@@ -162,18 +172,32 @@
         }, "small"));
       return box;
     }
-    async function removeSign(s, card) {
+    async function useCount(s) {
+      var counts = await Promise.all([
+        db.from("survey_signs").select("*", { count: "exact", head: true }).eq("sign_id", s.id),
+        db.from("proposal_signs").select("*", { count: "exact", head: true }).or("sign_id.eq." + s.id + ",plate_sign_ids.cs.{" + s.id + "}"),
+        db.from("factory_items").select("*", { count: "exact", head: true }).eq("sign_id", s.id)]);
+      counts.forEach(function (r) { if (r.error) throw r.error; if (r.count == null) throw new Error("Could not verify sign usage."); });
+      return counts.reduce(function (n, r) { return n + r.count; }, 0);
+    }
+    async function removeSign(s) {
       status.className = "msg"; status.textContent = "Checking where " + s.code + " is used...";
       try {
-        var counts = await Promise.all([
-          db.from("survey_signs").select("*", { count: "exact", head: true }).eq("sign_id", s.id),
-          db.from("proposal_signs").select("*", { count: "exact", head: true }).eq("sign_id", s.id),
-          db.from("factory_items").select("*", { count: "exact", head: true }).eq("sign_id", s.id)]);
-        var used = (counts[0].count || 0) + (counts[1].count || 0) + (counts[2].count || 0);
-        if (used > 0) { status.className = "msg bad"; status.textContent = s.code + " is used in " + used + " survey(s)/proposal(s)/factory item(s) and cannot be removed. Editing it works."; return; }
-        if (!confirm("Remove " + s.code + " - " + s.name + " from the catalogue? It is not used anywhere.")) { status.textContent = ""; return; }
-        var r = await db.from("sign_catalogue").delete().eq("id", s.id);
+        var used = await useCount(s);
+        function showUsed(n) {
+          status.className = "msg bad";
+          status.textContent = s.code + " is used in " + n + " record(s), including uses as a plate, and cannot be removed.";
+        }
+        if (used > 0) { showUsed(used); return; }
+        if (!confirm("Remove " + s.code + " - " + s.name + " from the catalogue?")) { status.textContent = ""; return; }
+        var r = await db.from("sign_catalogue").delete().eq("id", s.id).select("id");
+        if (r.error && r.error.code === "23503") {
+          var currentUses = await useCount(s);
+          if (currentUses > 0) { showUsed(currentUses); return; }
+          throw new Error("This sign is in use and cannot be removed.");
+        }
         if (r.error) throw r.error;
+        if (!r.data || !r.data.length) throw new Error("Removal was not confirmed. Reload the catalogue and check.");
         await Signs.invalidate(); status.className = "msg ok"; status.textContent = "Removed " + s.code + ".";
         rows = rows.filter(function (x) { return x.id !== s.id; }); render();
       } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
@@ -191,8 +215,8 @@
           var f = h("div", { class: "editform" }, signForm(s, function () { Signs.load(db, true).then(function (r) { rows = r; render(); }); }));
           card.appendChild(f);
         } });
-        var delBtn = h("button", { text: "Remove", class: "small grey", onclick: function () { removeSign(s, card); } });
-        card.appendChild(h("div", null, editBtn, delBtn));
+        var delBtn = h("button", { text: "Remove", class: "small grey", onclick: function () { removeSign(s); } });
+        if (s.code !== "UNKNOWN") card.appendChild(h("div", null, editBtn, delBtn));
         list.appendChild(card);
       });
       if (res.length > 40) list.appendChild(h("p", { class: "note", text: "Showing 40 of " + res.length + ". Search to narrow." }));
