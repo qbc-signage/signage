@@ -3,12 +3,15 @@
   "use strict";
   var A = root.App, h = A.h;
   var TTL = 12 * 3600 * 1000;
-  var CATALOGUE_SCHEMA = 2;
+  var CATALOGUE_SCHEMA = 3;
+  var DEFAULT_SIZES = [1200, 900, 750, 600, 450];
+  var MAX_OPTIONS = 40;
+  var SIZE_PART = /^[1-9][0-9]{0,5}$/;
 
   async function fetchAll(db) {
     var all = [], from = 0, size = 200;
     for (;;) {
-      var r = await db.from("sign_catalogue").select("id,code,name,shape,photo_data").order("code").order("name").range(from, from + size - 1);
+      var r = await db.from("sign_catalogue").select("id,code,name,shape,photo_data,is_hidden,size_options_mm").order("code").order("name").range(from, from + size - 1);
       if (r.error) throw r.error;
       all = all.concat(r.data);
       if (r.data.length < size) break;
@@ -19,7 +22,7 @@
 
   var Signs = {
     // Returns the catalogue; uses the phone copy when fresh or when offline.
-    load: async function (db, force) {
+    load: async function (db, force, mustBeCurrent) {
       var cached = null;
       try { cached = await Store.kvGet("catalogue"); } catch (e) { /* ignore */ }
       if (cached && cached.schema === CATALOGUE_SCHEMA && !force && Date.now() - cached.at < TTL) return cached.rows;
@@ -28,7 +31,7 @@
         try { await Store.kvSet("catalogue", { at: Date.now(), rows: rows, schema: CATALOGUE_SCHEMA }); } catch (e) { /* ignore */ }
         return rows;
       } catch (e) {
-        if (cached) return cached.rows;
+        if (!mustBeCurrent && cached && cached.schema === CATALOGUE_SCHEMA) return cached.rows;
         throw e;
       }
     },
@@ -36,9 +39,30 @@
       return !sign || sign.code === "UNKNOWN" ? "none" : sign.shape === "rectangle/square" ? "custom" : "standard";
     },
     sizeText: function (sign, row) {
+      // Display dimensions that were actually recorded, independent of current settings.
+      if (!sign || sign.code === "UNKNOWN") return "";
+      if (row.sign_size_l_mm > 0 && row.sign_size_w_mm > 0) return " size " + row.sign_size_l_mm + "x" + row.sign_size_w_mm;
+      return row.sign_size_mm > 0 ? " size " + row.sign_size_mm : "";
+    },
+    sizeChoices: function (sign) {
       var mode = Signs.sizeMode(sign);
-      if (mode === "custom" && row.sign_size_l_mm > 0 && row.sign_size_w_mm > 0) return " size " + row.sign_size_l_mm + "x" + row.sign_size_w_mm;
-      return mode === "standard" && row.sign_size_mm > 0 ? " size " + row.sign_size_mm : "";
+      if (mode === "none") return [];
+      if (mode === "custom") return (sign.size_options_mm || []).map(function (v) { return v.split("x").map(Number); });
+      return (sign.size_options_mm || DEFAULT_SIZES).map(Number);
+    },
+    parseSizeOptions: function (text, shape) {
+      var values = String(text).trim().split(/[,;\n]+/).map(function (v) { return v.trim(); }).filter(Boolean);
+      if (!values.length) return null;
+      if (values.length > MAX_OPTIONS) throw new Error("Enter at most " + MAX_OPTIONS + " size options.");
+      var rectangle = shape === "rectangle/square";
+      return Array.from(new Set(values.map(function (value) {
+        var parts = value.split(/\s*[x×]\s*/i);
+        if (parts.length !== (rectangle ? 2 : 1) || !parts.every(function (v) { return SIZE_PART.test(v); })) {
+          throw new Error(rectangle ? "Enter paired width × height in whole mm, e.g. 375 × 815, 565 × 1225." : "Enter whole sizes in mm, e.g. 600, 750, 900, 1200.");
+        }
+        // For rectangles the existing saved fields are Length (height) and Width.
+        return parts.join("x");
+      })));
     },
     invalidate: function () { return Store.kvDel("catalogue"); },
     byId: function (rows) { var m = {}; rows.forEach(function (s) { m[s.id] = s; }); return m; },
@@ -57,7 +81,7 @@
       var LIMIT = 60;
       function render() {
         var q = search.value.trim().toLowerCase();
-        var res = rows.filter(function (s) { return !q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0; });
+        var res = rows.filter(function (s) { return !s.is_hidden && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
         list.replaceChildren();
         res.slice(0, LIMIT).forEach(function (s) {
           var item = h("div", { class: "pick" }, Signs.thumb(s, 56),
@@ -146,29 +170,45 @@
       SHAPES.forEach(function (v) { var o = h("option", { value: v, text: v }); if (v === cur) o.selected = true; s.appendChild(o); });
       return s;
     }
+    var visibility = h("select", { "aria-label": "Show signs" },
+      h("option", { value: "all", text: "All signs" }),
+      h("option", { value: "visible", text: "Visible only" }),
+      h("option", { value: "hidden", text: "Hidden only" }));
     function signForm(sign, onSaved) {
       var codeIn = h("input", { type: "text" }); codeIn.value = sign ? sign.code : "";
       var nameIn = h("input", { type: "text" }); nameIn.value = sign ? sign.name : "";
       var sh = shapeSel(sign && sign.shape);
       var file = h("input", { type: "file", accept: "image/*" });
+      var options = h("textarea", { rows: "3", class: "full", placeholder: "Size options in mm" });
+      var hint = h("div", { class: "note" });
+      function describeSizes() {
+        var rectangular = sh.value === "rectangle/square";
+        hint.textContent = rectangular
+          ? "Enter Width × Height pairs in whole mm (e.g. 375 × 815, 565 × 1225). Leave blank for custom sizes only."
+          : "Enter whole mm values separated by commas (e.g. 600, 750, 900). Leave blank for the current defaults: 1200, 900, 750, 600, 450.";
+      }
+      options.value = sign && sign.size_options_mm ? sign.size_options_mm.join(", ").replace(/x/g, " × ") : "";
+      sh.onchange = describeSizes; describeSizes();
       var msg = h("div", { class: "msg" });
       var box = h("div", { class: "card2" }, h("b", { text: sign ? "Edit " + sign.code : "Add a sign" }),
-        fld("Code", codeIn), fld("Name", nameIn), fld("Shape", sh), fld("Picture (optional)", file), msg,
-        A.btn(sign ? "Save changes" : "Add sign", async function () {
+        fld("Code", codeIn), fld("Name", nameIn), fld("Shape", sh), fld("Size options (mm)", options), hint, fld("Picture (optional)", file), msg,
+        A.btn(sign ? "Save changes" : "Add sign", async function (event) {
+          var button = event && event.currentTarget; if (button) button.disabled = true;
           msg.className = "msg"; msg.textContent = "Saving...";
           try {
             var code = codeIn.value.trim(), name = nameIn.value.trim();
             if (!code) throw new Error("Code is required.");
             if (!name) throw new Error("Name is required.");
             if (code.toUpperCase() === "UNKNOWN") throw new Error("Unknown sign is a reserved survey option.");
-            var patch = { code: code, name: name, shape: sh.value || null };
+            var patch = { code: code, name: name, shape: sh.value || null, size_options_mm: Signs.parseSizeOptions(options.value, sh.value) };
             if (file.files[0]) patch.photo_data = await Signs.shrinkToDataUrl(file.files[0]);
-            var r = sign ? await db.from("sign_catalogue").update(patch).eq("id", sign.id)
-                         : await db.from("sign_catalogue").insert(patch);
-            if (r.error) throw r.error;
-            await Signs.invalidate(); msg.className = "msg ok"; msg.textContent = "Saved.";
-            onSaved();
-          } catch (e) { msg.className = "msg bad"; msg.textContent = /duplicate key/.test((e && e.message) || "") ? "This code is already used." : "Error: " + (e.message || e); }
+            var query = sign ? db.from("sign_catalogue").update(patch).eq("id", sign.id) : db.from("sign_catalogue").insert(patch);
+            var r = await query.select("id,code,name,shape,photo_data,is_hidden,size_options_mm").single();
+            if (r.error || !r.data) throw r.error || new Error("Save was not confirmed.");
+            await Signs.invalidate().catch(function () {});
+            msg.className = "msg ok"; msg.textContent = "Saved.";
+            onSaved(r.data);
+          } catch (e) { msg.className = "msg bad"; msg.textContent = /duplicate key/.test((e && e.message) || "") ? "This code is already used." : "Error: " + (e.message || e); } finally { if (button) button.disabled = false; }
         }, "small"));
       return box;
     }
@@ -202,34 +242,57 @@
         rows = rows.filter(function (x) { return x.id !== s.id; }); render();
       } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
     }
+    async function toggleHidden(s, button) {
+      var next = !s.is_hidden;
+      button.disabled = true;
+      status.className = "msg"; status.textContent = "Saving visibility…";
+      try {
+        var res = await db.from("sign_catalogue").update({ is_hidden: next }).eq("id", s.id).eq("is_hidden", !!s.is_hidden).select("id,is_hidden").single();
+        if (res.error || !res.data || res.data.is_hidden !== next) throw new Error("Visibility was not confirmed. Reopen Signs and try again.");
+        s.is_hidden = next;
+        await Signs.invalidate().catch(function () {});
+        status.className = "msg ok"; status.textContent = (next ? "Hidden: " : "Visible: ") + s.code + ".";
+        render();
+      } catch (e) { status.className = "msg bad"; status.textContent = e.message || String(e); button.disabled = false; }
+    }
+    function storeSign(row) {
+      var at = rows.findIndex(function (r) { return r.id === row.id; });
+      if (at < 0) rows.push(row); else rows[at] = row;
+      rows.sort(function (a, b) { return a.code.localeCompare(b.code) || a.name.localeCompare(b.name); });
+      status.className = "msg ok"; status.textContent = "Saved " + row.code + ".";
+      render();
+    }
     function render() {
       var q = search.value.trim().toLowerCase();
-      var res = rows.filter(function (s) { return !q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0; });
+      var res = rows.filter(function (s) { return (visibility.value === "all" || (visibility.value === "hidden") === !!s.is_hidden) && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
       list.replaceChildren();
       res.slice(0, 40).forEach(function (s) {
         var card = h("div", { class: "card2" });
         card.appendChild(h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(s, 56),
-          h("div", { style: "flex:1" }, h("b", { text: s.code }), h("div", { text: s.name }), h("div", { class: "note", text: s.shape || "no shape recorded" }))));
+          h("div", { style: "flex:1" }, h("b", { text: s.code }), h("div", { text: s.name }), h("div", { class: "note", text: (s.shape || "no shape recorded") + (s.is_hidden ? " • Hidden" : "") }),
+          h("div", { class: "note", text: s.code === "UNKNOWN" ? "" : (s.size_options_mm ? s.size_options_mm.join(", ").replace(/x/g, " × ") + " mm" : (s.shape === "rectangle/square" ? "Custom size" : "Default sizes")) }))));
         var editBtn = h("button", { text: "Edit", class: "small", onclick: function () {
           if (card.querySelector(".editform")) { card.querySelector(".editform").remove(); return; }
-          var f = h("div", { class: "editform" }, signForm(s, function () { Signs.load(db, true).then(function (r) { rows = r; render(); }); }));
+          var f = h("div", { class: "editform" }, signForm(s, storeSign));
           card.appendChild(f);
         } });
         var delBtn = h("button", { text: "Remove", class: "small grey", onclick: function () { removeSign(s); } });
-        if (s.code !== "UNKNOWN") card.appendChild(h("div", null, editBtn, delBtn));
+        var hideBtn = h("button", { text: s.is_hidden ? "Unhide" : "Hide", class: "small grey", onclick: function () { toggleHidden(s, hideBtn); } });
+        if (s.code !== "UNKNOWN") card.appendChild(h("div", null, editBtn, hideBtn, delBtn));
         list.appendChild(card);
       });
       if (res.length > 40) list.appendChild(h("p", { class: "note", text: "Showing 40 of " + res.length + ". Search to narrow." }));
       if (!res.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
     }
     search.oninput = render;
-    A.view.appendChild(h("p", { text: "Add, edit or remove catalogue signs. A sign that is used in a survey, proposal or factory item cannot be removed; edit it instead." }));
-    function addBtn() { return A.btn("Add a new sign", function () { addBox.replaceChildren(signForm(null, function () { Signs.load(db, true).then(function (r) { rows = r; render(); }); addBox.replaceChildren(); addBox.appendChild(addBtn()); })); }, "grey"); }
+    A.view.appendChild(h("p", { text: "Hide signs from new picks without removing them from existing records. Use Edit to set size options. Only unused signs can be removed." }));
+    function addBtn() { return A.btn("Add a new sign", function () { addBox.replaceChildren(signForm(null, function (row) { storeSign(row); addBox.replaceChildren(); addBox.appendChild(addBtn()); })); }, "grey"); }
     var addBox = h("div"); A.view.appendChild(addBox);
     addBox.appendChild(addBtn());
-    A.view.appendChild(search); A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(A.backBtn());
+    visibility.onchange = render;
+    A.view.appendChild(search); A.view.appendChild(visibility); A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(A.backBtn());
     status.textContent = "Loading signs...";
-    Signs.load(db, true).then(function (r) { rows = r; status.textContent = ""; render(); })
+    Signs.load(db, true, true).then(function (r) { rows = r; status.textContent = ""; render(); })
       .catch(function (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); });
   } });
 })(window);
