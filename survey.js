@@ -7,6 +7,13 @@
   var lastFix = null; // { lat, lng, acc }
   var unsubForm = null;
 
+  function isMissing(value) { return String(value || "").trim().toLowerCase() === "missing"; }
+  function photoWaiver(cat, shared, sign) {
+    if (isMissing(shared.post_condition) && ["survey_face", "survey_back", "survey_post", "survey_base_plate", "survey_anchor_bolts"].indexOf(cat) >= 0) return "post missing";
+    if ((cat === "survey_face" || cat === "survey_back") && (isMissing(sign.face_condition) || isMissing(sign.back_condition))) return "sign missing";
+    return "";
+  }
+
   function getPosition() {
     return new Promise(function (res) {
       if (!navigator.geolocation) return res(null);
@@ -220,11 +227,11 @@
     function surveyField(key, label, listName) {
       var cur = survey[key] || null;
       fields[key] = function () { return cur; };
-      return fld(label, inputFor(listName, cur, function (v) { cur = v; queueSave(); }));
+      return fld(label, inputFor(listName, cur, function (v) { cur = v; queueSave(); if (key === "post_condition") refreshPhotoUi(); }));
     }
     function signField(n, key, label) {
       var vals = signVals[n] = signVals[n] || {};
-      return fld(label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); }));
+      return fld(label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); if (key === "face_condition" || key === "back_condition") refreshPhotoUi(); }));
     }
     function collect() { var o = {}; Object.keys(fields).forEach(function (k) { o[k] = fields[k](); }); return o; }
     function queueSave() { if (readOnly) return; saveStatus.className = "note"; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
@@ -246,7 +253,11 @@
 
     // ---- photos (saved on the phone first, uploaded in the background)
     var photoUi = {}, localThumbs = {};
-    function minFor(cat) { return rules[cat] ? rules[cat].min_count : 1; }
+    function waiverFor(cat, n) {
+      var post = fields.post_condition ? fields.post_condition() : survey.post_condition;
+      return photoWaiver(cat, { post_condition: post }, signVals[n] || {});
+    }
+    function minFor(cat, n) { return waiverFor(cat, n) ? 0 : (rules[cat] ? rules[cat].min_count : 1); }
     function key(cat, n) { return cat + "|" + (n || 0); }
     var queueNote = h("div", { class: "note" });
     async function pendingMap() {
@@ -260,9 +271,10 @@
     async function refreshPhotoUi() {
       var p = await pendingMap();
       Object.keys(photoUi).forEach(function (k) {
-        var cat = k.split("|")[0], done = counts[k] || 0, wait = p[k] || 0, min = minFor(cat), ui = photoUi[k];
+        var parts = k.split("|"), cat = parts[0], n = parts[1], done = counts[k] || 0, wait = p[k] || 0;
+        var min = minFor(cat, n), ui = photoUi[k], waiver = waiverFor(cat, n);
         ui.className = (done + wait >= min) ? "note ok" : "note bad";
-        ui.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + " (need " + min + ")";
+        ui.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + (waiver ? " (not required: " + waiver + ")" : " (need " + min + ")");
       });
       queueNote.textContent = p.total ? p.total + " photo(s) waiting to upload" + (p.stuck ? " - " + p.stuck + " failed, open Home to retry" : "") + ". Keep this app open until it reaches 0." : "";
       return p;
@@ -378,8 +390,8 @@
       if (!Object.keys(slots).length) miss.push("Pick at least one sign.");
       Object.keys(rules).forEach(function (cat) {
         var r = rules[cat];
-        if (r.per === "job") { if ((counts[key(cat, 0)] || 0) + (p[key(cat, 0)] || 0) < r.min_count) miss.push("Photo: " + r.label + "."); }
-        else Object.keys(slots).forEach(function (n) { if ((counts[key(cat, n)] || 0) + (p[key(cat, n)] || 0) < r.min_count) miss.push("Sign " + n + " photo: " + r.label + "."); });
+        if (r.per === "job") { if ((counts[key(cat, 0)] || 0) + (p[key(cat, 0)] || 0) < minFor(cat, 0)) miss.push("Photo: " + r.label + "."); }
+        else Object.keys(slots).forEach(function (n) { if ((counts[key(cat, n)] || 0) + (p[key(cat, n)] || 0) < minFor(cat, n)) miss.push("Sign " + n + " photo: " + r.label + "."); });
       });
       return miss;
     }
@@ -411,5 +423,5 @@
 
   A.routes.push({ hash: "#survey", page: "survey", fn: showList });
   A.routes.push({ prefix: "#survey/", page: "survey", fn: showForm });
-  root.SurveyUI = { dist: dist, fmtDist: fmtDist };
+  root.SurveyUI = { dist: dist, fmtDist: fmtDist, photoWaiver: photoWaiver };
 })(window);
