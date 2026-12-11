@@ -199,9 +199,18 @@
       var members = rows.filter(function(x) { return x.category_name === c.name && x.code !== "UNKNOWN"; });
       var individual = members.filter(function(x) { return x.is_hidden; }).length;
       categoryPanel.appendChild(h("p", { class: "note", text: (c.is_hidden ? "Hidden from new selections" : "Visible for new selections") + " • " + members.length + " signs, " + individual + " individually hidden" }));
-      var toggle = A.btn(c.is_hidden ? "Unhide category" : "Hide category", async function () {
-        var next = !c.is_hidden;
-        if (!confirm((next ? "Unhide " : "Hide ") + c.name + (next ? "? Individually hidden signs stay hidden." : " from new sign and plate selections? Existing records will stay unchanged."))) return;
+      var next = !c.is_hidden;
+      var action = next ? "Hide category" : "Unhide category";
+      var confirmation = h("div", { class: "note" });
+      var start = A.btn(action, function () {
+        confirmation.replaceChildren(h("p", { text: next
+          ? "Hide this category from new sign and plate selections? Existing records stay unchanged."
+          : "Unhide this category? Individually hidden signs stay hidden." }), toggle,
+          A.btn("Cancel", function () { confirmation.replaceChildren(); start.hidden = false; start.focus(); }, "small grey"));
+        start.hidden = true;
+        toggle.focus();
+      }, "small grey");
+      var toggle = A.btn(next ? "Confirm hide" : "Confirm unhide", async function () {
         toggle.disabled = true; status.className = "msg"; status.textContent = "Saving category visibility…";
         try {
           var res = await db.from("sign_categories").update({ is_hidden: next }).eq("name", c.name).eq("is_hidden", !!c.is_hidden).select("name,is_hidden").single();
@@ -213,7 +222,8 @@
           render();
         } catch (e) { status.className = "msg bad"; status.textContent = e.message || String(e); toggle.disabled = false; }
       }, "small grey");
-      categoryPanel.appendChild(toggle);
+      categoryPanel.appendChild(start);
+      categoryPanel.appendChild(confirmation);
     }
     categoryFilter.onchange = render;
     function signForm(sign, onSaved) {
