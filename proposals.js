@@ -259,7 +259,7 @@
       p = r.data;
       var rest = await Promise.all([
         db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id),
-        Signs.load(db, false), loadWork(),
+        Signs.load(db, true), loadWork(),
         db.from("surveys").select("*").eq("objectid", p.objectid).maybeSingle(),
         db.from("proposal_versions").select("version,status,changed_by,changed_at,snapshot").eq("proposal_id", id).order("changed_at", { ascending: false }),
         db.from("teams").select("code,name,type").eq("type", "survey"),
@@ -347,15 +347,9 @@
         line.appendChild(h("button", { text: sign ? "Change" : "Pick sign", class: "small", onclick: function () {
           Signs.pick(catalogue, function (picked) {
             if (s && s.sign_id === picked.id) return;
-            var next = Object.assign({ qty: 1, post_qty: 1, foundation_qty: 1, plates: [] }, s || {}, { sign_id: picked.id });
-            var mode = Signs.sizeMode(picked);
-            if (mode !== Signs.sizeMode(sign)) {
-              next.sign_size_mm = next.sign_size_l_mm = next.sign_size_w_mm = null;
-            } else if (mode === "custom") {
-              next.sign_size_mm = null;
-            } else if (mode === "standard") {
-              next.sign_size_l_mm = next.sign_size_w_mm = null;
-            }
+            var next = Object.assign({ qty: 1, post_qty: 1, foundation_qty: 1, plates: [] }, s || {}, { sign_id: picked.id, useCustomSize: false });
+            // Size belongs to the old sign, even when the replacement has the same shape.
+            next.sign_size_mm = next.sign_size_l_mm = next.sign_size_w_mm = null;
             slots[n] = next;
             signsChanged = true; drawSigns(); drawWork();
           });
@@ -367,17 +361,47 @@
         var q = h("input", { type: "number", min: "0" }); q.value = s.qty;
         q.oninput = function () { s.qty = num(q.value); signsChanged = true; drawWork(); };
         var sizeFld;
-        var mode = Signs.sizeMode(sign);
+        var mode = Signs.sizeMode(sign), choices = Signs.sizeChoices(sign);
         if (mode === "custom") {
-          var sl = sizeInput(s.sign_size_l_mm, function (v) { s.sign_size_l_mm = v; }), sw2 = sizeInput(s.sign_size_w_mm, function (v) { s.sign_size_w_mm = v; });
-          sizeFld = h("div", null, fld("Length (mm)", sl), fld("Width (mm)", sw2));
+          var pairSelect = h("select"), oldPair = s.sign_size_w_mm > 0 && s.sign_size_l_mm > 0 ? s.sign_size_w_mm + "x" + s.sign_size_l_mm : "";
+          var pairs = choices.map(function (v) { return v.join("x"); });
+          var entered = !s.useCustomSize && oldPair && pairs.indexOf(oldPair) >= 0;
+          var oldUnlisted = oldPair && pairs.indexOf(oldPair) < 0 && !s.useCustomSize;
+          var showCustom = !pairs.length || !!s.useCustomSize || !entered && !oldUnlisted && (s.sign_size_w_mm != null || s.sign_size_l_mm != null);
+          function option(value, text) { pairSelect.appendChild(h("option", { value: value, text: text })); }
+          if (pairs.length) {
+            option("", "-- select width × height --");
+            pairs.forEach(function (v) { option(v, v.replace("x", " × ") + " mm"); });
+            if (oldUnlisted) option(oldPair, oldPair.replace("x", " × ") + " mm (saved size)");
+            option("custom", "Enter custom size");
+            pairSelect.value = showCustom ? "custom" : entered || oldUnlisted ? oldPair : "";
+            pairSelect.onchange = function () {
+              var v = pairSelect.value;
+              s.useCustomSize = v === "custom";
+              if (!s.useCustomSize) {
+                var p = v.split("x").map(Number);
+                s.sign_size_w_mm = v ? p[0] : null; s.sign_size_l_mm = v ? p[1] : null;
+                s.sign_size_mm = null;
+              }
+              touched(); drawSigns();
+            };
+          }
+          var sl = sizeInput(s.sign_size_l_mm, function (v) { s.sign_size_l_mm = v; s.sign_size_mm = null; }), sw2 = sizeInput(s.sign_size_w_mm, function (v) { s.sign_size_w_mm = v; s.sign_size_mm = null; });
+          sizeFld = h("div");
+          if (pairs.length) sizeFld.appendChild(fld("Standard size (width × height)", pairSelect));
+          if (showCustom) sizeFld.appendChild(h("div", null, fld("Length / height (mm)", sl), fld("Width (mm)", sw2)));
+          if (s.sign_size_mm > 0 && !oldPair) sizeFld.appendChild(h("div", { class: "note", text: "Previously saved size: " + s.sign_size_mm + " mm" }));
         } else if (mode === "standard") {
-          var SIZES = [1200, 900, 750, 600, 450];
           var ssel = h("select"); ssel.appendChild(h("option", { value: "", text: "-- size (mm) --" }));
-          var vals = SIZES.slice(); if (s.sign_size_mm && vals.indexOf(s.sign_size_mm) < 0) vals.push(s.sign_size_mm);
-          vals.forEach(function (v) { var o = h("option", { value: String(v), text: String(v) }); if (v === s.sign_size_mm) o.selected = true; ssel.appendChild(o); });
-          ssel.onchange = function () { s.sign_size_mm = ssel.value ? Number(ssel.value) : null; touched(); };
-          sizeFld = fld("Size (mm)", ssel);
+          var oldSize = Number(s.sign_size_mm);
+          if (oldSize > 0 && choices.indexOf(oldSize) < 0) choices.push(oldSize);
+          choices.forEach(function (v) {
+            var label = String(v) + (v === oldSize && Signs.sizeChoices(sign).indexOf(v) < 0 ? " (saved size)" : "");
+            var o = h("option", { value: String(v), text: label }); if (v === oldSize) o.selected = true; ssel.appendChild(o);
+          });
+          ssel.onchange = function () { s.sign_size_mm = ssel.value ? Number(ssel.value) : null; s.sign_size_l_mm = s.sign_size_w_mm = null; touched(); };
+          sizeFld = h("div", null, fld("Size (mm)", ssel));
+          if (s.sign_size_l_mm > 0 && s.sign_size_w_mm > 0) sizeFld.appendChild(h("div", { class: "note", text: "Previously saved size: " + s.sign_size_w_mm + " × " + s.sign_size_l_mm + " mm" }));
         }
         var plateBox = h("div");
         (s.plates || []).forEach(function (pid, i) {
