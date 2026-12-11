@@ -8,9 +8,9 @@
   var unsubForm = null;
 
   function isMissing(value) { return String(value || "").trim().toLowerCase() === "missing"; }
-  function photoWaiver(cat, shared, sign) {
+  function photoWaiver(cat, shared, sign, signRef) {
     if (isMissing(shared.post_condition) && ["survey_face", "survey_back", "survey_post", "survey_base_plate", "survey_anchor_bolts"].indexOf(cat) >= 0) return "post missing";
-    if ((cat === "survey_face" || cat === "survey_back") && (isMissing(sign.face_condition) || isMissing(sign.back_condition))) return "sign missing";
+    if ((cat === "survey_face" || cat === "survey_back") && ((signRef && signRef.code === "UNKNOWN") || isMissing(sign.face_condition) || isMissing(sign.back_condition))) return "sign missing";
     return "";
   }
 
@@ -255,7 +255,7 @@
     var photoUi = {}, localThumbs = {};
     function waiverFor(cat, n) {
       var post = fields.post_condition ? fields.post_condition() : survey.post_condition;
-      return photoWaiver(cat, { post_condition: post }, signVals[n] || {});
+      return photoWaiver(cat, { post_condition: post }, signVals[n] || {}, catById[slots[n]]);
     }
     function minFor(cat, n) { return waiverFor(cat, n) ? 0 : (rules[cat] ? rules[cat].min_count : 1); }
     function key(cat, n) { return cat + "|" + (n || 0); }
