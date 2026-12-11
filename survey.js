@@ -178,7 +178,7 @@
         db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id),
         db.from("photos").select("category,sign_no").eq("owner_id", survey.id),
         db.from("photo_rules").select("category,label,min_count,per").eq("owner_type", "survey"),
-        loadOptions(), Signs.load(db, false)
+        loadOptions(), Signs.load(db, true)
       ]);
       signsRows = rest[0].data || [];
       (rest[1].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
