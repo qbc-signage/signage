@@ -313,8 +313,7 @@
       var sign = catById[s.sign_id], parts = [];
       if (!sign) return "";
       var codes = [sign.code].concat((s.plates || []).map(function (id) { var c = catById[id]; return c ? c.code : "?"; }));
-      var custom = sign.shape === "rectangle/square";
-      var sizeText = custom ? (s.sign_size_l_mm && s.sign_size_w_mm ? " size " + s.sign_size_l_mm + "x" + s.sign_size_w_mm : "") : (s.sign_size_mm ? " size " + s.sign_size_mm : "");
+      var sizeText = Signs.sizeText(sign, s);
       if (s.sign_action === "none") parts.push("no action on sign " + codes.join(" and "));
       else if (s.sign_action) parts.push(s.sign_action + " " + (s.qty || 1) + " sign " + codes.join(" and ") + sizeText);
       if (s.post_action === "none") parts.push("no action on post");
@@ -346,7 +345,20 @@
         var line = h("div", { class: "card2" }, h("div", { class: "pick" }, sign ? Signs.thumb(sign, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
           h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sign ? sign.code + " - " + sign.name : "not set" }))));
         line.appendChild(h("button", { text: sign ? "Change" : "Pick sign", class: "small", onclick: function () {
-          Signs.pick(catalogue, function (picked) { slots[n] = Object.assign({ qty: 1, post_qty: 1, foundation_qty: 1, plates: [] }, slots[n] || {}, { sign_id: picked.id }); signsChanged = true; drawSigns(); drawWork(); });
+          Signs.pick(catalogue, function (picked) {
+            if (s && s.sign_id === picked.id) return;
+            var next = Object.assign({ qty: 1, post_qty: 1, foundation_qty: 1, plates: [] }, s || {}, { sign_id: picked.id });
+            var mode = Signs.sizeMode(picked);
+            if (mode !== Signs.sizeMode(sign)) {
+              next.sign_size_mm = next.sign_size_l_mm = next.sign_size_w_mm = null;
+            } else if (mode === "custom") {
+              next.sign_size_mm = null;
+            } else if (mode === "standard") {
+              next.sign_size_l_mm = next.sign_size_w_mm = null;
+            }
+            slots[n] = next;
+            signsChanged = true; drawSigns(); drawWork();
+          });
         } }));
         if (!s) { signBox.appendChild(line); return; }
         line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: function () { delete slots[n]; signsChanged = true; drawSigns(); drawWork(); } }));
@@ -355,10 +367,11 @@
         var q = h("input", { type: "number", min: "0" }); q.value = s.qty;
         q.oninput = function () { s.qty = num(q.value); signsChanged = true; drawWork(); };
         var sizeFld;
-        if (sign && sign.shape === "rectangle/square") {
+        var mode = Signs.sizeMode(sign);
+        if (mode === "custom") {
           var sl = sizeInput(s.sign_size_l_mm, function (v) { s.sign_size_l_mm = v; }), sw2 = sizeInput(s.sign_size_w_mm, function (v) { s.sign_size_w_mm = v; });
           sizeFld = h("div", null, fld("Length (mm)", sl), fld("Width (mm)", sw2));
-        } else {
+        } else if (mode === "standard") {
           var SIZES = [1200, 900, 750, 600, 450];
           var ssel = h("select"); ssel.appendChild(h("option", { value: "", text: "-- size (mm) --" }));
           var vals = SIZES.slice(); if (s.sign_size_mm && vals.indexOf(s.sign_size_mm) < 0) vals.push(s.sign_size_mm);
@@ -375,7 +388,7 @@
         });
         line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), sizeFld,
           h("div", { class: "note", text: "Plates (extra refs on the same line, e.g. P200):" }), plateBox,
-          h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue, function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } })));
+          h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN"; }), function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } })));
         // post part
         var pa = actionSel(s.post_action); pa.onchange = function () { s.post_action = pa.value || null; touched(); };
         var pt = postTypes.length ? select(postTypes, s.post_type) : h("input", { type: "text" });
