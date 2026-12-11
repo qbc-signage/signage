@@ -115,7 +115,7 @@
         var step = 0;
         for (var batchSel of chunks(sel, 100)) {
           step += batchSel.length; status.textContent = "Creating " + step + " of " + sel.length + "...";
-          var rows = batchSel.map(function (a) { var sv = sByObj[a.objectid]; return { objectid: a.objectid, zone: a.zone || "-", batch: batch, inspection_date: sv ? sv.inspection_date : null, defect_photo_id: fsMap[a.objectid] || null }; });
+          var rows = batchSel.map(function (a) { var sv = sByObj[a.objectid]; return { objectid: a.objectid, zone: a.zone || "-", batch: batch, shared_supports: true, inspection_date: sv ? sv.inspection_date : null, defect_photo_id: fsMap[a.objectid] || null }; });
           var ins = await db.from("proposals").insert(rows).select("id,objectid");
           var created = ins.data || [];
           if (ins.error) {   // retry row by row so one bad row does not stop the others
@@ -128,8 +128,10 @@
           var signRows = [];
           created.forEach(function (p) {
             var sv = sByObj[p.objectid]; if (!sv) return;
-            sSigns.filter(function (x) { return x.survey_id === sv.id; }).forEach(function (x) {
-              signRows.push({ proposal_id: p.id, slot_no: x.slot_no, sign_id: x.sign_id, qty: 1, post_qty: 1, foundation_qty: 1 });
+            var picked = sSigns.filter(function (x) { return x.survey_id === sv.id; });
+            var firstSlot = picked.reduce(function (n, x) { return Math.min(n, x.slot_no); }, 4);
+            picked.forEach(function (x) {
+              signRows.push({ proposal_id: p.id, slot_no: x.slot_no, sign_id: x.sign_id, qty: 1, post_qty: x.slot_no === firstSlot ? 1 : 0, foundation_qty: x.slot_no === firstSlot ? 1 : 0 });
             });
           });
           if (signRows.length) { var sr = await db.from("proposal_signs").insert(signRows); if (sr.error) failed.push("Signs for a group of proposals: " + sr.error.message); }
@@ -294,6 +296,16 @@
     // ---- signs, posts and foundations: each part picked with an action, the sentence built from the picks
     var ACTIONS = [["install", "Install"], ["replace", "Replace"], ["none", "No action"]];
     var slots = {}; signs.forEach(function (s) { slots[s.slot_no] = { sign_id: s.sign_id, qty: s.qty, post_qty: s.post_qty, foundation_qty: s.foundation_qty, sign_action: s.sign_action, sign_size_mm: s.sign_size_mm, sign_size_l_mm: s.sign_size_l_mm, sign_size_w_mm: s.sign_size_w_mm, plates: (s.plate_sign_ids || []).slice(), post_action: s.post_action, post_type: s.post_type, post_size_mm: s.post_size_mm, foundation_action: s.foundation_action, fnd_l_mm: s.fnd_l_mm, fnd_w_mm: s.fnd_w_mm, fnd_h_mm: s.fnd_h_mm }; });
+    var shared = p.shared_supports === true;
+    var supportKeys = ["post_qty", "foundation_qty", "post_action", "post_type", "post_size_mm", "foundation_action", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"];
+    function firstSlot() { return [1, 2, 3].find(function (n) { return slots[n]; }); }
+    var support = { post_qty: 1, foundation_qty: 1 };
+    if (shared && firstSlot()) supportKeys.forEach(function (k) { support[k] = slots[firstSlot()][k]; });
+    function serializedSlot(n) {
+      var out = Object.assign({}, slots[n]);
+      if (shared) supportKeys.forEach(function (k) { out[k] = Number(n) === firstSlot() ? support[k] : (k.endsWith("_qty") ? 0 : null); });
+      return out;
+    }
     var signBox = h("div"), signsChanged = false;
     function num(v) { var n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : 0; }
     function optNum(v) { var t = String(v == null ? "" : v).trim(); if (t === "") return null; var n = Number(t); return Number.isInteger(n) && n > 0 ? n : NaN; }
@@ -306,16 +318,21 @@
       var sizeText = Signs.sizeText(sign, s);
       if (s.sign_action === "none") parts.push("no action on sign " + codes.join(" and "));
       else if (s.sign_action) parts.push(s.sign_action + " " + (s.qty || 1) + " sign " + codes.join(" and ") + sizeText);
-      if (s.post_action === "none") parts.push("no action on post");
-      else if (s.post_action) parts.push(s.post_action + " " + (s.post_qty || 1) + " post" + (s.post_type ? " type " + s.post_type : "") + (s.post_size_mm ? " size " + s.post_size_mm : ""));
-      if (s.foundation_action === "none") parts.push("no action on foundation");
-      else if (s.foundation_action) parts.push(s.foundation_action + " " + (s.foundation_qty || 1) + " foundation" + (s.fnd_l_mm && s.fnd_w_mm && s.fnd_h_mm ? " size " + s.fnd_l_mm + "x" + s.fnd_w_mm + "x" + s.fnd_h_mm : ""));
+      if (!shared) parts = parts.concat(supportSentence(s));
       return parts.join(" and ");
+    }
+    function supportSentence(s) {
+      var parts = [];
+      if (s.post_action === "none") parts.push("no action on post");
+      else if (s.post_action) parts.push(s.post_action + " " + (shared ? s.post_qty : (s.post_qty || 1)) + (shared && s.post_qty !== 1 ? " posts" : " post") + (s.post_type ? " type " + s.post_type : "") + (s.post_size_mm ? " size " + s.post_size_mm : ""));
+      if (s.foundation_action === "none") parts.push("no action on foundation");
+      else if (s.foundation_action) parts.push(s.foundation_action + " " + (shared ? s.foundation_qty : (s.foundation_qty || 1)) + (shared && s.foundation_qty !== 1 ? " foundations" : " foundation") + (s.fnd_l_mm && s.fnd_w_mm && s.fnd_h_mm ? " size " + s.fnd_l_mm + "x" + s.fnd_w_mm + "x" + s.fnd_h_mm : ""));
+      return parts;
     }
     function buildSentence() {
       var sents = [1, 2, 3].map(function (n) { return slots[n] ? slotSentence(slots[n]) : ""; }).filter(Boolean);
-      if (!sents.length) return "";
-      var t = sents.join("; ");
+      var sharedText = shared && firstSlot() ? supportSentence(support).join(" and ") : "";
+      var t = sents.concat(sharedText || []).join("; ");
       return t.charAt(0).toUpperCase() + t.slice(1);
     }
     var savedSentence = buildSentence();
@@ -331,6 +348,25 @@
       var inp = h("input", { type: "number", min: "1", placeholder: "mm" }); if (cur != null) inp.value = cur;
       inp.oninput = function () { set(optNum(inp.value)); touched(); };
       return inp;
+    }
+    function renderSupport(line, s) {
+      // post part
+        var pa = actionSel(s.post_action); pa.onchange = function () { s.post_action = pa.value || null; if (shared && pa.value === "none") { pq.value = 0; s.post_qty = 0; } else if (shared && pa.value && !s.post_qty) { pq.value = 1; s.post_qty = 1; } touched(); };
+        var pt = postTypes.length ? select(postTypes, s.post_type) : h("input", { type: "text" });
+        if (!postTypes.length) pt.value = s.post_type || "";
+        pt.onchange = pt.oninput = function () { s.post_type = pt.value.trim() || null; touched(); };
+        var pq = h("input", { type: "number", min: "0" }); pq.value = s.post_qty;
+        if (shared) pq.max = 4;
+        pq.oninput = function () { s.post_qty = shared ? (pq.value === "" ? 0 : Number(pq.value)) : num(pq.value); signsChanged = true; drawWork(); };
+        var pz = sizeInput(s.post_size_mm, function (v) { s.post_size_mm = v; });
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), fld(shared ? "Post action" : "Action", pa), fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz)));
+        // foundation part
+        var fa = actionSel(s.foundation_action); fa.onchange = function () { s.foundation_action = fa.value || null; if (shared && fa.value === "none") { fq.value = 0; s.foundation_qty = 0; } else if (shared && fa.value && !s.foundation_qty) { fq.value = 1; s.foundation_qty = 1; } touched(); };
+        var fq = h("input", { type: "number", min: "0" }); fq.value = s.foundation_qty;
+        if (shared) fq.max = 4;
+        fq.oninput = function () { s.foundation_qty = shared ? (fq.value === "" ? 0 : Number(fq.value)) : num(fq.value); signsChanged = true; drawWork(); };
+        var fl = sizeInput(s.fnd_l_mm, function (v) { s.fnd_l_mm = v; }), fw = sizeInput(s.fnd_w_mm, function (v) { s.fnd_w_mm = v; }), fh2 = sizeInput(s.fnd_h_mm, function (v) { s.fnd_h_mm = v; });
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fld(shared ? "Foundation action" : "Action", fa), fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2)));
     }
     function drawSigns() {
       signBox.replaceChildren();
@@ -407,23 +443,15 @@
         line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), sizeFld,
           h("div", { class: "note", text: "Plates (extra refs on the same line, e.g. P200):" }), plateBox,
           h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN"; }), function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } })));
-        // post part
-        var pa = actionSel(s.post_action); pa.onchange = function () { s.post_action = pa.value || null; touched(); };
-        var pt = postTypes.length ? select(postTypes, s.post_type) : h("input", { type: "text" });
-        if (!postTypes.length) pt.value = s.post_type || "";
-        pt.onchange = pt.oninput = function () { s.post_type = pt.value.trim() || null; touched(); };
-        var pq = h("input", { type: "number", min: "0" }); pq.value = s.post_qty;
-        pq.oninput = function () { s.post_qty = num(pq.value); signsChanged = true; drawWork(); };
-        var pz = sizeInput(s.post_size_mm, function (v) { s.post_size_mm = v; });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), fld("Action", pa), fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz)));
-        // foundation part
-        var fa = actionSel(s.foundation_action); fa.onchange = function () { s.foundation_action = fa.value || null; touched(); };
-        var fq = h("input", { type: "number", min: "0" }); fq.value = s.foundation_qty;
-        fq.oninput = function () { s.foundation_qty = num(fq.value); signsChanged = true; drawWork(); };
-        var fl = sizeInput(s.fnd_l_mm, function (v) { s.fnd_l_mm = v; }), fw = sizeInput(s.fnd_w_mm, function (v) { s.fnd_w_mm = v; }), fh2 = sizeInput(s.fnd_h_mm, function (v) { s.fnd_h_mm = v; });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fld("Action", fa), fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2)));
+        if (!shared) renderSupport(line, s);
         signBox.appendChild(line);
       });
+      if (shared && firstSlot()) {
+        var sharedBox = h("div", { class: "card2" }, h("h3", { text: "Shared post and foundation" }),
+          h("p", { class: "note", text: "One set of details for all signs on this proposal. Enter a separate quantity (up to 4) for posts and foundations." }));
+        renderSupport(sharedBox, support);
+        signBox.appendChild(sharedBox);
+      }
     }
     A.view.appendChild(h("h3", { text: "Signs, posts and foundations" })); A.view.appendChild(signBox); drawWork(); drawSigns();
 
@@ -435,24 +463,35 @@
       try {
         var cur = await db.from("proposals").select("updated_at").eq("id", id).maybeSingle();
         if (cur.data && cur.data.updated_at !== loadedAt) throw new Error("Someone else changed this proposal after you opened it. Reload the page to see their changes, then make your change again.");
+        if (shared && firstSlot()) {
+          ["post", "foundation"].forEach(function (part) {
+            var action = support[part + "_action"], qty = support[part + "_qty"];
+            if (!Number.isInteger(qty) || qty < 0 || qty > 4 || ((action === "install" || action === "replace") && qty < 1)) {
+              throw new Error("Enter a whole " + part + " quantity from " + ((action === "install" || action === "replace") ? "1" : "0") + " to 4.");
+            }
+          });
+          if (["post_size_mm", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"].some(function (k) { return Number.isNaN(support[k]); })) throw new Error("Post and foundation sizes must be whole numbers in mm.");
+          var supportActions = [support.post_action, support.foundation_action].filter(Boolean);
+          if ((supportActions.length || [1, 2, 3].some(function (i) { return slots[i] && slots[i].sign_action; })) && supportActions.length !== 2) throw new Error("Choose actions for the shared post and foundation (Install / Replace / No action).");
+        }
         for (var n = 1; n <= 3; n++) {
           if (slots[n]) {
             var sv2 = slots[n];
             if (!(sv2.qty > 0)) throw new Error("Sign " + n + ": sign qty must be 1 or more.");
             var acts = [sv2.sign_action, sv2.post_action, sv2.foundation_action].filter(Boolean);
-            if (acts.length && acts.length < 3) throw new Error("Sign " + n + ": choose an action for the sign, the post and the foundation (Install / Replace / No action).");
+            if (!shared && acts.length && acts.length < 3) throw new Error("Sign " + n + ": choose an action for the sign, the post and the foundation (Install / Replace / No action).");
             if (["sign_size_mm", "sign_size_l_mm", "sign_size_w_mm", "post_size_mm", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"].some(function (k) { return Number.isNaN(sv2[k]); })) throw new Error("Sign " + n + ": sizes must be whole numbers in mm.");
           }
         }
         var patch = Object.assign({ batch: batchIn.value.trim(), cm_no: cmIn.value.trim() || null, inspection_date: dateIn.value || null }, extra || {});
         var sentence = buildSentence();
         // A metadata-only save or a sign pick without actions must not erase an older saved description.
-        if (signsChanged && sentence && sentence !== savedSentence) patch.proposed_work = sentence;
+        if (signsChanged && sentence !== savedSentence && (shared || sentence)) patch.proposed_work = sentence || null;
         if (!patch.batch) throw new Error("Batch is required.");
         if (signsChanged) {
           for (var k = 1; k <= 3; k++) {
             if (slots[k]) {
-              var sk = slots[k];
+              var sk = serializedSlot(k);
               var u = await db.from("proposal_signs").upsert({ proposal_id: id, slot_no: k, sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }, { onConflict: "proposal_id,slot_no" });
               if (u.error) throw u.error;
             } else {
@@ -475,9 +514,9 @@
     A.view.appendChild(A.btn("Add another CM for this object", async function () {
       if (!confirm("Create a new draft proposal for " + p.objectid + " (another CM)? The signs are copied.")) return;
       msg.className = "msg"; msg.textContent = "Creating...";
-      var ins = await db.from("proposals").insert({ objectid: p.objectid, zone: p.zone, batch: p.batch, inspection_date: p.inspection_date }).select("id");
+      var ins = await db.from("proposals").insert({ objectid: p.objectid, zone: p.zone, batch: p.batch, shared_supports: shared, inspection_date: p.inspection_date }).select("id");
       if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = friendly(ins.error || new Error("Not created")); return; }
-      var copy = Object.keys(slots).map(function (k) { var sk = slots[k]; return { proposal_id: ins.data[0].id, slot_no: Number(k), sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }; });
+      var copy = Object.keys(slots).map(function (k) { var sk = serializedSlot(k); return { proposal_id: ins.data[0].id, slot_no: Number(k), sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }; });
       if (copy.length) { var sr = await db.from("proposal_signs").insert(copy); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs not copied: " + sr.error.message; return; } }
       location.hash = "#proposal/" + ins.data[0].id;
     }, "grey"));
