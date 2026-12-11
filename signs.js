@@ -3,7 +3,15 @@
   "use strict";
   var A = root.App, h = A.h;
   var TTL = 12 * 3600 * 1000;
-  var CATALOGUE_SCHEMA = 3;
+  var CATALOGUE_SCHEMA = 4;
+  var SIGN_FIELDS = "id,code,name,shape,photo_data,is_hidden,size_options_mm,category_name,sign_categories(is_hidden)";
+  function categoryHidden(sign) { return sign.code !== "UNKNOWN" && !!(sign.sign_categories && sign.sign_categories.is_hidden); }
+  function hidden(sign) { return sign.code !== "UNKNOWN" && (!!sign.is_hidden || categoryHidden(sign)); }
+  async function loadCategories(db) {
+    var r = await db.from("sign_categories").select("name,is_hidden").order("name");
+    if (r.error) throw r.error;
+    return r.data;
+  }
   var DEFAULT_SIZES = [1200, 900, 750, 600, 450];
   var MAX_OPTIONS = 40;
   var SIZE_PART = /^[1-9][0-9]{0,5}$/;
@@ -11,7 +19,7 @@
   async function fetchAll(db) {
     var all = [], from = 0, size = 200;
     for (;;) {
-      var r = await db.from("sign_catalogue").select("id,code,name,shape,photo_data,is_hidden,size_options_mm").order("code").order("name").range(from, from + size - 1);
+      var r = await db.from("sign_catalogue").select(SIGN_FIELDS).order("code").order("name").range(from, from + size - 1);
       if (r.error) throw r.error;
       all = all.concat(r.data);
       if (r.data.length < size) break;
@@ -81,7 +89,7 @@
       var LIMIT = 60;
       function render() {
         var q = search.value.trim().toLowerCase();
-        var res = rows.filter(function (s) { return !s.is_hidden && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
+        var res = rows.filter(function (s) { return !hidden(s) && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
         list.replaceChildren();
         res.slice(0, LIMIT).forEach(function (s) {
           var item = h("div", { class: "pick" }, Signs.thumb(s, 56),
@@ -174,10 +182,46 @@
       h("option", { value: "all", text: "All signs" }),
       h("option", { value: "visible", text: "Visible only" }),
       h("option", { value: "hidden", text: "Hidden only" }));
+    var categories = [];
+    var categoryFilter = h("select", { "aria-label": "Filter by category", class: "full" });
+    var categoryPanel = h("div", { class: "card2" });
+    function categoryOptions(select, all, value) {
+      select.replaceChildren();
+      if (all) select.appendChild(h("option", { value: "", text: "All categories" }));
+      select.appendChild(h("option", { value: all ? "__none__" : "", text: "Uncategorized" }));
+      categories.forEach(function(c) { select.appendChild(h("option", { value: c.name, text: c.name })); });
+      select.value = value || "";
+    }
+    function renderCategory() {
+      var c = categories.find(function(x) { return x.name === categoryFilter.value; });
+      categoryPanel.replaceChildren(h("b", { text: "Category visibility" }), fld("Category", categoryFilter));
+      if (!c) return categoryPanel.appendChild(h("div", { class: "note", text: "Select a category to hide or unhide all its signs from new selections." }));
+      var members = rows.filter(function(x) { return x.category_name === c.name && x.code !== "UNKNOWN"; });
+      var individual = members.filter(function(x) { return x.is_hidden; }).length;
+      categoryPanel.appendChild(h("p", { class: "note", text: (c.is_hidden ? "Hidden from new selections" : "Visible for new selections") + " • " + members.length + " signs, " + individual + " individually hidden" }));
+      var toggle = A.btn(c.is_hidden ? "Unhide category" : "Hide category", async function () {
+        var next = !c.is_hidden;
+        if (!confirm((next ? "Unhide " : "Hide ") + c.name + (next ? "? Individually hidden signs stay hidden." : " from new sign and plate selections? Existing records will stay unchanged."))) return;
+        toggle.disabled = true; status.className = "msg"; status.textContent = "Saving category visibility…";
+        try {
+          var res = await db.from("sign_categories").update({ is_hidden: next }).eq("name", c.name).eq("is_hidden", !!c.is_hidden).select("name,is_hidden").single();
+          if (res.error || !res.data || res.data.is_hidden !== next) throw new Error("Category visibility was not confirmed. Reopen Signs and check.");
+          c.is_hidden = next;
+          rows.forEach(function(s) { if (s.category_name === c.name) s.sign_categories = { is_hidden: next }; });
+          await Signs.invalidate().catch(function () {});
+          status.className = "msg ok"; status.textContent = (next ? "Category hidden: " : "Category unhidden: ") + c.name + ".";
+          render();
+        } catch (e) { status.className = "msg bad"; status.textContent = e.message || String(e); toggle.disabled = false; }
+      }, "small grey");
+      categoryPanel.appendChild(toggle);
+    }
+    categoryFilter.onchange = render;
     function signForm(sign, onSaved) {
       var codeIn = h("input", { type: "text" }); codeIn.value = sign ? sign.code : "";
       var nameIn = h("input", { type: "text" }); nameIn.value = sign ? sign.name : "";
       var sh = shapeSel(sign && sign.shape);
+      var category = h("select", { class: "full" });
+      categoryOptions(category, false, sign && sign.category_name);
       var file = h("input", { type: "file", accept: "image/*" });
       var options = h("textarea", { rows: "3", class: "full", placeholder: "Size options in mm" });
       var hint = h("div", { class: "note" });
@@ -191,7 +235,7 @@
       sh.onchange = describeSizes; describeSizes();
       var msg = h("div", { class: "msg" });
       var box = h("div", { class: "card2" }, h("b", { text: sign ? "Edit " + sign.code : "Add a sign" }),
-        fld("Code", codeIn), fld("Name", nameIn), fld("Shape", sh), fld("Size options (mm)", options), hint, fld("Picture (optional)", file), msg,
+        fld("Code", codeIn), fld("Name", nameIn), fld("Shape", sh), fld("Category", category), fld("Size options (mm)", options), hint, fld("Picture (optional)", file), msg,
         A.btn(sign ? "Save changes" : "Add sign", async function (event) {
           var button = event && event.currentTarget; if (button) button.disabled = true;
           msg.className = "msg"; msg.textContent = "Saving...";
@@ -200,10 +244,10 @@
             if (!code) throw new Error("Code is required.");
             if (!name) throw new Error("Name is required.");
             if (code.toUpperCase() === "UNKNOWN") throw new Error("Unknown sign is a reserved survey option.");
-            var patch = { code: code, name: name, shape: sh.value || null, size_options_mm: Signs.parseSizeOptions(options.value, sh.value) };
+            var patch = { code: code, name: name, shape: sh.value || null, category_name: category.value || null, size_options_mm: Signs.parseSizeOptions(options.value, sh.value) };
             if (file.files[0]) patch.photo_data = await Signs.shrinkToDataUrl(file.files[0]);
             var query = sign ? db.from("sign_catalogue").update(patch).eq("id", sign.id) : db.from("sign_catalogue").insert(patch);
-            var r = await query.select("id,code,name,shape,photo_data,is_hidden,size_options_mm").single();
+            var r = await query.select(SIGN_FIELDS).single();
             if (r.error || !r.data) throw r.error || new Error("Save was not confirmed.");
             await Signs.invalidate().catch(function () {});
             msg.className = "msg ok"; msg.textContent = "Saved.";
@@ -264,12 +308,19 @@
     }
     function render() {
       var q = search.value.trim().toLowerCase();
-      var res = rows.filter(function (s) { return (visibility.value === "all" || (visibility.value === "hidden") === !!s.is_hidden) && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
+      renderCategory();
+      var group = categoryFilter.value;
+      var res = rows.filter(function (s) {
+        return (!group || (group === "__none__" ? !s.category_name : s.category_name === group)) &&
+          (visibility.value === "all" || (visibility.value === "hidden") === hidden(s)) &&
+          (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0);
+      });
       list.replaceChildren();
       res.slice(0, 40).forEach(function (s) {
         var card = h("div", { class: "card2" });
         card.appendChild(h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(s, 56),
-          h("div", { style: "flex:1" }, h("b", { text: s.code }), h("div", { text: s.name }), h("div", { class: "note", text: (s.shape || "no shape recorded") + (s.is_hidden ? " • Hidden" : "") }),
+          h("div", { style: "flex:1" }, h("b", { text: s.code }), h("div", { text: s.name }), h("div", { class: "note", text: (s.shape || "no shape recorded") + " • " + (s.category_name || "Uncategorized") +
+            (s.is_hidden ? " • Individually hidden" : "") + (categoryHidden(s) ? " • Category hidden" : "") }),
           h("div", { class: "note", text: s.code === "UNKNOWN" ? "" : (s.size_options_mm ? s.size_options_mm.join(", ").replace(/x/g, " × ") + " mm" : (s.shape === "rectangle/square" ? "Custom size" : "Default sizes")) }))));
         var editBtn = h("button", { text: "Edit", class: "small", onclick: function () {
           if (card.querySelector(".editform")) { card.querySelector(".editform").remove(); return; }
@@ -288,11 +339,14 @@
     A.view.appendChild(h("p", { text: "Hide signs from new picks without removing them from existing records. Use Edit to set size options. Only unused signs can be removed." }));
     function addBtn() { return A.btn("Add a new sign", function () { addBox.replaceChildren(signForm(null, function (row) { storeSign(row); addBox.replaceChildren(); addBox.appendChild(addBtn()); })); }, "grey"); }
     var addBox = h("div"); A.view.appendChild(addBox);
-    addBox.appendChild(addBtn());
     visibility.onchange = render;
+    A.view.appendChild(categoryPanel);
     A.view.appendChild(search); A.view.appendChild(visibility); A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(A.backBtn());
     status.textContent = "Loading signs...";
-    Signs.load(db, true, true).then(function (r) { rows = r; status.textContent = ""; render(); })
+    Promise.all([Signs.load(db, true, true), loadCategories(db)]).then(function (r) {
+      rows = r[0]; categories = r[1]; categoryOptions(categoryFilter, true, "");
+      addBox.appendChild(addBtn()); status.textContent = ""; render();
+    })
       .catch(function (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); });
   } });
 })(window);
