@@ -17,6 +17,7 @@
     { key: "import_assets", label: "Import assets (Excel)", hash: "#import", roles: ["office", "head_manager"] },
     { key: "import_signs", label: "Import sign catalogue (Excel)", hash: "#importsigns", roles: ["office", "head_manager"] },
     { key: "sign_pics", label: "Sign pictures (add / change)", hash: "#signpics", roles: ["office", "head_manager"], grey: true },
+    { key: "sign_admin", label: "Signs (add / edit / remove)", hash: "#signs", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "lists", label: "Dropdown lists", hash: "#lists", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "audit", label: "Audit log", hash: "#audit", roles: ["office", "head_manager"], grey: true },
     { key: "cleanup", label: "Photo clean-up", hash: "#cleanup", roles: ["office", "head_manager"], grey: true },
