@@ -258,7 +258,7 @@
       if (r.error) throw r.error; if (!r.data) throw new Error("Proposal not found.");
       p = r.data;
       var rest = await Promise.all([
-        db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id),
+        db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id),
         Signs.load(db, false), loadWork(),
         db.from("surveys").select("*").eq("objectid", p.objectid).maybeSingle(),
         db.from("proposal_versions").select("version,status,changed_by,changed_at,snapshot").eq("proposal_id", id).order("changed_at", { ascending: false }),
@@ -301,8 +301,8 @@
 
     // ---- signs, posts and foundations: each part picked with an action, the sentence built from the picks
     var ACTIONS = [["install", "Install"], ["replace", "Replace"], ["none", "No action"]];
-    var slots = {}; signs.forEach(function (s) { slots[s.slot_no] = { sign_id: s.sign_id, qty: s.qty, post_qty: s.post_qty, foundation_qty: s.foundation_qty, sign_action: s.sign_action, sign_size_mm: s.sign_size_mm, plates: (s.plate_sign_ids || []).slice(), post_action: s.post_action, post_type: s.post_type, post_size_mm: s.post_size_mm, foundation_action: s.foundation_action, fnd_l_mm: s.fnd_l_mm, fnd_w_mm: s.fnd_w_mm, fnd_h_mm: s.fnd_h_mm }; });
-    function hasStructured(s) { return !!(s.sign_action || s.sign_size_mm != null || (s.plates && s.plates.length) || s.post_action || s.post_type || s.post_size_mm != null || s.foundation_action || s.fnd_l_mm != null || s.fnd_w_mm != null || s.fnd_h_mm != null); }
+    var slots = {}; signs.forEach(function (s) { slots[s.slot_no] = { sign_id: s.sign_id, qty: s.qty, post_qty: s.post_qty, foundation_qty: s.foundation_qty, sign_action: s.sign_action, sign_size_mm: s.sign_size_mm, sign_size_l_mm: s.sign_size_l_mm, sign_size_w_mm: s.sign_size_w_mm, plates: (s.plate_sign_ids || []).slice(), post_action: s.post_action, post_type: s.post_type, post_size_mm: s.post_size_mm, foundation_action: s.foundation_action, fnd_l_mm: s.fnd_l_mm, fnd_w_mm: s.fnd_w_mm, fnd_h_mm: s.fnd_h_mm }; });
+    function hasStructured(s) { return !!(s.sign_action || s.sign_size_mm != null || s.sign_size_l_mm != null || s.sign_size_w_mm != null || (s.plates && s.plates.length) || s.post_action || s.post_type || s.post_size_mm != null || s.foundation_action || s.fnd_l_mm != null || s.fnd_w_mm != null || s.fnd_h_mm != null); }
     var structured = signs.some(hasStructured);
     var signBox = h("div"), signsChanged = false;
     function num(v) { var n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? n : 0; }
@@ -313,8 +313,10 @@
       var sign = catById[s.sign_id], parts = [];
       if (!sign) return "";
       var codes = [sign.code].concat((s.plates || []).map(function (id) { var c = catById[id]; return c ? c.code : "?"; }));
+      var custom = sign.shape === "rectangle/square";
+      var sizeText = custom ? (s.sign_size_l_mm && s.sign_size_w_mm ? " size " + s.sign_size_l_mm + "x" + s.sign_size_w_mm : "") : (s.sign_size_mm ? " size " + s.sign_size_mm : "");
       if (s.sign_action === "none") parts.push("no action on sign " + codes.join(" and "));
-      else if (s.sign_action) parts.push(s.sign_action + " " + (s.qty || 1) + " sign " + codes.join(" and ") + (s.sign_size_mm ? " size " + s.sign_size_mm : ""));
+      else if (s.sign_action) parts.push(s.sign_action + " " + (s.qty || 1) + " sign " + codes.join(" and ") + sizeText);
       if (s.post_action === "none") parts.push("no action on post");
       else if (s.post_action) parts.push(s.post_action + " " + (s.post_qty || 1) + " post" + (s.post_type ? " type " + s.post_type : "") + (s.post_size_mm ? " size " + s.post_size_mm : ""));
       if (s.foundation_action === "none") parts.push("no action on foundation");
@@ -352,7 +354,18 @@
         var sa = actionSel(s.sign_action); sa.onchange = function () { s.sign_action = sa.value || null; touched(); };
         var q = h("input", { type: "number", min: "0" }); q.value = s.qty;
         q.oninput = function () { s.qty = num(q.value); signsChanged = true; drawWork(); };
-        var ss = sizeInput(s.sign_size_mm, function (v) { s.sign_size_mm = v; });
+        var sizeFld;
+        if (sign && sign.shape === "rectangle/square") {
+          var sl = sizeInput(s.sign_size_l_mm, function (v) { s.sign_size_l_mm = v; }), sw2 = sizeInput(s.sign_size_w_mm, function (v) { s.sign_size_w_mm = v; });
+          sizeFld = h("div", null, fld("Length (mm)", sl), fld("Width (mm)", sw2));
+        } else {
+          var SIZES = [1200, 900, 750, 600, 450];
+          var ssel = h("select"); ssel.appendChild(h("option", { value: "", text: "-- size (mm) --" }));
+          var vals = SIZES.slice(); if (s.sign_size_mm && vals.indexOf(s.sign_size_mm) < 0) vals.push(s.sign_size_mm);
+          vals.forEach(function (v) { var o = h("option", { value: String(v), text: String(v) }); if (v === s.sign_size_mm) o.selected = true; ssel.appendChild(o); });
+          ssel.onchange = function () { s.sign_size_mm = ssel.value ? Number(ssel.value) : null; touched(); };
+          sizeFld = fld("Size (mm)", ssel);
+        }
         var plateBox = h("div");
         (s.plates || []).forEach(function (pid, i) {
           var pc = catById[pid];
@@ -360,7 +373,7 @@
             h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" })),
             h("button", { text: "x", class: "small grey", onclick: function () { s.plates.splice(i, 1); touched(); drawSigns(); } })));
         });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), fld("Size (mm, optional)", ss),
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), sizeFld,
           h("div", { class: "note", text: "Plates (extra refs on the same line, e.g. P200):" }), plateBox,
           h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue, function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } })));
         // post part
@@ -397,7 +410,7 @@
             if (!(sv2.qty > 0)) throw new Error("Sign " + n + ": sign qty must be 1 or more.");
             var acts = [sv2.sign_action, sv2.post_action, sv2.foundation_action].filter(Boolean);
             if (acts.length && acts.length < 3) throw new Error("Sign " + n + ": choose an action for the sign, the post and the foundation (Install / Replace / No action).");
-            if (["sign_size_mm", "post_size_mm", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"].some(function (k) { return Number.isNaN(sv2[k]); })) throw new Error("Sign " + n + ": sizes must be whole numbers in mm.");
+            if (["sign_size_mm", "sign_size_l_mm", "sign_size_w_mm", "post_size_mm", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"].some(function (k) { return Number.isNaN(sv2[k]); })) throw new Error("Sign " + n + ": sizes must be whole numbers in mm.");
           }
         }
         var useStructured = structured && [1, 2, 3].some(function (n) { return slots[n] && hasStructured(slots[n]); });
@@ -407,7 +420,7 @@
           for (var k = 1; k <= 3; k++) {
             if (slots[k]) {
               var sk = slots[k];
-              var u = await db.from("proposal_signs").upsert({ proposal_id: id, slot_no: k, sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }, { onConflict: "proposal_id,slot_no" });
+              var u = await db.from("proposal_signs").upsert({ proposal_id: id, slot_no: k, sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }, { onConflict: "proposal_id,slot_no" });
               if (u.error) throw u.error;
             } else {
               var d = await db.from("proposal_signs").delete().eq("proposal_id", id).eq("slot_no", k);
@@ -431,7 +444,7 @@
       msg.className = "msg"; msg.textContent = "Creating...";
       var ins = await db.from("proposals").insert({ objectid: p.objectid, zone: p.zone, batch: p.batch, inspection_date: p.inspection_date }).select("id");
       if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = friendly(ins.error || new Error("Not created")); return; }
-      var copy = Object.keys(slots).map(function (k) { var sk = slots[k]; return { proposal_id: ins.data[0].id, slot_no: Number(k), sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }; });
+      var copy = Object.keys(slots).map(function (k) { var sk = slots[k]; return { proposal_id: ins.data[0].id, slot_no: Number(k), sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }; });
       if (copy.length) { var sr = await db.from("proposal_signs").insert(copy); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs not copied: " + sr.error.message; return; } }
       location.hash = "#proposal/" + ins.data[0].id;
     }, "grey"));
