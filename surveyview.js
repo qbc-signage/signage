@@ -67,7 +67,7 @@
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
       if (s.error) throw s.error; survey = s.data;
       var rest = await Promise.all([
-        survey ? db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,plate_sign_ids").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
+        survey ? db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
         db.from("photos").select("id,category,drive_file_id,taken_at,lat,lng,uploaded_by").eq("owner_type", "survey").eq("objectid", objectid),
         db.from("proposals").select("id,cm_no,batch,status").eq("objectid", objectid),
         Signs.load(db, false)]);
@@ -127,13 +127,12 @@
       var sg = slots[n], v = signVals[n] || {};
       var legacy = n === slotNos[0];   // older surveys kept these on the survey itself
       var card = h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-        h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "unknown sign" }))));
+        h("div", null, h("b", { text: v.is_plate ? "Plate (on the main sign)" : "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "unknown sign" }))));
       card.appendChild(rowNode("Sign face condition", v.face_condition || (legacy && survey.face_condition) || "-"));
       card.appendChild(rowNode("Sign size", v.sign_size || (legacy && survey.sign_size) || "-"));
       card.appendChild(rowNode("Back of sign condition", v.back_condition || (legacy && survey.back_condition) || "-"));
       card.appendChild(rowNode("Back clip", v.back_clip || (legacy && survey.back_clip) || "-"));
-      var plates = (v.plate_sign_ids || []).map(function (pid) { var c = catById[pid]; return c ? c.code : "?"; });
-      if (plates.length) card.appendChild(rowNode("Plates", plates.join(" + ")));
+
       card.appendChild(photoBlock("Sign face photos", byKey[k("survey_face", n)] || []));
       card.appendChild(photoBlock("Back of sign photos", byKey[k("survey_back", n)] || []));
       A.view.appendChild(card);
@@ -177,8 +176,10 @@
         var fsp = (byKey[k("survey_full_sign", 0)] || [])[0];
         var ins = await db.from("proposals").insert({ objectid: objectid, zone: asset.zone || "-", batch: batch.value.trim(), shared_supports: true, inspection_date: survey.inspection_date || null, defect_photo_id: fsp ? fsp.id : null }).select("id");
         if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = (ins.error && ins.error.message) || "Not created."; return; }
-        var firstSlot = sRows.reduce(function (n, r) { return Math.min(n, r.slot_no); }, 4);
-        var rows = sRows.map(function (r) { return { proposal_id: ins.data[0].id, slot_no: r.slot_no, sign_id: r.sign_id, qty: 1, post_qty: r.slot_no === firstSlot ? 1 : 0, foundation_qty: r.slot_no === firstSlot ? 1 : 0, plate_sign_ids: (r.plate_sign_ids && r.plate_sign_ids.length) ? r.plate_sign_ids : null }; });
+        var mains = sRows.filter(function (r) { return !r.is_plate; });
+        var plateIds = sRows.filter(function (r) { return r.is_plate; }).sort(function (a, b) { return a.slot_no - b.slot_no; }).map(function (r) { return r.sign_id; });
+        var firstSlot = mains.reduce(function (n, r) { return Math.min(n, r.slot_no); }, 6);
+        var rows = mains.map(function (r) { return { proposal_id: ins.data[0].id, slot_no: r.slot_no, sign_id: r.sign_id, qty: 1, post_qty: r.slot_no === firstSlot ? 1 : 0, foundation_qty: r.slot_no === firstSlot ? 1 : 0, plate_sign_ids: (r.slot_no === firstSlot && plateIds.length) ? plateIds : null }; });
         if (rows.length) { var sr = await db.from("proposal_signs").insert(rows); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs were not copied: " + sr.error.message; return; } }
         location.hash = "#proposal/" + ins.data[0].id;
       }));
