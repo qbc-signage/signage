@@ -20,6 +20,7 @@
     { key: "sign_admin", label: "Signs (add / edit / remove)", hash: "#signs", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "lists", label: "Dropdown lists", hash: "#lists", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "audit", label: "Audit log", hash: "#audit", roles: ["office", "head_manager"], grey: true },
+    { key: "object_export", label: "Object backup export (Excel + photos)", hash: "#object-export", roles: ["head_manager"], grey: true },
     { key: "cleanup", label: "Photo clean-up", hash: "#cleanup", roles: ["office", "head_manager"], grey: true },
     { key: "photo_test", label: "Photo test", hash: "#phototest", roles: ["office", "head_manager"], grey: true },
     { key: "photo_rules", label: "Photo rules (types + minimum)", hash: "#photorules", roles: ["office", "head_manager"], grey: true, group: "Settings" },
