@@ -67,8 +67,8 @@
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
       if (s.error) throw s.error; survey = s.data;
       var rest = await Promise.all([
-        survey ? db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
-        db.from("photos").select("id,category,drive_file_id,taken_at,lat,lng,uploaded_by").eq("owner_type", "survey").eq("objectid", objectid),
+        survey ? db.from("survey_signs").select("id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
+        db.from("photos").select("id,category,drive_file_id,taken_at,lat,lng,uploaded_by,sign_no,survey_sign_row_id").eq("owner_type", "survey").eq("objectid", objectid).is("removed_at", null),
         db.from("proposals").select("id,cm_no,batch,status").eq("objectid", objectid),
         Signs.load(db, false)]);
       sRows = rest[0].data || []; photos = rest[1].data || []; proposals = rest[2].data || [];
@@ -94,11 +94,15 @@
     if (!survey) { A.view.appendChild(backBtn()); return; }
 
     // ---- photos by category (and by sign)
-    var load = loader(), byKey = {};
+    var load = loader(), byKey = {}, unassigned = [];
     function k(cat, n) { return cat + "|" + (n || 0); }
     photos.forEach(function (p) {
       // surveys made before the per-sign form have face/back photos without a sign number: show them under sign 1
       var n = p.sign_no || ((p.category === "survey_face" || p.category === "survey_back") ? 1 : 0);
+      if (p.category === "survey_face" || p.category === "survey_back") {
+        var r = signVals[n];
+        if (!r || (r.is_plate ? p.survey_sign_row_id !== r.id : !!p.survey_sign_row_id)) { unassigned.push(p); return; }
+      }
       (byKey[k(p.category, n)] = byKey[k(p.category, n)] || []).push(p);
     });
     function photoCell(p) {
@@ -146,6 +150,7 @@
       A.view.appendChild(c);
     });
     var known = { survey_full_sign: 1, survey_face: 1, survey_back: 1, survey_post: 1, survey_base_plate: 1, survey_anchor_bolts: 1, survey_foundation: 1 };
+    if (unassigned.length) A.view.appendChild(h("div", { class: "card2" }, photoBlock("Unassigned sign or plate photos (not counted)", unassigned)));
     var others = photos.filter(function (p) { return !known[p.category]; });
     if (others.length) A.view.appendChild(h("div", { class: "card2" }, photoBlock("Other photos", others)));
     A.view.appendChild(h("p", { class: "note", text: photos.length + " photo(s) in total. Tap a picture to enlarge." }));
