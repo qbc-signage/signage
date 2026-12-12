@@ -129,9 +129,11 @@
           created.forEach(function (p) {
             var sv = sByObj[p.objectid]; if (!sv) return;
             var picked = sSigns.filter(function (x) { return x.survey_id === sv.id; });
-            var firstSlot = picked.reduce(function (n, x) { return Math.min(n, x.slot_no); }, 4);
-            picked.forEach(function (x) {
-              signRows.push({ proposal_id: p.id, slot_no: x.slot_no, sign_id: x.sign_id, qty: 1, post_qty: x.slot_no === firstSlot ? 1 : 0, foundation_qty: x.slot_no === firstSlot ? 1 : 0, plate_sign_ids: (x.plate_sign_ids && x.plate_sign_ids.length) ? x.plate_sign_ids : null });
+            var mains = picked.filter(function (x) { return !x.is_plate; });
+            var plateIds = picked.filter(function (x) { return x.is_plate; }).sort(function (a, b) { return a.slot_no - b.slot_no; }).map(function (x) { return x.sign_id; });
+            var firstSlot = mains.reduce(function (n, x) { return Math.min(n, x.slot_no); }, 6);
+            mains.forEach(function (x) {
+              signRows.push({ proposal_id: p.id, slot_no: x.slot_no, sign_id: x.sign_id, qty: 1, post_qty: x.slot_no === firstSlot ? 1 : 0, foundation_qty: x.slot_no === firstSlot ? 1 : 0, plate_sign_ids: (x.slot_no === firstSlot && plateIds.length) ? plateIds : null });
             });
           });
           if (signRows.length) { var sr = await db.from("proposal_signs").insert(signRows); if (sr.error) failed.push("Signs for a group of proposals: " + sr.error.message); }
@@ -264,7 +266,7 @@
       survey = rest[2].data; versions = rest[3].data || []; teams = rest[4].data || [];
       postTypes = (rest[5].data || []).map(function (x) { return x.value; });
       if (survey) {
-        var ss = await db.from("survey_signs").select("slot_no,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id);
+        var ss = await db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id);
         if (ss.error) throw ss.error;
         (ss.data || []).forEach(function (r) { ssignBySlot[r.slot_no] = r; });
       }
@@ -358,7 +360,7 @@
     function surveyNote(parts) { return parts.length ? h("div", { class: "note", text: "Survey: " + parts.join(", ") }) : null; }
     function signSurveyNote(n) {
       if (!survey) return null;
-      var r = ssignBySlot[n] || {};
+      var r = ssignBySlot[n] && !ssignBySlot[n].is_plate ? ssignBySlot[n] : {};
       var face = r.face_condition || (n === 1 ? survey.face_condition : null), size = r.sign_size || (n === 1 ? survey.sign_size : null),
         back = r.back_condition || (n === 1 ? survey.back_condition : null), clip = r.back_clip || (n === 1 ? survey.back_clip : null);
       var parts = [];
@@ -469,8 +471,11 @@
         var plateBox = h("div");
         (s.plates || []).forEach(function (pid, i) {
           var pc = catById[pid];
+          var psv = Object.keys(ssignBySlot).map(function (k) { return ssignBySlot[k]; }).filter(function (r) { return r.is_plate && r.sign_id === pid; })[0];
+          var pparts = [];
+          if (psv) { if (psv.face_condition) pparts.push("face " + psv.face_condition); if (psv.sign_size) pparts.push("size " + psv.sign_size); if (psv.back_condition) pparts.push("back " + psv.back_condition); if (psv.back_clip) pparts.push("clip " + psv.back_clip); }
           plateBox.appendChild(h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
-            h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" })),
+            h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" }), pparts.length ? h("div", { class: "note", text: "Survey: " + pparts.join(", ") }) : null),
             h("button", { text: "x", class: "small grey", onclick: function () { s.plates.splice(i, 1); touched(); drawSigns(); } })));
         });
         line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), sizeFld,
