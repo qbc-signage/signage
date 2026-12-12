@@ -109,7 +109,7 @@
         var ids = sel.map(function (a) { return a.objectid; }), surveys = [], sSigns = [];
         for (var c of chunks(ids, 150)) { var r = await db.from("surveys").select("id,objectid,inspection_date").in("objectid", c); if (r.error) throw r.error; surveys = surveys.concat(r.data); }
         var sid = surveys.map(function (s) { return s.id; });
-        for (var c2 of chunks(sid, 150)) { var r2 = await db.from("survey_signs").select("survey_id,slot_no,sign_id,plate_sign_ids").in("survey_id", c2); if (r2.error) throw r2.error; sSigns = sSigns.concat(r2.data); }
+        for (var c2 of chunks(sid, 150)) { var r2 = await db.from("survey_signs").select("survey_id,slot_no,sign_id,is_plate").in("survey_id", c2); if (r2.error) throw r2.error; sSigns = sSigns.concat(r2.data); }
         var sByObj = {}; surveys.forEach(function (s) { sByObj[s.objectid] = s; });
         var fsMap = await fullSignMap(ids);
         var step = 0;
