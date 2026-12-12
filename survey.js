@@ -175,7 +175,7 @@
         } else survey = ins.data;
       }
       var rest = await Promise.all([
-        db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id),
+        db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,plate_sign_ids").eq("survey_id", survey.id),
         db.from("photos").select("category,sign_no").eq("owner_id", survey.id),
         db.from("photo_rules").select("category,label,min_count,per").eq("owner_type", "survey"),
         loadOptions(), Signs.load(db, true)
@@ -211,6 +211,7 @@
     var SIGN_KEYS = ["face_condition", "back_condition", "sign_size", "back_clip"];
     signsRows.forEach(function (r) { signVals[r.slot_no] = { face_condition: r.face_condition, back_condition: r.back_condition, sign_size: r.sign_size, back_clip: r.back_clip }; });
     var slots = {}; signsRows.forEach(function (r) { slots[r.slot_no] = r.sign_id; });
+    var plates = []; signsRows.forEach(function (r) { if (r.slot_no === 1) plates = (r.plate_sign_ids || []).slice(); });
 
     function inputFor(listName, value, onChange) {
       var opts = options[listName], input;
@@ -243,6 +244,7 @@
         for (var n = 1; n <= 3 && !r.error; n++) {
           if (!slots[n]) continue;
           var patch = {}; SIGN_KEYS.forEach(function (k) { patch[k] = (signVals[n] || {})[k] || null; });
+          if (n === 1) patch.plate_sign_ids = plates.length ? plates.slice() : null;
           r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("slot_no", n);
         }
       }
@@ -305,34 +307,48 @@
     A.view.appendChild(h("div", { class: "card2" }, h("p", { class: "note", text: "Take one photo that shows the whole sign. It is used as the defect photo in the proposal." }),
       photoControl("survey_full_sign", 0, "Full sign")));
 
-    // ---- 2. signs (up to 3); each picked sign gets its own sign-face section
-    A.view.appendChild(h("h3", { text: "2. Signs at this location (up to 3)" }));
-    var slotBox = h("div"), signSections = h("div");
+    // ---- 2. one main sign; extra refs on the same post are plates (up to 4)
+    A.view.appendChild(h("h3", { text: "2. Sign at this location" }));
+    var slotBox = h("div"), signSections = h("div"), plateBox = h("div");
     function renderSlots() {
       slotBox.replaceChildren();
-      [1, 2, 3].forEach(function (n) {
-        var sg = slots[n] ? catById[slots[n]] : null;
-        var line = h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-          h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" })));
-        if (!readOnly) {
-          line.appendChild(h("button", { text: sg ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
-            var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: n, sign_id: sign.id }, { onConflict: "survey_id,slot_no" });
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
-            slots[n] = sign.id; renderSlots(); renderSignSections(); refreshPhotoUi();
-          }); } }));
-          if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
-            if (!confirm("Remove sign " + n + " and its details? Photos already taken stay saved.")) return;
-            var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", n);
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
-            delete slots[n]; delete signVals[n]; renderSlots(); renderSignSections(); refreshPhotoUi(); } }));
-        }
-        slotBox.appendChild(line);
+      var sg = slots[1] ? catById[slots[1]] : null;
+      var line = h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
+        h("div", null, h("b", { text: "Main sign" }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" })));
+      if (!readOnly) {
+        line.appendChild(h("button", { text: sg ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
+          var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: 1, sign_id: sign.id }, { onConflict: "survey_id,slot_no" });
+          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
+          slots[1] = sign.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
+        }); } }));
+        if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
+          if (!confirm("Remove the sign and its details? Photos already taken stay saved.")) return;
+          var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", 1);
+          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
+          delete slots[1]; delete signVals[1]; plates = []; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi(); } }));
+      }
+      slotBox.appendChild(line);
+    }
+    function renderPlates() {
+      plateBox.replaceChildren();
+      if (!slots[1]) return;
+      plateBox.appendChild(h("div", { class: "note", text: "Plates (extra refs on the same post, up to 4):" }));
+      plates.forEach(function (pid, i) {
+        var pc = catById[pid];
+        plateBox.appendChild(h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
+          h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" })),
+          readOnly ? null : h("button", { text: "x", class: "small grey", onclick: function () { plates.splice(i, 1); queueSave(); renderPlates(); } })));
       });
+      if (!readOnly) {
+        var add = h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN" && item.id !== slots[1] && plates.indexOf(item.id) < 0; }), function (picked) { if (plates.length >= 4) return; plates.push(picked.id); queueSave(); renderPlates(); }); } });
+        if (plates.length >= 4) add.disabled = true;
+        plateBox.appendChild(add);
+      }
     }
     function renderSignSections() {
       signSections.replaceChildren();
       Object.keys(photoUi).forEach(function (k) { if (/^survey_(face|back)\|/.test(k)) delete photoUi[k]; });
-      [1, 2, 3].forEach(function (n) {
+      [1].forEach(function (n) {
         if (!slots[n]) return;
         var sg = catById[slots[n]];
         signSections.appendChild(h("div", { class: "card2" },
@@ -344,10 +360,10 @@
           photoControl("survey_face", n, "sign face"),
           photoControl("survey_back", n, "back of sign")));
       });
-      if (!Object.keys(slots).length) signSections.appendChild(h("p", { class: "note", text: "Pick a sign above. Each sign then gets its own condition, size and photos." }));
+      if (!slots[1]) signSections.appendChild(h("p", { class: "note", text: "Pick a sign above. It then gets its own condition, size and photos." }));
     }
-    A.view.appendChild(slotBox); A.view.appendChild(signSections);
-    renderSlots(); renderSignSections();
+    A.view.appendChild(slotBox); A.view.appendChild(plateBox); A.view.appendChild(signSections);
+    renderSlots(); renderPlates(); renderSignSections();
 
     // ---- 3. one shared set for the whole OBJECTID
     A.view.appendChild(h("h3", { text: "3. Post, base plate, anchor bolts, foundation (one set for all signs)" }));
