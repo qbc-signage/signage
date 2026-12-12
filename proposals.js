@@ -109,7 +109,7 @@
         var ids = sel.map(function (a) { return a.objectid; }), surveys = [], sSigns = [];
         for (var c of chunks(ids, 150)) { var r = await db.from("surveys").select("id,objectid,inspection_date").in("objectid", c); if (r.error) throw r.error; surveys = surveys.concat(r.data); }
         var sid = surveys.map(function (s) { return s.id; });
-        for (var c2 of chunks(sid, 150)) { var r2 = await db.from("survey_signs").select("survey_id,slot_no,sign_id").in("survey_id", c2); if (r2.error) throw r2.error; sSigns = sSigns.concat(r2.data); }
+        for (var c2 of chunks(sid, 150)) { var r2 = await db.from("survey_signs").select("survey_id,slot_no,sign_id,plate_sign_ids").in("survey_id", c2); if (r2.error) throw r2.error; sSigns = sSigns.concat(r2.data); }
         var sByObj = {}; surveys.forEach(function (s) { sByObj[s.objectid] = s; });
         var fsMap = await fullSignMap(ids);
         var step = 0;
@@ -131,7 +131,7 @@
             var picked = sSigns.filter(function (x) { return x.survey_id === sv.id; });
             var firstSlot = picked.reduce(function (n, x) { return Math.min(n, x.slot_no); }, 4);
             picked.forEach(function (x) {
-              signRows.push({ proposal_id: p.id, slot_no: x.slot_no, sign_id: x.sign_id, qty: 1, post_qty: x.slot_no === firstSlot ? 1 : 0, foundation_qty: x.slot_no === firstSlot ? 1 : 0 });
+              signRows.push({ proposal_id: p.id, slot_no: x.slot_no, sign_id: x.sign_id, qty: 1, post_qty: x.slot_no === firstSlot ? 1 : 0, foundation_qty: x.slot_no === firstSlot ? 1 : 0, plate_sign_ids: (x.plate_sign_ids && x.plate_sign_ids.length) ? x.plate_sign_ids : null });
             });
           });
           if (signRows.length) { var sr = await db.from("proposal_signs").insert(signRows); if (sr.error) failed.push("Signs for a group of proposals: " + sr.error.message); }
@@ -248,7 +248,7 @@
     var id = hash.slice("#proposal/".length);
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(status);
-    var p, signs = [], catalogue, catById, survey = null, versions = [], teams = [], postTypes = [];
+    var p, signs = [], catalogue, catById, survey = null, versions = [], teams = [], postTypes = [], ssignBySlot = {};
     try {
       var r = await db.from("proposals").select("*").eq("id", id).maybeSingle();
       if (r.error) throw r.error; if (!r.data) throw new Error("Proposal not found.");
@@ -263,6 +263,11 @@
       signs = rest[0].data || []; catalogue = rest[1]; catById = Signs.byId(catalogue);
       survey = rest[2].data; versions = rest[3].data || []; teams = rest[4].data || [];
       postTypes = (rest[5].data || []).map(function (x) { return x.value; });
+      if (survey) {
+        var ss = await db.from("survey_signs").select("slot_no,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id);
+        if (ss.error) throw ss.error;
+        (ss.data || []).forEach(function (r) { ssignBySlot[r.slot_no] = r; });
+      }
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(h("p", null, A.btn("Back", function () { location.hash = "#proposals"; }, "grey"))); return; }
     status.textContent = "";
     if (!p.defect_photo_id) {   // automatic: the survey's Full sign photo
@@ -349,6 +354,34 @@
       inp.oninput = function () { set(optNum(inp.value)); touched(); };
       return inp;
     }
+    // Survey context next to the card it informs, so the proposal maker does not scroll to the survey summary.
+    function surveyNote(parts) { return parts.length ? h("div", { class: "note", text: "Survey: " + parts.join(", ") }) : null; }
+    function signSurveyNote(n) {
+      if (!survey) return null;
+      var r = ssignBySlot[n] || {};
+      var face = r.face_condition || (n === 1 ? survey.face_condition : null), size = r.sign_size || (n === 1 ? survey.sign_size : null),
+        back = r.back_condition || (n === 1 ? survey.back_condition : null), clip = r.back_clip || (n === 1 ? survey.back_clip : null);
+      var parts = [];
+      if (face) parts.push("face " + face);
+      if (size) parts.push("size " + size);
+      if (back) parts.push("back " + back);
+      if (clip) parts.push("clip " + clip);
+      return surveyNote(parts);
+    }
+    function postSurveyNote() {
+      if (!survey) return null;
+      var parts = [];
+      if (survey.post_condition) parts.push("condition " + survey.post_condition);
+      if (survey.post_height) parts.push("height " + survey.post_height);
+      return surveyNote(parts);
+    }
+    function fndSurveyNote() {
+      if (!survey) return null;
+      var parts = [];
+      if (survey.foundation_condition) parts.push("condition " + survey.foundation_condition);
+      if (survey.foundation_size) parts.push("size " + survey.foundation_size);
+      return surveyNote(parts);
+    }
     function renderSupport(line, s) {
       // post part
         var pa = actionSel(s.post_action); pa.onchange = function () { s.post_action = pa.value || null; if (shared && pa.value === "none") { pq.value = 0; s.post_qty = 0; } else if (shared && pa.value && !s.post_qty) { pq.value = 1; s.post_qty = 1; } touched(); };
@@ -359,14 +392,14 @@
         if (shared) pq.max = 4;
         pq.oninput = function () { s.post_qty = shared ? (pq.value === "" ? 0 : Number(pq.value)) : num(pq.value); signsChanged = true; drawWork(); };
         var pz = sizeInput(s.post_size_mm, function (v) { s.post_size_mm = v; });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), fld(shared ? "Post action" : "Action", pa), fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz)));
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), postSurveyNote(), fld(shared ? "Post action" : "Action", pa), fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz)));
         // foundation part
         var fa = actionSel(s.foundation_action); fa.onchange = function () { s.foundation_action = fa.value || null; if (shared && fa.value === "none") { fq.value = 0; s.foundation_qty = 0; } else if (shared && fa.value && !s.foundation_qty) { fq.value = 1; s.foundation_qty = 1; } touched(); };
         var fq = h("input", { type: "number", min: "0" }); fq.value = s.foundation_qty;
         if (shared) fq.max = 4;
         fq.oninput = function () { s.foundation_qty = shared ? (fq.value === "" ? 0 : Number(fq.value)) : num(fq.value); signsChanged = true; drawWork(); };
         var fl = sizeInput(s.fnd_l_mm, function (v) { s.fnd_l_mm = v; }), fw = sizeInput(s.fnd_w_mm, function (v) { s.fnd_w_mm = v; }), fh2 = sizeInput(s.fnd_h_mm, function (v) { s.fnd_h_mm = v; });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fld(shared ? "Foundation action" : "Action", fa), fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2)));
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fndSurveyNote(), fld(shared ? "Foundation action" : "Action", fa), fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2)));
     }
     function drawSigns() {
       signBox.replaceChildren();
@@ -442,7 +475,7 @@
         });
         line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), sizeFld,
           h("div", { class: "note", text: "Plates (extra refs on the same line, e.g. P200):" }), plateBox,
-          h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN"; }), function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } })));
+          h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN"; }), function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } }), signSurveyNote(n)));
         if (!shared) renderSupport(line, s);
         signBox.appendChild(line);
       });
