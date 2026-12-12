@@ -266,7 +266,7 @@
       survey = rest[2].data; versions = rest[3].data || []; teams = rest[4].data || [];
       postTypes = (rest[5].data || []).map(function (x) { return x.value; });
       if (survey) {
-        var ss = await db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id);
+        var ss = await db.from("survey_signs").select("id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id);
         if (ss.error) throw ss.error;
         (ss.data || []).forEach(function (r) { ssignBySlot[r.slot_no] = r; });
       }
@@ -384,6 +384,73 @@
       if (survey.foundation_size) parts.push("size " + survey.foundation_size);
       return surveyNote(parts);
     }
+    var photoCache = new Map(); // Memory only, discarded when this proposal closes.
+    function viewSurveyPhotos(title, group) {
+      var dialog = h("dialog", { class: "survey-photo-dialog", "aria-label": title });
+      var close = A.btn("Close", function () { dialog.close(); }, "small grey");
+      var body = h("div", { "aria-live": "polite" }, h("p", { text: "Loading survey photos..." }));
+      dialog.appendChild(h("div", { class: "survey-photo-heading" }, h("b", { text: title }), close));
+      dialog.appendChild(body);
+      dialog.onclose = function () { dialog.remove(); };
+      A.view.appendChild(dialog);
+      dialog.showModal();
+      async function load() {
+        if (!survey) { body.textContent = "No survey is linked to this proposal."; return; }
+        try {
+          var r = await db.from("photos").select("category,sign_no,survey_sign_row_id,drive_file_id")
+            .eq("owner_type", "survey").eq("owner_id", survey.id).is("removed_at", null).in("category", group.categories).order("taken_at", { ascending: true });
+          if (r.error) throw r.error;
+          var rows = (r.data || []).map(function (ph) { return { ph: ph, label: group.label(ph) }; }).filter(function (x) { return x.label; });
+          if (!dialog.open) return;
+          body.replaceChildren();
+          if (!rows.length) { body.textContent = "No survey photos were saved for this part."; return; }
+          var grid = h("div", { class: "survey-photo-grid" }); body.appendChild(grid);
+          var jobs = rows.map(function (x) {
+            var img = h("img", { alt: x.label });
+            var note = h("div", { class: "note", text: "Loading photo..." });
+            grid.appendChild(h("figure", null, h("figcaption", { text: x.label }), note, img));
+            img.hidden = true;
+            return async function () {
+              try {
+                var fileId = x.ph.drive_file_id;
+                if (!photoCache.has(fileId)) photoCache.set(fileId, Photos.dataUrl(db, fileId).catch(function (e) { photoCache.delete(fileId); throw e; }));
+                var url = await photoCache.get(fileId);
+                if (!dialog.open) return;
+                img.onload = function () { note.remove(); img.hidden = false; };
+                img.onerror = function () { note.textContent = "This photo could not be displayed."; };
+                img.src = url;
+              } catch (e) { note.textContent = navigator.onLine === false ? "Offline. Reconnect to load this photo." : "This photo could not be loaded. Close and try again."; }
+            };
+          });
+          var next = 0;
+          async function run() { while (dialog.open && next < jobs.length) await jobs[next++](); }
+          await Promise.all([run(), run(), run()]);
+        } catch (e) { if (dialog.open) body.textContent = navigator.onLine === false ? "Offline. Reconnect to view survey photos." : "Could not load survey photos. Close and try again."; }
+      }
+      load();
+    }
+    function photoHeading(part, group) {
+      return h("div", { class: "survey-photo-heading" }, h("b", { text: part }),
+        A.btn("View survey photos", function () { viewSurveyPhotos(part + " survey photos", group); }, "small grey"));
+    }
+    function signPhotoGroup(n, s) {
+      var main = ssignBySlot[n];
+      return { categories: ["survey_face", "survey_back"], label: function (ph) {
+        var slot = ph.sign_no || 1, face = ph.category === "survey_face" ? "Face" : "Back";
+        if (slot === n && !ph.survey_sign_row_id && !(main && main.is_plate)) {
+          var sign = main && catById[main.sign_id];
+          return (sign ? "Surveyed sign " + sign.code : "Surveyed sign " + n) + " • " + face;
+        }
+        var plate = ssignBySlot[slot];
+        if (plate && plate.is_plate && ph.survey_sign_row_id && ph.survey_sign_row_id === plate.id && (s.plates || []).indexOf(plate.sign_id) >= 0) {
+          var ref = catById[plate.sign_id]; return "Plate " + (ref ? ref.code : slot) + " • " + face;
+        }
+        return "";
+      } };
+    }
+    function supportPhotoGroup(label, category) {
+      return { categories: [category], label: function (ph) { return ph.category === category ? label : ""; } };
+    }
     function renderSupport(line, s) {
       // post part
         var pa = actionSel(s.post_action);
@@ -397,7 +464,7 @@
         var postDetails = h("div", null, fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz));
         postDetails.hidden = s.post_action === "none";
         pa.onchange = function () { s.post_action = pa.value || null; postDetails.hidden = pa.value === "none"; touched(); };
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), postSurveyNote(), fld(shared ? "Post action" : "Action", pa), postDetails));
+        line.appendChild(h("div", { class: "card2" }, photoHeading("Post", supportPhotoGroup("Post", "survey_post")), postSurveyNote(), fld(shared ? "Post action" : "Action", pa), postDetails));
         // foundation part
         var fa = actionSel(s.foundation_action);
         var fq = h("input", { type: "number", min: "0" }); fq.value = s.foundation_qty;
@@ -407,7 +474,7 @@
         var foundationDetails = h("div", null, fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2));
         foundationDetails.hidden = s.foundation_action === "none";
         fa.onchange = function () { s.foundation_action = fa.value || null; foundationDetails.hidden = fa.value === "none"; touched(); };
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fndSurveyNote(), fld(shared ? "Foundation action" : "Action", fa), foundationDetails));
+        line.appendChild(h("div", { class: "card2" }, photoHeading("Foundation", supportPhotoGroup("Foundation", "survey_foundation")), fndSurveyNote(), fld(shared ? "Foundation action" : "Action", fa), foundationDetails));
     }
     function drawSigns() {
       signBox.replaceChildren();
@@ -484,7 +551,7 @@
             h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" }), pparts.length ? h("div", { class: "note", text: "Survey: " + pparts.join(", ") }) : null),
             h("button", { text: "x", class: "small grey", onclick: function () { s.plates.splice(i, 1); touched(); drawSigns(); } })));
         });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Sign" }), fld("Action", sa), fld("Sign qty", q), sizeFld,
+        line.appendChild(h("div", { class: "card2" }, photoHeading("Sign", signPhotoGroup(n, s)), fld("Action", sa), fld("Sign qty", q), sizeFld,
           h("div", { class: "note", text: "Plates (extra refs on the same line, e.g. P200):" }), plateBox,
           h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN"; }), function (picked) { s.plates = s.plates || []; if (s.plates.indexOf(picked.id) < 0) s.plates.push(picked.id); touched(); drawSigns(); }); } }), signSurveyNote(n)));
         if (!shared) renderSupport(line, s);
