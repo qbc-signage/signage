@@ -169,6 +169,9 @@
         db.from("teams").select("code,name,type,active").eq("type", "install"),
         loadOptions(),
         db.from("factory_records").select("s_no").order("s_no", { ascending: false }).limit(1)]);
+      if (rest[1].error) throw rest[1].error;
+      if (rest[3].error) throw rest[3].error;
+      if (rest[4].error) throw rest[4].error;
       asset = rest[0].data || {}; psigns = (rest[1].data || []).slice().sort(function (a, b) { return a.slot_no - b.slot_no; });
       catById = Signs.byId(rest[2]); rec = rest[3].data; job = rest[4].data;
       teams = (rest[5].data || []).filter(function (t) { return t.active !== false; }); options = rest[6];
@@ -198,15 +201,31 @@
      fld("PWA Eng.", pwaIn), fld("Fabrication date", fabIn), fld("Installation date", insIn)].forEach(function (n) { A.view.appendChild(n); });
 
     // ---- lines per proposal sign: sign face, post, foundation
+    function proposedOption(name, value) {
+      if (!value) return null;
+      var list = options[name] || [];
+      if (!list.length) return value;
+      if (list.indexOf(value) >= 0) return value;
+      var matches = list.filter(function (x) { return x.trim().toLowerCase() === value.trim().toLowerCase(); });
+      return matches.length === 1 ? matches[0] : null;
+    }
+    function hasSupportPlan(action) { return action === "install" || action === "replace"; }
+    function positiveOrBlank(value) { return value > 0 ? value : ""; }
+    function signSize(sg, ps) {
+      if (!sg.code || sg.code === "UNKNOWN") return "";
+      if (ps.sign_size_w_mm > 0 && ps.sign_size_l_mm > 0) return ps.sign_size_w_mm + "x" + ps.sign_size_l_mm;
+      return positiveOrBlank(ps.sign_size_mm);
+    }
+    if (!rec) A.view.appendChild(h("p", { class: "note", text: "Values copied from the proposal are suggestions. Edit them to match what Factory makes. Confirm quantities before the first save." }));
     var lines = [];  // { kind, slot, get: fn -> row or throws }
     function existing(kind, slot) { return items.filter(function (x) { return x.kind === kind && x.slot_no === slot; })[0] || {}; }
     A.view.appendChild(h("h3", { text: "Signs, posts and foundations" }));
     if (!psigns.length) A.view.appendChild(h("p", { class: "bad", text: "This proposal has no signs." }));
     psigns.forEach(function (ps) {
       var sg = catById[ps.sign_id] || {}, e = existing("sign", ps.slot_no);
-      var shape = picker(options, "factory.shape", e.shape), mat = picker(options, "factory.material", e.material), typ = picker(options, "factory.type", e.type);
-      var face = h("input", { type: "text" }); face.value = e.face_ref || sg.code || "";
-      var size = h("input", { type: "text" }); size.value = e.size_mm || "";
+      var shape = picker(options, "factory.shape", rec ? e.shape : proposedOption("factory.shape", sg.shape)), mat = picker(options, "factory.material", e.material), typ = picker(options, "factory.type", e.type);
+      var face = h("input", { type: "text" }); face.value = rec ? (e.face_ref || "") : (sg.code || "");
+      var size = h("input", { type: "text" }); size.value = rec ? (e.size_mm || "") : signSize(sg, ps);
       var q = h("input", { type: "number", min: "1" }); q.value = e.qty != null ? e.qty : ps.qty;
       var plateCodes = (ps.plate_sign_ids || []).map(function (pid) { var c = catById[pid]; return c ? c.code : "?"; });
       var propSize = Signs.sizeText(sg, ps);
@@ -223,10 +242,11 @@
       if (!primary && !existing("post", ps.slot_no).id && !existing("foundation", ps.slot_no).id) return;
       // post and foundation: entered by the factory. Blank or 0 = the factory makes none (the installer then installs 0).
       var pe = existing("post", ps.slot_no);
-      var pt = picker(options, "factory.post_type", pe.post_type);
+      var postPlan = !rec && primary && hasSupportPlan(ps.post_action);
+      var pt = picker(options, "factory.post_type", postPlan ? proposedOption("factory.post_type", ps.post_type) : pe.post_type);
       var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : "";
       var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
-      var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : ""; pq.placeholder = "0 = no post";
+      var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : (postPlan ? positiveOrBlank(ps.post_qty) : ""); pq.placeholder = "0 = no post";
       var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.post_action || "install") + (p.shared_supports && ps.post_action !== "none" ? " " + ps.post_qty : "") + (p.shared_supports && ps.post_qty !== 1 ? " posts" : " post") + (ps.post_type ? " type " + ps.post_type : "") + (ps.post_size_mm ? " size " + ps.post_size_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
       A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? "Shared post" : "Post for sign " + ps.slot_no }), postNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
       lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: null, get: function () {
@@ -237,10 +257,11 @@
         return { kind: "post", slot_no: ps.slot_no, post_type: txt(pt), mounting_height_mm: a, height_mm: b, qty: n };
       } });
       var fe = existing("foundation", ps.slot_no);
-      var fl = h("input", { type: "number", min: "0" }); fl.value = fe.fnd_l_mm != null ? fe.fnd_l_mm : "";
-      var fw = h("input", { type: "number", min: "0" }); fw.value = fe.fnd_w_mm != null ? fe.fnd_w_mm : "";
-      var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : "";
-      var fq = h("input", { type: "number", min: "0" }); fq.value = fe.qty != null ? fe.qty : ""; fq.placeholder = "0 = no foundation";
+      var fndPlan = !rec && primary && hasSupportPlan(ps.foundation_action);
+      var fl = h("input", { type: "number", min: "0" }); fl.value = fe.fnd_l_mm != null ? fe.fnd_l_mm : (fndPlan ? positiveOrBlank(ps.fnd_l_mm) : "");
+      var fw = h("input", { type: "number", min: "0" }); fw.value = fe.fnd_w_mm != null ? fe.fnd_w_mm : (fndPlan ? positiveOrBlank(ps.fnd_w_mm) : "");
+      var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : (fndPlan ? positiveOrBlank(ps.fnd_h_mm) : "");
+      var fq = h("input", { type: "number", min: "0" }); fq.value = fe.qty != null ? fe.qty : (fndPlan ? positiveOrBlank(ps.foundation_qty) : ""); fq.placeholder = "0 = no foundation";
       var fndNote = (ps.foundation_action || ps.fnd_l_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.foundation_action || "install") + (p.shared_supports && ps.foundation_action !== "none" ? " " + ps.foundation_qty : "") + (p.shared_supports && ps.foundation_qty !== 1 ? " foundations" : " foundation") + (ps.fnd_l_mm && ps.fnd_w_mm && ps.fnd_h_mm ? " size " + ps.fnd_l_mm + "x" + ps.fnd_w_mm + "x" + ps.fnd_h_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
       A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? "Shared foundation" : "Foundation for sign " + ps.slot_no }), fndNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a foundation. Leave it empty for none." }), fld("Qty", fq), fld("Length L (mm)", fl), fld("Width W (mm)", fw), fld("Height H (mm)", fh)));
       lines.push({ kind: "foundation", slot: ps.slot_no, label: "Foundation " + ps.slot_no, propQty: null, get: function () {
@@ -264,6 +285,15 @@
         if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) throw new Error("Latitude and longitude must be numbers.");
         var sno = int(sIn.value); if (Number.isNaN(sno)) throw new Error("S.No must be a whole number.");
         var head = { s_no: sno, cm_status: txt(stSel), zone: txt(zoneIn), lat: lat, lng: lng, pwa_eng: txt(pwaIn), fabrication_date: fabIn.value || null, installation_date: insIn.value || null };
+        var confirmed = rows.filter(function (x) { return x.kind === "post" || x.kind === "foundation"; });
+        if (!rec && confirmed.length) {
+          var summary = confirmed.map(function (x) {
+            return (p.shared_supports && x.slot_no === psigns[0].slot_no ? "Shared " : "Sign " + x.slot_no + " ") + x.kind + ": " + x.qty;
+          }).join("\n");
+          if (!confirm("Save these as actual Factory quantities for the installer?\n\n" + summary + "\n\nCancel to change a quantity. Leave it empty or enter 0 for none.")) {
+            msg.textContent = "Not saved. Check the support quantities and try again."; return false;
+          }
+        }
         var fid;
         if (rec) {
           var u = await db.from("factory_records").update(head).eq("id", rec.id); if (u.error) throw u.error; fid = rec.id;
