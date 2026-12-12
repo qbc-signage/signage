@@ -321,7 +321,7 @@
           if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
           slots[1] = sign.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
         }); } }));
-        if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
+        if (sg && !plateRows.length) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
           if (!confirm("Remove the sign and its plates, with their details? Photos already taken stay saved.")) return;
           var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", 1);
           if (!r.error && plateRows.length) r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("is_plate", true);
@@ -338,14 +338,10 @@
       plateRows.forEach(function (pr) {
         var pc = catById[pr.sign_id];
         plateBox.appendChild(h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
-          h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" })),
-          readOnly ? null : h("button", { text: "x", class: "small grey", onclick: async function () {
-            var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", pr.slot_no);
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
-            plateRows = plateRows.filter(function (x) { return x.slot_no !== pr.slot_no; });
-            delete slots[pr.slot_no]; delete signVals[pr.slot_no]; renderPlates(); renderSignSections(); refreshPhotoUi(); } })));
+          h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" }))));
       });
       if (!readOnly) {
+        if (plateRows.length) plateBox.appendChild(h("p", { class: "note", text: "Removing plates or their main sign is temporarily unavailable to protect the survey photos." }));
         var add = h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN" && item.id !== slots[1] && !plateRows.some(function (x) { return x.sign_id === item.id; }); }), async function (picked) {
           var slot = nextPlateSlot(); if (slot == null) return;
           var r = await db.from("survey_signs").insert({ survey_id: survey.id, slot_no: slot, sign_id: picked.id, is_plate: true });
