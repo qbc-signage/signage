@@ -29,10 +29,9 @@
       if (idx === 0) {   // surveys made before the per-sign form keep their values on the survey itself
         fc = fc || sv.face_condition; bc = bc || sv.back_condition; sz = sz || sv.sign_size; clip = clip || sv.back_clip;
       }
-      L.push(multi ? "Sign Face " + s.slot_no + " (" + s.code + "):-" : "Sign Face:-");
+      L.push(s.is_plate ? "Plate (" + s.code + "):-" : multi ? "Sign Face " + s.slot_no + " (" + s.code + "):-" : "Sign Face:-");
       L.push("Condition : " + val(fc));
       L.push("Size:- " + val(sz));
-      if (s.plates && s.plates.length) L.push("Plates: " + s.plates.join(" + "));
       if (val(bc)) L.push("Back condition: " + val(bc));
       if (val(clip)) L.push("Back clip: " + val(clip));
     });
