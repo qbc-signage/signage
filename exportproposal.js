@@ -60,7 +60,7 @@
     var assetBy = {}; res[0].forEach(function (a) { assetBy[a.objectid] = a; });
     var catById = Signs.byId(res[3]);
     var surveyBy = {}; res[2].forEach(function (s) { surveyBy[s.objectid] = s; });
-    var sSigns = await fetchIn("survey_signs", "survey_id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip", "survey_id", res[2].map(function (s) { return s.id; }));
+    var sSigns = await fetchIn("survey_signs", "survey_id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,plate_sign_ids", "survey_id", res[2].map(function (s) { return s.id; }));
     // photos: the chosen defect photo, else the survey's Full sign photo
     var photoIds = props.map(function (p) { return p.defect_photo_id; }).filter(Boolean);
     var photoRows = photoIds.length ? await fetchIn("photos", "id,objectid,drive_file_id", "id", photoIds) : [];
@@ -76,7 +76,7 @@
       var a = assetBy[p.objectid] || {}, sv = surveyBy[p.objectid];
       var psigns = res[1].filter(function (x) { return x.proposal_id === p.id; }).sort(function (x, y) { return x.slot_no - y.slot_no; });
       var ssigns = sv ? sSigns.filter(function (x) { return x.survey_id === sv.id; }).sort(function (x, y) { return x.slot_no - y.slot_no; })
-        .map(function (x) { var c = catById[x.sign_id] || {}; return { slot_no: x.slot_no, code: c.code || "?", face_condition: x.face_condition, back_condition: x.back_condition, sign_size: x.sign_size, back_clip: x.back_clip }; }) : [];
+        .map(function (x) { var c = catById[x.sign_id] || {}; return { slot_no: x.slot_no, code: c.code || "?", face_condition: x.face_condition, back_condition: x.back_condition, sign_size: x.sign_size, back_clip: x.back_clip, plates: (x.plate_sign_ids || []).map(function (pid) { return (catById[pid] || {}).code || "?"; }) }; }) : [];
       var ph = photoBy[p.defect_photo_id] || fallback[p.objectid] || null;
       return { objectid: p.objectid, sub_category: a.sub_category, defect_type: a.defect_type, pwa_eng_app: a.pwa_eng_app, zone: p.zone,
         lat: a.lat, lng: a.lng, batch: p.batch, cm_no: p.cm_no, inspection_date: p.inspection_date || (sv && sv.inspection_date) || null,
