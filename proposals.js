@@ -479,6 +479,8 @@
     function drawSigns() {
       signBox.replaceChildren();
       [1, 2, 3].forEach(function (n) {
+        // Keep the saved slot identity for historical rows and their downstream quantities.
+        if (!slots[n] && (n !== 1 || firstSlot())) return;
         var s = slots[n], sign = s ? catById[s.sign_id] : null;
         var line = h("div", { class: "card2" }, h("div", { class: "pick" }, sign ? Signs.thumb(sign, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
           h("div", null, h("b", { text: "Sign " + n }), h("div", { text: sign ? sign.code + " - " + sign.name : "not set" }))));
