@@ -386,7 +386,7 @@
     }
     function renderSupport(line, s) {
       // post part
-        var pa = actionSel(s.post_action); pa.onchange = function () { s.post_action = pa.value || null; if (shared && pa.value === "none") { pq.value = 0; s.post_qty = 0; } else if (shared && pa.value && !s.post_qty) { pq.value = 1; s.post_qty = 1; } touched(); };
+        var pa = actionSel(s.post_action);
         var pt = postTypes.length ? select(postTypes, s.post_type) : h("input", { type: "text" });
         if (!postTypes.length) pt.value = s.post_type || "";
         pt.onchange = pt.oninput = function () { s.post_type = pt.value.trim() || null; touched(); };
@@ -394,14 +394,20 @@
         if (shared) pq.max = 4;
         pq.oninput = function () { s.post_qty = shared ? (pq.value === "" ? 0 : Number(pq.value)) : num(pq.value); signsChanged = true; drawWork(); };
         var pz = sizeInput(s.post_size_mm, function (v) { s.post_size_mm = v; });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), postSurveyNote(), fld(shared ? "Post action" : "Action", pa), fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz)));
+        var postDetails = h("div", null, fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz));
+        postDetails.hidden = s.post_action === "none";
+        pa.onchange = function () { s.post_action = pa.value || null; postDetails.hidden = pa.value === "none"; touched(); };
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Post" }), postSurveyNote(), fld(shared ? "Post action" : "Action", pa), postDetails));
         // foundation part
-        var fa = actionSel(s.foundation_action); fa.onchange = function () { s.foundation_action = fa.value || null; if (shared && fa.value === "none") { fq.value = 0; s.foundation_qty = 0; } else if (shared && fa.value && !s.foundation_qty) { fq.value = 1; s.foundation_qty = 1; } touched(); };
+        var fa = actionSel(s.foundation_action);
         var fq = h("input", { type: "number", min: "0" }); fq.value = s.foundation_qty;
         if (shared) fq.max = 4;
         fq.oninput = function () { s.foundation_qty = shared ? (fq.value === "" ? 0 : Number(fq.value)) : num(fq.value); signsChanged = true; drawWork(); };
         var fl = sizeInput(s.fnd_l_mm, function (v) { s.fnd_l_mm = v; }), fw = sizeInput(s.fnd_w_mm, function (v) { s.fnd_w_mm = v; }), fh2 = sizeInput(s.fnd_h_mm, function (v) { s.fnd_h_mm = v; });
-        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fndSurveyNote(), fld(shared ? "Foundation action" : "Action", fa), fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2)));
+        var foundationDetails = h("div", null, fld("Foundation qty", fq), fld("L (mm)", fl), fld("W (mm)", fw), fld("H (mm)", fh2));
+        foundationDetails.hidden = s.foundation_action === "none";
+        fa.onchange = function () { s.foundation_action = fa.value || null; foundationDetails.hidden = fa.value === "none"; touched(); };
+        line.appendChild(h("div", { class: "card2" }, h("b", { text: "Foundation" }), fndSurveyNote(), fld(shared ? "Foundation action" : "Action", fa), foundationDetails));
     }
     function drawSigns() {
       signBox.replaceChildren();
