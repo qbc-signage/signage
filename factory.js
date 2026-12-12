@@ -244,10 +244,10 @@
       var pe = existing("post", ps.slot_no);
       var postPlan = !rec && primary && hasSupportPlan(ps.post_action);
       var pt = picker(options, "factory.post_type", postPlan ? proposedOption("factory.post_type", ps.post_type) : pe.post_type);
-      var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : "";
+      var mh = h("input", { type: "number", min: "0" }); mh.value = pe.mounting_height_mm != null ? pe.mounting_height_mm : (postPlan ? positiveOrBlank(ps.post_size_mm) : "");
       var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
       var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : (postPlan ? positiveOrBlank(ps.post_qty) : ""); pq.placeholder = "0 = no post";
-      var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.post_action || "install") + (p.shared_supports && ps.post_action !== "none" ? " " + ps.post_qty : "") + (p.shared_supports && ps.post_qty !== 1 ? " posts" : " post") + (ps.post_type ? " type " + ps.post_type : "") + (ps.post_size_mm ? " size " + ps.post_size_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
+      var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: "Proposal: " + (ps.post_action || "install") + (p.shared_supports && ps.post_action !== "none" ? " " + ps.post_qty : "") + (p.shared_supports && ps.post_qty !== 1 ? " posts" : " post") + (ps.post_type ? " type " + ps.post_type : "") + (ps.post_size_mm ? " mounting height " + ps.post_size_mm : "") + ". The factory quantity below is what the installer gets." }) : null;
       A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? "Shared post" : "Post for sign " + ps.slot_no }), postNote, h("p", { class: "note", text: "Enter a quantity only if the factory makes a post. Leave it empty for none." }), fld("Qty", pq), fld("Post type", pt), fld("Mounting height (mm)", mh), fld("Height (mm)", ht)));
       lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: null, get: function () {
         var n = int(pq.value), a = int(mh.value), b = int(ht.value);
