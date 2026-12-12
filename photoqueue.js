@@ -52,12 +52,14 @@
               var up = await Photos.upload(db, { type: m.ownerType, id: m.ownerId, folder: m.folder }, it.blob, m.category + "_" + it.id + ".jpg");
               it.drive_file_id = up.file_id; await Store.obPut(it);
             }
-            var ins = await db.from("photos").insert({
+            var row = {
               owner_type: m.ownerType, owner_id: m.ownerId, objectid: m.objectid || null, cm_no: m.cmNo || null,
               category: m.category, side: m.side || null, sign_no: m.signNo || null,
               drive_file_id: it.drive_file_id, taken_at: new Date(m.takenAt || it.created).toISOString(),
               lat: m.lat == null ? null : m.lat, lng: m.lng == null ? null : m.lng, client_id: it.id
-            });
+            };
+            if (m.surveySignRowId) row.survey_sign_row_id = m.surveySignRowId;
+            var ins = await db.from("photos").insert(row);
             if (ins.error && ins.error.code !== "23505") throw ins.error; // 23505 = already saved before
             await Store.obDel(it.id); emit();
           } catch (e) {
