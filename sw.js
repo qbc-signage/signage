@@ -2,9 +2,9 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-v41";
-var CORE = ["./", "index.html", "config.js", "import_logic.js", "export_logic.js", "export_logic.js?v=34", "photos.js", "store.js", "photoqueue.js", "photoqueue.js?v=36", "app.js", "pages.js", "signs.js", "signs.js?v=29.1", "survey.js", "survey.js?v=36",
-  "proposals.js", "proposals.js?v=40", "surveyview.js", "surveyview.js?v=36", "exportproposal.js", "exportproposal.js?v=34", "factory.js", "factory.js?v=41", "tracker.js", "users.js", "install.js", "review.js", "lists.js", "photorules.js", "hoursettings.js", "settings_logic.js", "audit.js", "cleanup.js", "pack_logic.js", "closingpack.js", "report_logic.js", "reports.js", "cover_bg.js",
+var VERSION = "signage-v42";
+var CORE = ["./", "index.html", "config.js", "import_logic.js", "export_logic.js", "export_logic.js?v=34", "photos.js", "store.js", "photoqueue.js", "photoqueue.js?v=36", "app.js", "pages.js", "pages.js?v=export-1",  "signs.js", "signs.js?v=29.1", "survey.js", "survey.js?v=36",
+  "object-export.js?v=1", "object-export-page.js?v=1", "proposals.js", "proposals.js?v=40", "surveyview.js", "surveyview.js?v=36", "exportproposal.js", "exportproposal.js?v=34", "factory.js", "factory.js?v=41", "tracker.js", "users.js", "install.js", "review.js", "lists.js", "photorules.js", "hoursettings.js", "settings_logic.js", "audit.js", "cleanup.js", "pack_logic.js", "closingpack.js", "report_logic.js", "reports.js", "cover_bg.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 var LIBS = ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.7/dist/umd/supabase.min.js", "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js",
   "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js", "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css",
