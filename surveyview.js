@@ -59,7 +59,7 @@
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(h("h2", { text: "Survey details " + objectid })); A.view.appendChild(status);
 
-    var asset, survey, sRows, photos, proposals, catById, work, team = null;
+    var asset, survey, sRows, photos, proposals, catById, team = null;
     try {
       var a = await db.from("assets").select("*").eq("objectid", objectid).maybeSingle();
       if (a.error) throw a.error; if (!a.data) throw new Error("Object not found.");
@@ -70,10 +70,9 @@
         survey ? db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
         db.from("photos").select("id,category,drive_file_id,taken_at,lat,lng,uploaded_by").eq("owner_type", "survey").eq("objectid", objectid),
         db.from("proposals").select("id,cm_no,batch,status").eq("objectid", objectid),
-        Signs.load(db, false),
-        db.from("dropdown_options").select("value,sort_order").eq("list_name", "proposal.proposed_work").eq("active", true).order("sort_order")]);
+        Signs.load(db, false)]);
       sRows = rest[0].data || []; photos = rest[1].data || []; proposals = rest[2].data || [];
-      catById = Signs.byId(rest[3]); work = (rest[4].data || []).map(function (x) { return x.value; });
+      catById = Signs.byId(rest[3]);
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backBtn()); return; }
     status.textContent = "";
     var slots = {}, signVals = {};
@@ -169,16 +168,15 @@
       box.appendChild(h("p", { class: "note", text: "To add another CM for this object, open one of these proposals and use Add another CM." }));
     } else {
       var batch = h("input", { type: "text", placeholder: "Batch / Patch #", class: "full" });
-      var wsel = h("select"); wsel.appendChild(h("option", { value: "", text: "Proposed work (optional)" }));
-      work.forEach(function (v) { wsel.appendChild(h("option", { value: v, text: v })); });
-      box.appendChild(batch); if (work.length) box.appendChild(wsel);
+      box.appendChild(batch);
       box.appendChild(A.btn("Create this object's proposal", async function () {
         if (!batch.value.trim()) { msg.className = "msg bad"; msg.textContent = "Enter the batch (Patch #)."; return; }
         msg.className = "msg"; msg.textContent = "Creating...";
         var fsp = (byKey[k("survey_full_sign", 0)] || [])[0];
-        var ins = await db.from("proposals").insert({ objectid: objectid, zone: asset.zone || "-", batch: batch.value.trim(), proposed_work: wsel.value || null, inspection_date: survey.inspection_date || null, defect_photo_id: fsp ? fsp.id : null }).select("id");
+        var ins = await db.from("proposals").insert({ objectid: objectid, zone: asset.zone || "-", batch: batch.value.trim(), shared_supports: true, inspection_date: survey.inspection_date || null, defect_photo_id: fsp ? fsp.id : null }).select("id");
         if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = (ins.error && ins.error.message) || "Not created."; return; }
-        var rows = sRows.map(function (r) { return { proposal_id: ins.data[0].id, slot_no: r.slot_no, sign_id: r.sign_id, qty: 1, post_qty: 1, foundation_qty: 1 }; });
+        var firstSlot = sRows.reduce(function (n, r) { return Math.min(n, r.slot_no); }, 4);
+        var rows = sRows.map(function (r) { return { proposal_id: ins.data[0].id, slot_no: r.slot_no, sign_id: r.sign_id, qty: 1, post_qty: r.slot_no === firstSlot ? 1 : 0, foundation_qty: r.slot_no === firstSlot ? 1 : 0 }; });
         if (rows.length) { var sr = await db.from("proposal_signs").insert(rows); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs were not copied: " + sr.error.message; return; } }
         location.hash = "#proposal/" + ins.data[0].id;
       }));
