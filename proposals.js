@@ -331,7 +331,7 @@
     function supportSentence(s) {
       var parts = [];
       if (s.post_action === "none") parts.push("no action on post");
-      else if (s.post_action) parts.push(s.post_action + " " + (shared ? s.post_qty : (s.post_qty || 1)) + (shared && s.post_qty !== 1 ? " posts" : " post") + (s.post_type ? " type " + s.post_type : "") + (s.post_size_mm ? " size " + s.post_size_mm : ""));
+      else if (s.post_action) parts.push(s.post_action + " " + (shared ? s.post_qty : (s.post_qty || 1)) + (shared && s.post_qty !== 1 ? " posts" : " post") + (s.post_type ? " type " + s.post_type : "") + (s.post_size_mm ? " mounting height " + s.post_size_mm : ""));
       if (s.foundation_action === "none") parts.push("no action on foundation");
       else if (s.foundation_action) parts.push(s.foundation_action + " " + (shared ? s.foundation_qty : (s.foundation_qty || 1)) + (shared && s.foundation_qty !== 1 ? " foundations" : " foundation") + (s.fnd_l_mm && s.fnd_w_mm && s.fnd_h_mm ? " size " + s.fnd_l_mm + "x" + s.fnd_w_mm + "x" + s.fnd_h_mm : ""));
       return parts;
@@ -461,7 +461,7 @@
         if (shared) pq.max = 4;
         pq.oninput = function () { s.post_qty = shared ? (pq.value === "" ? 0 : Number(pq.value)) : num(pq.value); signsChanged = true; drawWork(); };
         var pz = sizeInput(s.post_size_mm, function (v) { s.post_size_mm = v; });
-        var postDetails = h("div", null, fld("Post qty", pq), fld("Post type", pt), fld("Size (mm)", pz));
+        var postDetails = h("div", null, fld("Post qty", pq), fld("Post type", pt), fld("Mounting height (mm)", pz));
         postDetails.hidden = s.post_action === "none";
         pa.onchange = function () { s.post_action = pa.value || null; postDetails.hidden = pa.value === "none"; touched(); };
         line.appendChild(h("div", { class: "card2" }, photoHeading("Post", supportPhotoGroup("Post", "survey_post")), postSurveyNote(), fld(shared ? "Post action" : "Action", pa), postDetails));
