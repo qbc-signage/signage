@@ -175,13 +175,13 @@
         } else survey = ins.data;
       }
       var rest = await Promise.all([
-        db.from("survey_signs").select("slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id),
-        db.from("photos").select("category,sign_no").eq("owner_id", survey.id),
+        db.from("survey_signs").select("id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id),
+        db.from("photos").select("category,sign_no,survey_sign_row_id").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per").eq("owner_type", "survey"),
         loadOptions(), Signs.load(db, true)
       ]);
       signsRows = rest[0].data || [];
-      (rest[1].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
+      var photoRows = rest[1].data || [];
       (rest[2].data || []).forEach(function (r) { rules[r.category] = r; });
       options = rest[3]; catalogue = rest[4]; catById = Signs.byId(catalogue);
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backToList()); return; }
@@ -211,6 +211,7 @@
     var SIGN_KEYS = ["face_condition", "back_condition", "sign_size", "back_clip"];
     signsRows.forEach(function (r) { signVals[r.slot_no] = { face_condition: r.face_condition, back_condition: r.back_condition, sign_size: r.sign_size, back_clip: r.back_clip }; });
     var slots = {}; signsRows.forEach(function (r) { slots[r.slot_no] = r.sign_id; });
+    var rowIds = {}; signsRows.forEach(function (r) { rowIds[r.slot_no] = r.id; });
     var plateRows = signsRows.filter(function (r) { return r.is_plate; }).sort(function (a, b) { return a.slot_no - b.slot_no; });
     function nextPlateSlot() { for (var n = 2; n <= 5; n++) { if (!slots[n]) return n; } return null; }
 
@@ -245,7 +246,7 @@
         for (var n = 1; n <= 5 && !r.error; n++) {
           if (!slots[n]) continue;
           var patch = {}; SIGN_KEYS.forEach(function (k) { patch[k] = (signVals[n] || {})[k] || null; });
-          r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("slot_no", n);
+          r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("id", rowIds[n]);
         }
       }
       saving = false;
@@ -261,12 +262,28 @@
     }
     function minFor(cat, n) { return waiverFor(cat, n) ? 0 : (rules[cat] ? rules[cat].min_count : 1); }
     function key(cat, n) { return cat + "|" + (n || 0); }
+    function validPhoto(cat, slot, rowId) {
+      var plate = plateRows.some(function (r) { return r.slot_no === Number(slot); });
+      if (cat !== "survey_face" && cat !== "survey_back") return true;
+      return plate ? !!rowId && rowId === rowIds[slot] : !rowId;
+    }
+    function recount() {
+      counts = {};
+      photoRows.forEach(function (p) {
+        if (!validPhoto(p.category, p.sign_no, p.survey_sign_row_id)) return;
+        var k = key(p.category, p.sign_no); counts[k] = (counts[k] || 0) + 1;
+      });
+    }
+    recount();
     var queueNote = h("div", { class: "note" });
     async function pendingMap() {
       var items = await PhotoQueue.all(), m = { total: 0, stuck: 0 };
       items.forEach(function (it) {
         if (it.meta.ownerId !== survey.id) return;
-        var k = key(it.meta.category, it.meta.signNo); m[k] = (m[k] || 0) + 1; m.total++; if (it.status === "stuck") m.stuck++;
+        if (validPhoto(it.meta.category, it.meta.signNo, it.meta.surveySignRowId)) {
+          var k = key(it.meta.category, it.meta.signNo); m[k] = (m[k] || 0) + 1;
+        }
+        m.total++; if (it.status === "stuck") m.stuck++;
       });
       return m;
     }
@@ -282,16 +299,17 @@
       return p;
     }
     function photoControl(cat, n, label) {
-      var k = key(cat, n), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
-      (localThumbs[k] || []).forEach(function (u) { thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" })); });
+      var k = key(cat, n), plateId = plateRows.some(function (r) { return r.slot_no === n; }) ? rowIds[n] : null;
+      var thumbKey = k + "|" + (plateId || ""), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
+      (localThumbs[thumbKey] || []).forEach(function (u) { thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" })); });
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
         try {
           var blob = await Photos.compress(f);
-          await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null,
+          await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null, surveySignRowId: plateId,
             lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
-          var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push(u);
+          var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push(u);
           thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" }));
           refreshPhotoUi();
         } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = "Photo failed: " + (e.message || e); }
@@ -317,17 +335,17 @@
         h("div", null, h("b", { text: "Main sign" }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" })));
       if (!readOnly) {
         line.appendChild(h("button", { text: sg ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
-          var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: 1, sign_id: sign.id }, { onConflict: "survey_id,slot_no" });
+          var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: 1, sign_id: sign.id }, { onConflict: "survey_id,slot_no" }).select("id").single();
           if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
-          slots[1] = sign.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
+          slots[1] = sign.id; rowIds[1] = r.data.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
         }); } }));
-        if (sg && !plateRows.length) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
+        if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
           if (!confirm("Remove the sign and its plates, with their details? Photos already taken stay saved.")) return;
           var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", 1);
           if (!r.error && plateRows.length) r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("is_plate", true);
           if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
-          plateRows.forEach(function (pr) { delete slots[pr.slot_no]; delete signVals[pr.slot_no]; });
-          plateRows = []; delete slots[1]; delete signVals[1]; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi(); } }));
+          plateRows.forEach(function (pr) { delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; });
+          plateRows = []; delete slots[1]; delete signVals[1]; delete rowIds[1]; renderSlots(); renderSignSections(); renderPlates(); recount(); refreshPhotoUi(); } }));
       }
       slotBox.appendChild(line);
     }
@@ -338,16 +356,20 @@
       plateRows.forEach(function (pr) {
         var pc = catById[pr.sign_id];
         plateBox.appendChild(h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
-          h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" }))));
+          h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" })),
+          readOnly ? null : h("button", { text: "x", class: "small grey", onclick: async function () {
+            var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("id", pr.id);
+            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
+            plateRows = plateRows.filter(function (x) { return x.slot_no !== pr.slot_no; });
+            delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; renderPlates(); renderSignSections(); recount(); refreshPhotoUi(); } })));
       });
       if (!readOnly) {
-        if (plateRows.length) plateBox.appendChild(h("p", { class: "note", text: "Removing plates or their main sign is temporarily unavailable to protect the survey photos." }));
         var add = h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN" && item.id !== slots[1] && !plateRows.some(function (x) { return x.sign_id === item.id; }); }), async function (picked) {
           var slot = nextPlateSlot(); if (slot == null) return;
-          var r = await db.from("survey_signs").insert({ survey_id: survey.id, slot_no: slot, sign_id: picked.id, is_plate: true });
+          var r = await db.from("survey_signs").insert({ survey_id: survey.id, slot_no: slot, sign_id: picked.id, is_plate: true }).select("id").single();
           if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Plate not saved: " + r.error.message; return; }
-          var row = { slot_no: slot, sign_id: picked.id, is_plate: true }; plateRows.push(row); slots[slot] = picked.id;
-          renderPlates(); renderSignSections(); refreshPhotoUi();
+          var row = { id: r.data.id, slot_no: slot, sign_id: picked.id, is_plate: true }; rowIds[slot] = row.id; plateRows.push(row); slots[slot] = picked.id;
+          renderPlates(); renderSignSections(); recount(); refreshPhotoUi();
         }); } });
         if (plateRows.length >= 4) add.disabled = true;
         plateBox.appendChild(add);
@@ -389,8 +411,8 @@
     });
     A.view.appendChild(queueNote);
     unsubForm = PhotoQueue.onChange(function () {
-      db.from("photos").select("category,sign_no").eq("owner_id", survey.id).then(function (r) {
-        if (r.data) { counts = {}; r.data.forEach(function (p) { var k = key(p.category, p.sign_no); counts[k] = (counts[k] || 0) + 1; }); }
+      db.from("photos").select("category,sign_no,survey_sign_row_id").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null).then(function (r) {
+        if (r.data) { photoRows = r.data; recount(); }
         refreshPhotoUi();
       });
     });
