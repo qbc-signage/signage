@@ -78,6 +78,7 @@
     var slots = {}, signVals = {};
     sRows.forEach(function (r) { slots[r.slot_no] = catById[r.sign_id]; signVals[r.slot_no] = r; });
 
+    A.workMaps?.detail(asset,objectid,"Survey location");
     // ---- object + survey facts
     var card = h("div", { class: "card2" });
     card.appendChild(rowNode("Zone", asset.zone || "-")); card.appendChild(rowNode("Sub category", asset.sub_category || "-"));
