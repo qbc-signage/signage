@@ -60,27 +60,41 @@
   // ---------- home ----------
   function showHome() {
     clear();
-    view.appendChild(h("p", { text: "Signed in", class: "ok" }));
-    view.appendChild(row("Name", ME.name));
-    view.appendChild(row("Role", ME.role));
-    view.appendChild(row("Team", ME.team || "-"));
-    var outbox = h("div", { class: "card2" });
-    view.appendChild(outbox);
-    watchOutbox(outbox);
-    var items = window.App.pages.menu();
-    function menuBtn(it) {
-      var b = btn(it.label, function () { location.hash = it.hash; }, it.grey ? "grey" : ""); view.appendChild(b);
-      if (it.count && navigator.onLine !== false) it.count().then(function (t) { if (t) b.textContent = it.label + t; }, function () { /* ignore */ });
-    }
-    var groups = [];
-    items.forEach(function (it) { if (it.group && groups.indexOf(it.group) < 0) groups.push(it.group); });
-    items.filter(function (it) { return !it.group; }).forEach(menuBtn);
-    groups.forEach(function (g) {
-      view.appendChild(h("h3", { text: g }));
-      items.filter(function (it) { return it.group === g; }).forEach(menuBtn);
+    var me=ME, roleNames={head_manager:"Head Manager",office:"Office",survey:"Survey",install:"Installer",factory:"Factory"};
+    var dash=h("div",{class:"home-dashboard"});view.appendChild(dash);
+    var connection=h("span",{class:"home-connection",role:"status"});
+    function connected(){if(!dash.isConnected){window.removeEventListener("online",connected);window.removeEventListener("offline",connected);return;}var on=navigator.onLine!==false;connection.textContent=on?"Online":"Offline";connection.dataset.online=String(on);}
+    window.addEventListener("online",connected);window.addEventListener("offline",connected);connected();
+    var identity=h("div",{class:"home-identity"},h("div",null,h("h2",{text:"Home"}),h("p",{text:[me.name,roleNames[me.role]||me.role,me.team].filter(Boolean).join(" · ")})),connection);
+    dash.appendChild(identity);
+    var outbox=h("div",{class:"card2 home-outbox",style:"display:none"});dash.appendChild(outbox);watchOutbox(outbox);
+    var items=window.App.pages.menu(), sections=[
+      {title:"Work",keys:["survey","awaiting","proposals","factory","install","installation_entry","review","tracker"]},
+      {title:"Maps and reports",keys:["work_map","packs","reports"]},
+      {title:"Tools and settings",rest:true}
+    ];
+    var summaries={survey:"Open surveys and record what you find",awaiting:"Surveyed objects waiting for a proposal",proposals:"Prepare proposals and record decisions",factory:"Production records and handovers",install:"Assigned jobs, photos and drafts",installation_entry:"Enter installation work and send it for review",review:"Check submitted and returned installations",tracker:"Look up a CM and follow its progress",work_map:"See work locations by stage",packs:"Download completed job PDFs and photos",reports:"Build daily and weekly reports"};
+    var names={survey:me.role==="survey"?"To survey":"Survey list",installation_entry:"Installation list",packs:"Closing packs",reports:"Daily / weekly reports"};
+    var used=new Set(sections.flatMap(s=>s.keys||[]));
+    sections.forEach(function(s){
+      var rows=s.rest?items.filter(it=>!used.has(it.key)):(s.keys||[]).map(k=>items.find(it=>it.key===k)).filter(Boolean);
+      if(!rows.length)return;
+      var grid=h("div",{class:"home-grid"});
+      var shell;
+      if(s.rest){shell=h("details",{class:"home-tools"},h("summary",{text:s.title}));shell.appendChild(grid);}
+      else {shell=h("section",{class:"home-section","aria-label":s.title},h("h3",{text:s.title}),grid);}
+      dash.appendChild(shell);
+      rows.forEach(function(it){
+        var text=names[it.key]||it.label, badge=h("span",{class:"home-count"});badge.hidden=true;
+        var link=h("a",{class:"home-tile",href:it.hash},h("span",{class:"home-tile-head"},h("b",{text:text}),badge,h("span",{class:"home-arrow","aria-hidden":"true",text:"›"})),summaries[it.key]?h("span",{class:"home-tile-note",text:summaries[it.key]}):null);
+        grid.appendChild(link);
+        if(it.count && navigator.onLine!==false)it.count().then(function(t){if(t&&badge.isConnected){badge.textContent=t.trim().replace(/^\(|\)$/g,"");badge.hidden=false;}},function(){});
+      });
     });
-    if (!items.length) view.appendChild(h("p", { text: "No pages are switched on for you yet. Ask the Head Manager or Office.", class: "note" }));
-    view.appendChild(btn("Sign out", signOut, "grey"));
+    if(!items.length)dash.appendChild(h("p",{text:"No pages are switched on for you yet. Ask the Head Manager or Office.",class:"note"}));
+    var footer=h("div",{class:"home-footer"},btn("Sign out",signOut,"grey small"));dash.appendChild(footer);
+    var monitor=new MutationObserver(function(){if(!dash.isConnected){monitor.disconnect();window.removeEventListener("online",connected);window.removeEventListener("offline",connected);}});
+    monitor.observe(view,{childList:true});
   }
 
   // ---------- import (generic: assets and sign catalogue) ----------
@@ -290,6 +304,7 @@
     ME = cached; clear(); PhotoQueue.init(db); route(); return true;
   }
   (async function () {
+    if (document.readyState === "loading") await new Promise(function(resolve){document.addEventListener("DOMContentLoaded",resolve,{once:true});});
     var s = { data: { session: null } };
     try { s = await db.auth.getSession(); } catch (e) { /* offline */ }
     if (!s.data.session) { if (navigator.onLine === false && await startOffline()) return; showLogin(); return; }
