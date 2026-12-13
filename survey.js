@@ -101,6 +101,7 @@
         var m = L.circleMarker([a.lat, a.lng], { radius: 9, color: "#fff", weight: 2, fillColor: colour, fillOpacity: inProgress[a.objectid] ? 0.5 : 0.95 }).addTo(map);
         var pop = h("div", null, h("b", { text: a.objectid }), h("div", { text: [a.zone, a.sub_category].filter(Boolean).join(" - ") }),
           h("button", { text: inProgress[a.objectid] ? "Continue survey" : "Start survey", onclick: function () { open(a.objectid); } }));
+        var street=A.workMaps?.streetViewLink(a.lat,a.lng,true); if(street)pop.appendChild(street);
         m.bindPopup(pop);
         pts.push([a.lat, a.lng]);
       });
@@ -193,6 +194,7 @@
       A.row("Zone", asset.zone || "-"), A.row("Sub category", asset.sub_category || "-"),
       A.row("Defect type", asset.defect_type || "-"), A.row("PWA Eng. App.", asset.pwa_eng_app || "-")));
 
+    A.workMaps?.detail(asset, objectid, "Survey location");
     // ---- location
     // survey teams (phone) must give a location; Office entering a survey on a PC does not
     var needLoc = A.getMe().role === "survey";

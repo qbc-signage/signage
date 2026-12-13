@@ -40,6 +40,7 @@
       var q = search.value.trim().toLowerCase();
       return rows.filter(function (x) { return (!zSel.value || x.zone === zSel.value) && (!bSel.value || x.batch === bSel.value) && (!tSel.value || x.install_team === tSel.value) && (!reapp.checked || x.needs_reapproval) && (!q || (x.cm_no + " " + x.objectid).toLowerCase().indexOf(q) >= 0); });
     }
+    var trackerMap;
     function render() {
       UI.zone = zSel.value; UI.batch = bSel.value; UI.team = tSel.value; UI.q = search.value; UI.reapp = reapp.checked;
       var b = base(), count = {}; b.forEach(function (x) { count[x.stage] = (count[x.stage] || 0) + 1; });
@@ -50,6 +51,7 @@
         chips.appendChild(c);
       });
       var vis = b.filter(function (x) { return !UI.stage || x.stage === UI.stage; });
+      if(trackerMap)trackerMap(vis);
       list.replaceChildren();
       vis.slice(0, shown).forEach(function (x) {
         var item = h("div", { class: "pick" }, h("div", null, h("b", { text: "CM " + x.cm_no }), badge(x.stage),
@@ -67,6 +69,7 @@
     search.oninput = function () { shown = 100; render(); }; reapp.onchange = render;
     A.view.appendChild(chips); A.view.appendChild(zSel); A.view.appendChild(bSel); A.view.appendChild(tSel); A.view.appendChild(search);
     A.view.appendChild(h("label", { style: "display:block;margin-top:8px" }, reapp, h("span", { text: " Only CMs that need re-approval" })));
+    trackerMap=A.workMaps?.recordList(A.view,"CM locations",rows,x=>({title:x.cm_no,stage:x.stage.replaceAll("_"," "),href:"#cm/"+encodeURIComponent(x.cm_no)}));
     A.view.appendChild(list); A.view.appendChild(A.backBtn());
     render();
   }
@@ -95,6 +98,7 @@
      ["Proposed", d(t.proposed_at) || "-"], ["Approved", d(t.approved_at) || "-"], ["Installation team", t.install_team || "-"], ["Given to team", d(t.given_at) || "-"],
      ["Installer completed", d(t.installer_completed_at) || "-"], ["Office completed", d(t.office_completed_at) || "-"]].forEach(function (x) { c.appendChild(A.row(x[0], String(x[1]))); });
     A.view.appendChild(c);
+    A.workMaps?.lookupDetail(t.objectid,"CM location");
     A.view.appendChild(h("h3", { text: "Factory" }));
     if (!fr) A.view.appendChild(h("p", { class: "note", text: "No factory record yet." }));
     else {

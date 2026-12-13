@@ -65,7 +65,7 @@
     var assets = [], withProposal = {}, chosen = AW.chosen, shown = 100;
     try {
       var res = await Promise.all([
-        fetchAll("assets", "objectid,zone,sub_category,defect_type,team", "objectid", function (q) { return q.eq("stage", "awaiting_proposal"); }),
+        fetchAll("assets", "objectid,zone,sub_category,defect_type,team,lat,lng", "objectid", function (q) { return q.eq("stage", "awaiting_proposal"); }),
         fetchAll("proposals", "objectid", "objectid")]);
       assets = res[0]; res[1].forEach(function (p) { withProposal[p.objectid] = 1; });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
@@ -81,9 +81,10 @@
       return assets.filter(function (a) { return (!zoneSel.value || a.zone === zoneSel.value) && (!q || [a.objectid, a.sub_category, a.defect_type].join(" ").toLowerCase().indexOf(q) >= 0); });
     }
     function count() { return Object.keys(chosen).length; }
+    var awaitMap;
     var createBtn = A.btn("Create draft proposals", create);
     function render() {
-      var rows = visible(); list.replaceChildren();
+      var rows = visible(); if(awaitMap)awaitMap(rows.map(a=>({title:"Object "+a.objectid,stage:"Awaiting proposal",asset:a,href:"#surveydetail/"+encodeURIComponent(a.objectid)}))); list.replaceChildren();
       rows.slice(0, shown).forEach(function (a) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[a.objectid];
         cb.onchange = function () { if (cb.checked) chosen[a.objectid] = a; else delete chosen[a.objectid]; createBtn.textContent = "Create " + count() + " draft proposal(s)"; };
@@ -149,6 +150,7 @@
 
     A.view.appendChild(zoneSel); A.view.appendChild(search);
     A.view.appendChild(h("label", null, selAll, h("span", { text: " Select all shown" })));
+    awaitMap=A.workMaps?.fixedList(A.view,"Awaiting proposal locations");
     A.view.appendChild(list);
     A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "New proposals" }), batchIn, createBtn, out));
     A.view.appendChild(A.backBtn());
@@ -177,8 +179,9 @@
       });
     }
     function sel() { return Object.keys(chosen).map(function (k) { return chosen[k]; }); }
+    var proposalMap;
     function render() {
-      var vis = visible(); list.replaceChildren();
+      var vis = visible(); if(proposalMap)proposalMap(vis); list.replaceChildren();
       vis.slice(0, shown).forEach(function (p) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[p.id];
         cb.onchange = function () { if (cb.checked) chosen[p.id] = p; else delete chosen[p.id]; drawBulk(); };
@@ -238,6 +241,7 @@
     }
     A.view.appendChild(stSel); A.view.appendChild(zSel); A.view.appendChild(bSel); A.view.appendChild(search);
     A.view.appendChild(h("label", null, selAll, h("span", { text: " Select all shown" })));
+    proposalMap=A.workMaps?.recordList(A.view,"Proposal locations",rows,p=>({title:p.cm_no||"Object "+p.objectid,stage:p.status,href:"#proposal/"+p.id}));
     A.view.appendChild(list); A.view.appendChild(bulk); A.view.appendChild(out);
     if (A.exportCard) A.view.appendChild(A.exportCard(rows));
     A.view.appendChild(A.backBtn());
@@ -282,6 +286,7 @@
 
     var loadedAt = p.updated_at;   // to warn when someone else saved in the meantime
     A.view.appendChild(h("h2", { text: "Proposal " + p.objectid }));
+    A.workMaps?.lookupDetail(p.objectid,"Proposal location");
     if (p.on_hold) A.view.appendChild(h("p", { class: "bad", text: "ON HOLD: this object was sent back to the survey team. You cannot submit or approve until the new survey is submitted." }));
     var head = h("div", { class: "card2" }); A.view.appendChild(head);
     function drawHead() {

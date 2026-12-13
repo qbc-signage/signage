@@ -88,7 +88,8 @@
       if (!rows.length) wrap.appendChild(h("p", { class: "note", text: "Nothing here." }));
       return wrap;
     }
-    function render() { box.replaceChildren(); box.appendChild(section("Ready for factory", "ready_for_factory")); box.appendChild(section("Factory CM (in production)", "factory_cm")); drawBulk(); }
+    var factoryMap;
+    function render() { if(factoryMap)factoryMap(rowsFor("ready_for_factory").concat(rowsFor("factory_cm"))); box.replaceChildren(); box.appendChild(section("Ready for factory", "ready_for_factory")); box.appendChild(section("Factory CM (in production)", "factory_cm")); drawBulk(); }
 
     // ---- run one change per CM, then report each result
     async function runBulk(label, targets, action) {
@@ -141,8 +142,9 @@
           });
         }, "grey")));
     }
+    A.view.appendChild(search); factoryMap=A.workMaps?.recordList(A.view,"Factory work locations",props,p=>({title:p.cm_no||"Object "+p.objectid,stage:p.stage==="factory_cm"?"In production":"Ready for factory",href:"#factory/"+p.id}));
     search.oninput = render; render();
-    A.view.appendChild(search); A.view.appendChild(box); A.view.appendChild(bulk); A.view.appendChild(out);
+    A.view.appendChild(box); A.view.appendChild(bulk); A.view.appendChild(out);
     showResult(); RESULT = null;
     if (A.pages.canSee("tracker")) A.view.appendChild(A.btn("CM tracker (all CMs, read-only)", function () { location.hash = "#tracker"; }, "grey"));
     A.view.appendChild(A.backBtn());
@@ -184,6 +186,7 @@
     A.view.appendChild(h("h2", { text: "Factory: CM " + p.cm_no }));
     A.view.appendChild(h("div", { class: "card2" }, A.row("OBJECTID", p.objectid), A.row("Zone", p.zone), A.row("Batch (Patch #)", p.batch),
       A.row("Approval", approved ? "Approved" + (p.approved_by ? " by " + p.approved_by : "") : p.status + (early ? " - Head Manager allowed an early start" : ""))));
+    A.workMaps?.detail(asset,p.objectid,"Factory work location");
     if (!approved && !early) A.view.appendChild(h("p", { class: "bad", text: "This CM is not approved. Factory work is blocked until it is approved." }));
 
     // ---- header fields

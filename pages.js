@@ -10,6 +10,8 @@
     { key: "proposals", label: "Proposals", hash: "#proposals", roles: ["office", "head_manager"] },
     { key: "tracker", label: "CM tracker", hash: "#tracker", roles: ["office", "head_manager", "factory"] },
     { key: "install", label: "My jobs", hash: "#install", roles: ["install"] },
+    { key: "work_map", label: "All work map", hash: "#work-map", roles: ["head_manager"] },
+    { key: "installation_entry", label: "Installation list (enter installation work)", hash: "#installation-entry", roles: ["head_manager"] },
     { key: "review", label: "Review installations", hash: "#review", roles: ["office", "head_manager"] },
     { key: "packs", label: "Closing packs (PDF + photos)", hash: "#packs", roles: ["office", "head_manager"] },
     { key: "reports", label: "Daily / weekly report (PowerPoint)", hash: "#reports", roles: ["office", "head_manager"] },

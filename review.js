@@ -48,17 +48,21 @@
       item.onclick = function () { location.hash = "#review/" + encodeURIComponent(j.cm_no); };
       return item;
     }
+    var reviewMap;
     function render() {
+      var plotted=[];
       var q = search.value.trim().toLowerCase(); box.replaceChildren();
       function sec(title, list) {
         var v = list.filter(function (j) { return (!tsel.value || j.team === tsel.value) && (!q || (j.cm_no + " " + j.objectid).toLowerCase().indexOf(q) >= 0); });
+        plotted=plotted.concat(v.map(j=>({title:j.cm_no,stage:title,asset:assets[j.objectid],href:"#review/"+encodeURIComponent(j.cm_no)})));
         box.appendChild(h("h3", { text: title + " (" + v.length + ")" })); v.forEach(function (j) { box.appendChild(row(j)); });
         if (!v.length) box.appendChild(h("p", { class: "note", text: "Nothing here." }));
       }
       sec("Pending review", pending); sec("Returned to the team", returned); sec("Recently completed", done);
+      if(reviewMap)reviewMap(plotted);
     }
-    tsel.onchange = render; search.oninput = render; render();
-    A.view.appendChild(tsel); A.view.appendChild(search); A.view.appendChild(box); A.view.appendChild(A.backBtn());
+    A.view.appendChild(tsel); A.view.appendChild(search); reviewMap=A.workMaps?.fixedList(A.view,"Installation review locations");
+    tsel.onchange = render; search.oninput = render; render(); A.view.appendChild(box); A.view.appendChild(A.backBtn());
   }
 
   // ================================================================ ONE CM
@@ -105,6 +109,7 @@
     c.appendChild(h("div", { class: lc.level === "warn" ? "bad" : "note", text: lc.text || "Location: no pin to compare." }));
     if (job.return_reason && job.status === "in_progress") c.appendChild(h("div", { class: "note", text: "Returned to the team: " + job.return_reason }));
     A.view.appendChild(c);
+    A.workMaps?.detail(asset,job.objectid,"Registered installation location");
 
     // ---- quantities
     A.view.appendChild(h("h3", { text: "Quantities: expected vs installed" }));

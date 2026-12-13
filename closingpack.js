@@ -46,9 +46,10 @@
       });
     }
     function count() { return Object.keys(chosen).length; }
+    var packMap;
     var goBtns = h("div");
     function render() {
-      var vis = visible(); list.replaceChildren();
+      var vis = visible(); if(packMap)packMap(vis); list.replaceChildren();
       vis.slice(0, shown).forEach(function (j) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[j.id]; cb.onchange = function () { if (cb.checked) chosen[j.id] = j; else delete chosen[j.id]; drawBtns(); };
         list.appendChild(h("div", { class: "pick", style: "cursor:default" }, cb, h("div", null, h("b", { text: "CM " + j.cm_no }), j.pack_downloaded_at ? h("span", { class: "badge", style: "background:#bbf7d0", text: "pack downloaded " + String(j.pack_downloaded_at).slice(0, 10) }) : null,
@@ -129,6 +130,7 @@
     A.view.appendChild(h("label", { class: "fld" }, h("span", { text: "Installer completed from" }), from)); A.view.appendChild(h("label", { class: "fld" }, h("span", { text: "to" }), to));
     A.view.appendChild(h("label", { style: "display:block;margin-top:8px" }, onlyNew, h("span", { text: " Only CMs whose pack was not downloaded yet" })));
     A.view.appendChild(h("label", { style: "display:block;margin-top:8px" }, selAll, h("span", { text: " Select all shown" })));
+    packMap=A.workMaps?.recordList(A.view,"Completed installation locations",jobs,j=>({title:j.cm_no,stage:"Complete",href:A.pages.canSee("review")?"#review/"+encodeURIComponent(j.cm_no):null}));
     A.view.appendChild(list);
     A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "How to arrange the folders" }),
       h("label", { style: "display:block;margin-top:6px" }, l1, h("span", { text: " One folder per CM number" })),
