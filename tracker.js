@@ -31,7 +31,7 @@
         if (r.error) throw r.error; rows = rows.concat(r.data); if (r.data.length < 1000) break; from += 1000;
       }
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(A.backBtn()); return; }
-    status.textContent = rows.length + " CM(s)";
+    status.textContent = "";
     var chips = h("div", { class: "thumbs" }), list = h("div"), shown = 100;
     var zSel = sel(distinct(rows, "zone"), UI.zone, "All zones"), bSel = sel(distinct(rows, "batch"), UI.batch, "All batches"), tSel = sel(distinct(rows, "install_team"), UI.team, "All teams");
     var search = h("input", { type: "search", placeholder: "Search CM or OBJECTID", class: "full" }); search.value = UI.q;
@@ -40,7 +40,7 @@
       var q = search.value.trim().toLowerCase();
       return rows.filter(function (x) { return (!zSel.value || x.zone === zSel.value) && (!bSel.value || x.batch === bSel.value) && (!tSel.value || x.install_team === tSel.value) && (!reapp.checked || x.needs_reapproval) && (!q || (x.cm_no + " " + x.objectid).toLowerCase().indexOf(q) >= 0); });
     }
-    var trackerMap;
+    var trackerUi;
     function render() {
       UI.zone = zSel.value; UI.batch = bSel.value; UI.team = tSel.value; UI.q = search.value; UI.reapp = reapp.checked;
       var b = base(), count = {}; b.forEach(function (x) { count[x.stage] = (count[x.stage] || 0) + 1; });
@@ -51,7 +51,7 @@
         chips.appendChild(c);
       });
       var vis = b.filter(function (x) { return !UI.stage || x.stage === UI.stage; });
-      if(trackerMap)trackerMap(vis);
+      trackerUi.count(vis.length,rows.length,"CM","CMs"); trackerUi.map(vis);
       list.replaceChildren();
       vis.slice(0, shown).forEach(function (x) {
         var item = h("div", { class: "pick" }, h("div", null, h("b", { text: "CM " + x.cm_no }), badge(x.stage),
@@ -67,10 +67,10 @@
     }
     [zSel, bSel, tSel].forEach(function (s) { s.onchange = function () { shown = 100; render(); }; });
     search.oninput = function () { shown = 100; render(); }; reapp.onchange = render;
-    A.view.appendChild(chips); A.view.appendChild(zSel); A.view.appendChild(bSel); A.view.appendChild(tSel); A.view.appendChild(search);
-    A.view.appendChild(h("label", { style: "display:block;margin-top:8px" }, reapp, h("span", { text: " Only CMs that need re-approval" })));
-    trackerMap=A.workMaps?.recordList(A.view,"CM locations",rows,x=>({title:x.cm_no,stage:x.stage.replaceAll("_"," "),href:"#cm/"+encodeURIComponent(x.cm_no)}));
-    A.view.appendChild(list); A.view.appendChild(A.backBtn());
+    if (!status.isConnected) return;
+    trackerUi=A.workList({search:search,filters:[["Zone",zSel],["Batch",bSel],["Installation team",tSel]],list:list,mapLabel:"CM map",controls:[chips],
+      trailing:h("label",{class:"wl-check"},reapp,h("span",{text:"Only CMs that need re-approval"})),
+      map:A.workMaps && function(parent){return A.workMaps.recordList(parent,"CM locations",rows,x=>({title:x.cm_no,stage:x.stage.replaceAll("_"," "),href:"#cm/"+encodeURIComponent(x.cm_no)}));}}); A.view.appendChild(A.backBtn());
     render();
   }
 
