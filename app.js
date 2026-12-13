@@ -68,12 +68,17 @@
     var identity=h("div",{class:"home-identity"},h("div",null,h("h2",{text:"Home"}),h("p",{text:[me.name,roleNames[me.role]||me.role,me.team].filter(Boolean).join(" · ")})),connection);
     dash.appendChild(identity);
     var outbox=h("div",{class:"card2 home-outbox",style:"display:none"});dash.appendChild(outbox);watchOutbox(outbox);
-    var items=window.App.pages.menu(), sections=[
+    var items=window.App.pages.menu();
+    // Combine the destinations in the UI, not the two independent user grants.
+    var awaiting=items.find(it=>it.key==="awaiting"), proposal=items.find(it=>it.key==="proposals");
+    if (awaiting && proposal) items=items.filter(it=>it.key!=="awaiting");
+    else if (awaiting) items=items.map(it=>it===awaiting?Object.assign({},it,{label:"Proposals"}):it);
+    var sections=[
       {title:"Work",keys:["survey","awaiting","proposals","factory","install","installation_entry","review","tracker"]},
       {title:"Maps and reports",keys:["work_map","packs","reports"]},
       {title:"Tools and settings",rest:true}
     ];
-    var summaries={survey:"Open surveys and record what you find",awaiting:"Surveyed objects waiting for a proposal",proposals:"Prepare proposals and record decisions",factory:"Production records and handovers",install:"Assigned jobs, photos and drafts",installation_entry:"Enter installation work and send it for review",review:"Check submitted and returned installations",tracker:"Look up a CM and follow its progress",work_map:"See work locations by stage",packs:"Download completed job PDFs and photos",reports:"Build daily and weekly reports"};
+    var summaries={survey:"Open surveys and record what you find",awaiting:"Surveyed objects waiting for a proposal",proposals:awaiting?"Start drafts, edit proposals and record decisions":"Edit proposals and record decisions",factory:"Production records and handovers",install:"Assigned jobs, photos and drafts",installation_entry:"Enter installation work and send it for review",review:"Check submitted and returned installations",tracker:"Look up a CM and follow its progress",work_map:"See work locations by stage",packs:"Download completed job PDFs and photos",reports:"Build daily and weekly reports"};
     var names={survey:me.role==="survey"?"To survey":"Survey list",installation_entry:"Installation list",packs:"Closing packs",reports:"Daily / weekly reports"};
     var used=new Set(sections.flatMap(s=>s.keys||[]));
     sections.forEach(function(s){
