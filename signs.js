@@ -84,12 +84,19 @@
     pick: function (rows, onPick) {
       var box = h("div", { class: "modal" });
       var inner = h("div", { class: "modal-in" });
-      var search = h("input", { type: "search", placeholder: "Search code or name", class: "full" });
+      var search = h("input", { type: "search", placeholder: "Search code or name", "aria-label":"Search code or name", class: "full" });
+      var offered=rows.filter(function(s){return !hidden(s);});
+      var groups=Array.from(new Set(offered.map(s=>s.category_name).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
+      var group=h("select",{class:"full"},h("option",{value:"",text:"All groups"}));
+      groups.forEach((g,i)=>group.appendChild(h("option",{value:"g"+i,text:g})));
+      if(offered.some(s=>!s.category_name)) group.appendChild(h("option",{value:"none",text:"Uncategorized"}));
+      var groupField=h("label",{style:"display:block;margin:10px 0 2px"},h("span",{class:"note",text:"Group"}),group);
       var list = h("div");
       var LIMIT = 60;
       function render() {
         var q = search.value.trim().toLowerCase();
-        var res = rows.filter(function (s) { return !hidden(s) && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
+        var selected=group.value;
+        var res = offered.filter(function (s) { return (!selected||(selected==="none"?!s.category_name:s.category_name===groups[Number(selected.slice(1))])) && (!q || (s.code + " " + s.name).toLowerCase().indexOf(q) >= 0); });
         list.replaceChildren();
         res.slice(0, LIMIT).forEach(function (s) {
           var item = h("div", { class: "pick" }, Signs.thumb(s, 56),
@@ -98,10 +105,10 @@
           list.appendChild(item);
         });
         if (res.length > LIMIT) list.appendChild(h("p", { class: "note", text: "Showing " + LIMIT + " of " + res.length + ". Type more to narrow." }));
-        if (!res.length) list.appendChild(h("p", { class: "note", text: "No sign found." }));
+        if (!res.length) list.appendChild(h("p", { class: "note", text: "No signs match this group and search." }));
       }
-      search.oninput = render;
-      inner.appendChild(search); inner.appendChild(list);
+      search.oninput = group.onchange = render;
+      inner.appendChild(search); inner.appendChild(groupField); inner.appendChild(list);
       inner.appendChild(A.btn("Close", function () { box.remove(); }, "grey"));
       box.appendChild(inner); document.body.appendChild(box);
       render(); search.focus();
