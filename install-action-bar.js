@@ -212,7 +212,7 @@
     function render() {
       var q = search.value.trim().toLowerCase();
       var vis = data.jobs.filter(function (j) { return !q || (j.cm_no + " " + j.objectid).toLowerCase().indexOf(q) >= 0; });
-      if(draw&&installerMap.open)draw(vis.map(j=>({title:j.cm_no,stage:j.status.replaceAll("_"," "),asset:data.assets[j.objectid],href:j.status==="pending_review"?null:"#install/"+j.id})));
+      installerUi.count(vis.length,data.jobs.length,"job","jobs"); installerUi.map(vis.map(j=>({title:j.cm_no,stage:j.status.replaceAll("_"," "),asset:data.assets[j.objectid],href:j.status==="pending_review"?null:"#install/"+j.id})));
       var todo = vis.filter(function (j) { return j.status === "not_started" || j.status === "in_progress"; });
       var sub = vis.filter(function (j) { return j.status === "pending_review"; });
       list.replaceChildren();
@@ -222,11 +222,11 @@
       list.appendChild(h("h3", { text: "Submitted, waiting for Office (" + sub.length + ")" }));
       sub.forEach(function (j) { var r = row(j); r.onclick = null; r.style.cursor = "default"; list.appendChild(r); });
     }
-    var installerMap=h("details",{class:"card2",style:"margin-top:12px"},h("summary",{text:"Map of my jobs"}));
-    var draw;installerMap.ontoggle=function(){if(installerMap.open&&!draw){draw=attachWorkMap(installerMap,"Assigned job locations",false);render();}else if(installerMap.open){render();}};
+    if (!status.isConnected) return;
+    var installerUi=A.workList({search:search,list:list,desktopMap:false,mapLabel:"My jobs map",
+      trailing:A.btn("Find my location",async function(){fix=await getPosition();render();},"small grey"),
+      map:function(parent){return attachWorkMap(parent,"Assigned job locations",false);}});
     search.oninput = render; render();
-    A.view.appendChild(search); A.view.appendChild(installerMap); A.view.appendChild(list);
-    A.view.appendChild(A.btn("Find my location", async function () { fix = await getPosition(); render(); }, "grey"));
     A.view.appendChild(A.backBtn());
     getPosition().then(function (f) { if (f) { fix = f; render(); } });
   }
@@ -248,14 +248,17 @@
     msg.textContent="";
     function filter(label,values){var el=h("select",{"aria-label":label});values.forEach(function(x){el.appendChild(h("option",{value:x[0],text:x[1]}));});return el;}
     function label(j){return j.status==="not_started"?"Not started":j.return_reason?"Returned":"In progress";}
-    var draw;
+    var managerUi;
     var search=h("input",{type:"search",placeholder:"Search CM or OBJECTID","aria-label":"Search CM or OBJECTID",class:"full"}),team=filter("Installation team",[["","All teams"]].concat([...new Set(jobs.map(j=>j.team).filter(Boolean))].sort().map(t=>[t,t]))),state=filter("Job status",[["","All statuses"],["Not started","Not started"],["In progress","In progress"],["Returned","Returned"]]), list=h("div");
-    team.style.cssText=state.style.cssText="min-height:44px;max-width:100%;font:inherit;margin:8px 8px 0 0";
-    function render(){var q=search.value.trim().toLowerCase(), visible=jobs.filter(j=>(!q||(j.cm_no+" "+j.objectid).toLowerCase().includes(q))&&(!team.value||team.value===j.team)&&(!state.value||state.value===label(j)));list.replaceChildren();msg.textContent=visible.length+" job"+(visible.length===1?"":"s");
-      if(draw)draw(visible.map(j=>({title:j.cm_no,stage:label(j),asset:assets[j.objectid],href:"#installation-entry/"+j.id})));
+    function render(){var q=search.value.trim().toLowerCase(), visible=jobs.filter(j=>(!q||(j.cm_no+" "+j.objectid).toLowerCase().includes(q))&&(!team.value||team.value===j.team)&&(!state.value||state.value===label(j)));list.replaceChildren();managerUi.count(visible.length,jobs.length,"job","jobs");
+      if(assets)managerUi.map(visible.map(j=>({title:j.cm_no,stage:label(j),asset:assets[j.objectid],href:"#installation-entry/"+j.id})));
       if(!visible.length)list.appendChild(h("p",{class:"note",text:"No jobs match these filters."}));
-      visible.forEach(function(j){var b=A.btn(j.cm_no,function(){location.hash="#installation-entry/"+j.id;},"grey");b.style.cssText="text-align:left;background:#fff;color:#24354e;border:1px solid #d5dce6;min-height:52px";b.appendChild(h("span",{style:"display:block;font-size:14px",text:"Object "+j.objectid+" · "+(j.team||"No team")+" · "+label(j)}));list.appendChild(b);});}
-    search.oninput=team.onchange=state.onchange=render;A.view.appendChild(search);A.view.appendChild(team);A.view.appendChild(state);if(assets)draw=attachWorkMap(A.view,"Installation job locations",false);else A.view.appendChild(h("p",{class:"note",text:"Map locations could not load. Jobs are still listed below."}));A.view.appendChild(list);A.view.appendChild(A.backBtn());render();
+      visible.forEach(function(j){var b=A.btn(j.cm_no,function(){location.hash="#installation-entry/"+j.id;},"grey");b.classList.add("wl-job");b.appendChild(h("span",{style:"display:block;font-size:14px",text:"Object "+j.objectid+" · "+(j.team||"No team")+" · "+label(j)}));list.appendChild(b);});}
+    managerUi=A.workList({search:search,filters:[["Installation team",team],["Job status",state]],list:list,mapLabel:"Installation map",map:function(parent){
+      if(assets) return attachWorkMap(parent,"Installation job locations",false);
+      parent.appendChild(h("p",{class:"note",text:"Map locations could not load. You can still use the job list."}));
+    }});
+    search.oninput=team.onchange=state.onchange=render; A.view.appendChild(A.backBtn()); render();
   }
   function streetViewLink(lat,lng,compact) {
     if(!validPoint({lat:lat,lng:lng}))return null;
@@ -314,11 +317,11 @@
     if(L)try{
       map=L.map(frame,{scrollWheelZoom:false});
       tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"});
-      var failed=false;tiles.on("loading",()=>{warning.hidden=true;failed=false;}).on("tileerror",()=>{failed=true;}).on("load",()=>{if(failed)warn("Some map tiles could not load. Work is still listed below.");});
+      var failed=false;tiles.on("loading",()=>{warning.hidden=true;failed=false;}).on("tileerror",()=>{failed=true;}).on("load",()=>{if(failed)warn("Some map tiles could not load. Work is still available in the list.");});
       layer=L.layerGroup().addTo(map);
       var observer=new MutationObserver(function(){if(!frame.isConnected){observer.disconnect();map.remove();}});observer.observe(A.view,{childList:true});
     }catch(e){if(map)map.remove();map=null;}
-    if(!map){warn("The embedded map is unavailable. Work is still listed below.");frame.hidden=true;}
+    if(!map){warn("The embedded map is unavailable. Work is still available in the list.");frame.hidden=true;}
     return function draw(rows,reset){
       var groups=new Map(),missing=0;
       rows.forEach(function(w){if(!validPoint(w.asset)){missing++;return;}var lat=Number(w.asset.lat),lng=Number(w.asset.lng),key=lat+","+lng;if(!groups.has(key))groups.set(key,{lat:lat,lng:lng,rows:[]});groups.get(key).rows.push(w);});
@@ -374,7 +377,7 @@
     recordList:function(parent,title,all,identify){
       var draw=attachWorkMap(parent,title,false),latest=[],assets=null;
       function update(){if(assets)draw(latest.map(w=>Object.assign(identify(w),{asset:assets[w.objectid]})));}
-      assetsForJobs(all).then(function(byId){assets=byId;update();},function(){var box=parent.querySelector('section:last-of-type');if(box&&box.getAttribute("aria-label")===title){box.replaceChildren(h("h3",{text:title}),h("p",{class:"note",text:"Map locations could not load. Work is still listed below."}));}});
+      assetsForJobs(all).then(function(byId){assets=byId;update();},function(){var box=parent.querySelector('section:last-of-type');if(box&&box.getAttribute("aria-label")===title){box.replaceChildren(h("h3",{text:title}),h("p",{class:"note",text:"Map locations could not load. Work is still available in the list."}));}});
       return function(rows){latest=rows;update();};
     },
     detail:appendManagerLocation,
