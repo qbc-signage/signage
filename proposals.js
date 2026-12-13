@@ -52,11 +52,28 @@
   }
 
   // ================================================================ AWAITING PROPOSAL
+  function queueTitle(isAwaiting) {
+    A.view.appendChild(h("h2",{text:"Proposals",class:"pq-heading"}));
+    var links=[];
+    if(A.pages.canSee("awaiting"))links.push(["Awaiting proposal","#awaiting",isAwaiting]);
+    if(A.pages.canSee("proposals"))links.push(["Existing proposals","#proposals",!isAwaiting]);
+    if(links.length===1) A.view.appendChild(h("h3",{class:"pq-heading",text:links[0][0]}));
+    else A.view.appendChild(h("nav",{class:"pq-tabs","aria-label":"Proposal queues"},...links.map(function(q){
+      var attrs={class:"pq-tab",href:q[1],text:q[0]}; if(q[2])attrs["aria-current"]="page";
+      return h("a",attrs);
+    })));
+  }
+  function group(label,hint,open) {
+    var heading=h("summary",null,document.createTextNode(label),hint?h("span",{text:hint}):null);
+    var content=h("div",{class:"pe-body"});
+    var frame=h("details",{class:"pe-group"},heading,content); frame.open=!!open;
+    return {frame:frame,content:content};
+  }
   async function showAwaiting() {
     if (!officeOnly()) return;
     var status = h("div", { class: "msg", text: "Loading..." });
-    A.view.appendChild(h("h2", { text: "Awaiting proposal" }));
-    A.view.appendChild(h("p", { class: "note", text: "Surveyed objects that have no proposal yet. Select objects, give a batch (Patch #), and create draft proposals. The signs from the survey are copied in." }));
+    queueTitle(true);
+    A.view.appendChild(h("p",{class:"pq-info",text:"Select surveyed objects and enter a batch to start drafts. The survey signs are copied into each draft."}));
     A.view.appendChild(status);
     var zoneSel = select([], "", "All zones"), search = h("input", { type: "search", placeholder: "Search OBJECTID, type", class: "full" });
     var list = h("div"), selAll = h("input", { type: "checkbox" });
@@ -82,19 +99,20 @@
     }
     function count() { return Object.keys(chosen).length; }
     var awaitingUi;
-    var createBtn = A.btn("Create draft proposals", create);
+    var createBtn = A.btn("Create drafts", create);
+    function updateCreate(){var n=count(); createBtn.textContent=n ? "Create "+n+(n===1?" draft":" drafts") : "Create drafts"; createBtn.disabled=!n;}
     function render() {
       var rows = visible(); awaitingUi.count(rows.length,assets.length,"object waiting","objects waiting"); awaitingUi.map(rows.map(a=>({title:"Object "+a.objectid,stage:"Awaiting proposal",asset:a,href:"#surveydetail/"+encodeURIComponent(a.objectid)}))); list.replaceChildren();
       rows.slice(0, shown).forEach(function (a) {
         var cb = h("input", { type: "checkbox" }); cb.checked = !!chosen[a.objectid];
-        cb.onchange = function () { if (cb.checked) chosen[a.objectid] = a; else delete chosen[a.objectid]; createBtn.textContent = "Create " + count() + " draft proposal(s)"; };
+        cb.onchange = function () { if (cb.checked) chosen[a.objectid] = a; else delete chosen[a.objectid]; updateCreate(); };
         var det = h("button", { text: "Details + photos", class: "small", onclick: function () { location.hash = "#surveydetail/" + encodeURIComponent(a.objectid); } });
         list.appendChild(h("div", { class: "pick", style: "cursor:default" }, cb, h("div", { style: "flex:1" }, h("b", { text: a.objectid }),
           h("div", { text: [a.zone, a.sub_category, a.defect_type].filter(Boolean).join(" - ") })), det));
       });
       if (rows.length > shown) list.appendChild(A.btn("Show more (" + (rows.length - shown) + " left)", function () { shown += 100; render(); }, "grey"));
       if (!rows.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
-      createBtn.textContent = "Create " + count() + " draft proposal(s)";
+      updateCreate();
     }
     selAll.onchange = function () { visible().forEach(function (a) { if (selAll.checked) chosen[a.objectid] = a; else delete chosen[a.objectid]; }); render(); };
     zoneSel.onchange = function () { shown = 100; render(); }; search.oninput = function () { shown = 100; render(); };
@@ -152,7 +170,7 @@
     awaitingUi=A.workList({search:search,filters:[["Zone",zoneSel]],list:list,mapLabel:"Awaiting proposal map",
       trailing:h("label",{class:"wl-check"},selAll,h("span",{text:"Select all matches"})),
       map:A.workMaps && function(parent){return A.workMaps.fixedList(parent,"Awaiting proposal locations");}});
-    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "New proposals" }), batchIn, createBtn, out));
+    A.view.appendChild(h("div", { class: "card2 pq-create" }, h("b", { text: "Start drafts" }), h("label",{class:"fld"},h("span",{text:"Batch (Patch #)"}),batchIn), createBtn, out));
     A.view.appendChild(A.backBtn());
     render();
   }
@@ -161,7 +179,9 @@
   async function showProposals() {
     if (!officeOnly()) return;
     var status = h("div", { class: "msg", text: "Loading..." });
-    A.view.appendChild(h("h2", { text: "Proposals" })); A.view.appendChild(status);
+    queueTitle(false);
+    A.view.appendChild(h("p",{class:"pq-info",text:"Open a proposal to edit it or record a PWA decision."}));
+    A.view.appendChild(status);
     var rows = [], chosen = {}, shown = 100;
     try { rows = await fetchAll("proposals", "id,objectid,zone,batch,cm_no,status,stage,version,on_hold", "objectid"); }
     catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
@@ -217,8 +237,9 @@
     function drawBulk() {
       bulk.replaceChildren();
       var n = sel().length;
-      bulk.appendChild(h("b", { text: n + " selected" }));
-      if (!n) { bulk.appendChild(h("p", { class: "note", text: "Tick proposals to use bulk actions." })); return; }
+      bulk.hidden=!n;
+      if (!n) return;
+      bulk.appendChild(h("b", { text: n + (n===1 ? " proposal selected" : " proposals selected") }));
       var batchIn = h("input", { type: "text", placeholder: "New batch / Patch #", class: "full" });
       bulk.appendChild(batchIn);
       bulk.appendChild(A.btn("Set batch", function () { var b = batchIn.value.trim(); if (!b) return; bulkRun("Set batch", function () { return true; }, function () { return { batch: b }; }); }, "small"));
@@ -243,7 +264,9 @@
     proposalUi=A.workList({search:search,filters:[["Status",stSel],["Zone",zSel],["Batch",bSel]],list:list,mapLabel:"Proposal map",
       trailing:h("label",{class:"wl-check"},selAll,h("span",{text:"Select all matches"})),
       map:A.workMaps && function(parent){return A.workMaps.recordList(parent,"Proposal locations",rows,p=>({title:p.cm_no||"Object "+p.objectid,stage:p.status,href:"#proposal/"+p.id}));}}); A.view.appendChild(bulk); A.view.appendChild(out);
-    if (A.exportCard) A.view.appendChild(A.exportCard(rows));
+    if (A.exportCard) {
+      var exportPanel=group("Export proposals",null,false);exportPanel.content.appendChild(A.exportCard(rows));A.view.appendChild(exportPanel.frame);
+    }
     A.view.appendChild(A.backBtn());
     render();
   }
@@ -285,14 +308,16 @@
     var isHM = A.getMe().role === "head_manager";
 
     var loadedAt = p.updated_at;   // to warn when someone else saved in the meantime
-    A.view.appendChild(h("h2", { text: "Proposal " + p.objectid }));
-    var cues=A.formCues({title:"Proposal progress",state:"No unsaved changes",detail:"Use Save to keep your edits. Use the separate submit button to record submission."});
-    A.workMaps?.lookupDetail(p.objectid,"Proposal location");
-    if (p.on_hold) A.view.appendChild(h("p", { class: "bad", text: "ON HOLD: this object was sent back to the survey team. You cannot submit or approve until the new survey is submitted." }));
-    var head = h("div", { class: "card2" }); A.view.appendChild(head);
+    if (!status.isConnected) return;
+    var editor=h("section",{class:"pe","aria-label":"Proposal editor"});
+    A.view.appendChild(editor);
+    editor.appendChild(h("div",{class:"pe-top"},h("h2",{class:"pe-title",text:"Proposal " + p.objectid}),h("a",{href:"#proposals",class:"pe-back",text:"‹ Back to proposals"})));
+    var head=h("div",{class:"pe-badges"});editor.appendChild(head);
+    var cues=A.formCues({title:"Save status",state:"No unsaved changes"});editor.appendChild(A.view.lastElementChild);
+    if (p.on_hold) editor.appendChild(h("p",{class:"bad",text:"On hold: the survey team needs to submit the new survey before you can submit or approve this proposal."}));
+    var references=h("div",{class:"pe-references"});
     function drawHead() {
-      head.replaceChildren(); head.appendChild(A.row("Zone", p.zone)); head.appendChild(A.row("Status", p.status));
-      head.appendChild(A.row("Stage", p.stage)); head.appendChild(A.row("Version", String(p.version)));
+      head.replaceChildren(h("span",{class:"pe-badge pe-stage",text:p.status}),h("span",{class:"pe-badge",text:"Zone "+p.zone}),h("span",{class:"pe-badge",text:String(p.stage||"").replaceAll("_"," ")}),h("span",{class:"pe-badge",text:"Version "+p.version}));
       if (p.rejection_note && p.status === "rejected") head.appendChild(h("p", { class: "bad", text: "Rejected: " + p.rejection_note }));
     }
     drawHead();
@@ -302,9 +327,10 @@
     var cmIn = h("input", { type: "text" }); cmIn.value = p.cm_no || "";
     var dateIn = h("input", { type: "date" }); dateIn.value = p.inspection_date || "";
     function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
-    A.view.appendChild(fld("Batch (Patch #)", batchIn)); A.view.appendChild(fld("CM #", cmIn));
-    var workBox = h("div"); A.view.appendChild(workBox);
-    A.view.appendChild(fld("Inspection date", dateIn));
+    var info=group("Proposal details",null,true), work=group("Signs, posts and foundations",null,true);
+    info.content.appendChild(h("div",{class:"pe-fields"},fld("Batch (Patch #)",batchIn),fld("CM #",cmIn),fld("Inspection date",dateIn)));
+    var workBox=h("div",{class:"pe-work"});work.content.appendChild(workBox);
+    editor.appendChild(info.frame);editor.appendChild(work.frame);
 
     // ---- signs, posts and foundations: each part picked with an action, the sentence built from the picks
     var ACTIONS = [["install", "Install"], ["replace", "Replace"], ["none", "No action"]];
@@ -379,7 +405,7 @@
     function drawWork() {
       workBox.replaceChildren();
       var sentence = buildSentence();
-      workBox.appendChild(fld("Proposed work (built from the picks below)", h("div", { class: "note", text: sentence || "Pick a sign, then choose the actions for the sign, post and foundation." })));
+      workBox.appendChild(fld("Proposed work preview", h("div", { class: "note", text: sentence || "Pick a sign, then choose the actions for the sign, post and foundation." })));
       if (p.proposed_work && p.proposed_work !== sentence) {
         workBox.appendChild(fld("Saved proposed work (read-only)", h("div", { class: "note", text: p.proposed_work })));
       }
@@ -599,7 +625,7 @@
         signBox.appendChild(sharedBox);
       }
     }
-    A.view.appendChild(h("h3", { text: "Signs, posts and foundations" })); A.view.appendChild(signBox); drawWork(); drawSigns();
+    work.content.appendChild(signBox); drawWork(); drawSigns();
 
     var edit=0;
     function validateEdits() {
@@ -673,10 +699,12 @@
       } catch (e) { cues.status("bad","Proposal save did not finish",friendly(e)); proposalChecks(); msg.className = "msg bad"; msg.textContent = friendly(e); return false; }
     }
     var actions=h("section",{"aria-label":"Proposal save actions"});
+    actions.className="pe-actions";
     actions.appendChild(A.btn("Save", function () { save(); }));
-    if (p.status === "draft" || p.status === "rejected") actions.appendChild(A.btn("Save and mark as submitted (sent to PWA)", function () { save({ status: "submitted" }); }, "grey"));
-    actions.appendChild(msg); A.view.appendChild(actions); cues.jump(actions,"Go to Save");
-    A.view.appendChild(A.btn("Add another CM for this object", async function () {
+    if (p.status === "draft" || p.status === "rejected") actions.appendChild(A.btn("Save and mark submitted", function () { save({ status: "submitted" }); }, "grey"));
+    actions.appendChild(msg); editor.insertBefore(actions,info.frame);
+    var more=group("More actions",null,false);
+    more.content.appendChild(A.btn("Add another CM for this object", async function () {
       if (!confirm("Create a new draft proposal for " + p.objectid + " (another CM)? The signs are copied.")) return;
       msg.className = "msg"; msg.textContent = "Creating...";
       var ins = await db.from("proposals").insert({ objectid: p.objectid, zone: p.zone, batch: p.batch, shared_supports: shared, inspection_date: p.inspection_date }).select("id");
@@ -691,7 +719,9 @@
       var who = h("input", { type: "text" }); who.value = p.approved_by || "";
       var when = h("input", { type: "date" }); when.value = p.approved_at ? p.approved_at.slice(0, 10) : today();
       var cmt = h("textarea", { rows: "2", class: "full" }); cmt.value = p.pwa_comments || "";
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "PWA engineer decision" }), fld("Engineer name", who), fld("Date", when), fld("Comments", cmt),
+      var decision=group("PWA engineer decision",p.status==="submitted"?"Record approval or rejection":null,false);
+      if(p.status==="submitted") editor.insertBefore(decision.frame,info.frame); else editor.appendChild(decision.frame);
+      decision.content.appendChild(h("div", { class: "card2" }, fld("Engineer name", who), fld("Date", when), fld("Comments", cmt),
         A.btn("Record approval", function () {
           if (!who.value.trim()) { msg.className = "msg bad"; msg.textContent = "Enter the PWA engineer name."; return; }
           save({ status: "approved", approved_by: who.value.trim(), approved_at: new Date(when.value + "T12:00:00").toISOString(), pwa_comments: cmt.value.trim() || null });
@@ -704,8 +734,14 @@
     }
 
     // ---- survey summary and photos
-    var sv = h("div", { class: "card2" }); A.view.appendChild(sv);
-    sv.appendChild(h("b", { text: "Survey" }));
+    var surveyGroup=group("Survey and photos",null,false), locationGroup=group("Location and Street View",null,false);
+    var sv=surveyGroup.content;
+    references.appendChild(surveyGroup.frame); references.appendChild(locationGroup.frame);
+    locationGroup.frame.addEventListener("toggle",function loadLocation(){
+      if(!locationGroup.frame.open)return;
+      locationGroup.frame.removeEventListener("toggle",loadLocation);
+      if(A.workMaps){ A.workMaps.lookupDetail(p.objectid,"Proposal location",locationGroup.content); }
+    });
     if (!survey) sv.appendChild(h("p", { class: "note", text: "No survey found." }));
     else {
       [["face_condition", "Sign face"], ["back_condition", "Back"], ["post_condition", "Post"], ["base_plate_condition", "Base plate"], ["anchor_bolt_condition", "Anchor bolts"],
@@ -747,7 +783,8 @@
       var reqBy = h("input", { type: "text" }); reqBy.value = p.early_start_requested_by || "";
       var apprBy = h("input", { type: "text" }); apprBy.value = p.early_start_approved_by || "";
       var eDate = h("input", { type: "date" }); eDate.value = p.early_start_date || "";
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Head Manager" }),
+      var manager=group("Head Manager tools",null,false);references.appendChild(manager.frame);
+      manager.content.appendChild(h("div", { class: "card2" },
         h("p", { class: "note", text: "Send this object back to a survey team to fix. It is logged." }), tsel, note,
         A.btn("Send back to survey team", async function () {
           if (!tsel.value) { msg.className = "msg bad"; msg.textContent = "Choose a team."; return; }
@@ -763,13 +800,14 @@
     }
 
     // ---- history
-    var hist = h("div", { class: "card2" }, h("b", { text: "History (every version is kept)" })); A.view.appendChild(hist);
+    var history=group("Version history",null,false),hist=history.content; references.appendChild(history.frame);
     versions.forEach(function (v) {
       var codes = ((v.snapshot && v.snapshot.signs) || []).map(function (s) { return s.code + " x" + s.qty; }).join(", ") || "no signs";
       hist.appendChild(h("div", { class: "note", text: "v" + v.version + " " + v.status + " | " + (v.changed_by || "?") + " | " + String(v.changed_at).slice(0, 16).replace("T", " ") + " | CM " + ((v.snapshot && v.snapshot.cm_no) || "-") + " | " + codes }));
     });
     if (!versions.length) hist.appendChild(h("p", { class: "note", text: "No history yet." }));
-    A.view.appendChild(h("p", null, A.btn("Back to proposals", function () { location.hash = "#proposals"; }, "grey")));
+    references.appendChild(more.frame); editor.appendChild(references);
+    editor.appendChild(h("a",{href:"#proposals",class:"pe-back",text:"‹ Back to proposals"}));
   }
 
   A.routes.push({ hash: "#awaiting", page: "awaiting", fn: showAwaiting });

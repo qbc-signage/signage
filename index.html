@@ -129,6 +129,46 @@ button.fc-jump { width:auto; min-height:42px; margin-top:8px; padding:6px 11px; 
 .fc-actions:focus-visible, .fc :focus-visible { outline:2px solid #1765b5; outline-offset:2px; }
 .card:has(.fc) #view > .msg:empty { display:none; }
 
+/* Proposals workspace and editor only. */
+.pq-heading { margin:0 0 10px; }
+.pq-tabs { display:flex; gap:4px; background:#eaf0f7; border:1px solid #d6e1ee; border-radius:11px; padding:4px; }
+.pq-tab { display:flex; flex:1; min-height:44px; box-sizing:border-box; align-items:center; justify-content:center; color:#34506e; font-size:14px; font-weight:700; text-decoration:none; text-align:center; border-radius:8px; padding:4px 8px; }
+.pq-tab[aria-current=page] { color:#134e91; background:#fff; box-shadow:0 1px 3px #172f522e; }
+.pq-tab:focus-visible,.pe-group summary:focus-visible,.pe-back:focus-visible { outline:2px solid #125bbd; outline-offset:2px; }
+.pq-info { margin:8px 0 0; color:#435974; font-size:14px; }
+.pq-extras { margin-top:10px; }
+.card:has(.pe) { max-width:960px; }
+.card:has(.pe) > h1 { font-size:15px; color:#576a82; margin:0 0 8px; }
+.pe { color:#20334b; }
+.pe-top { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:5px 10px; }
+.pe-title { margin:0; font-size:clamp(24px,3vw,32px); letter-spacing:-.02em; }
+.pe-back { color:#125bbd; display:inline-flex; min-height:38px; align-items:center; font-size:14px; font-weight:650; text-decoration:none; }
+.pe-badges { display:flex; flex-wrap:wrap; gap:5px; margin:6px 0 10px; }
+.pe-badge { background:#eaf0fa; color:#2c4561; font-size:13px; padding:4px 8px; border-radius:6px; }
+.pe-stage { background:#e9f4ef; color:#236049; text-transform:capitalize; }
+.pe .fc { margin:10px 0; }
+.pe .fc-state { font-size:16px; }
+.pe-actions { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.pe-actions button { width:auto; margin:0; min-height:44px; padding:8px 14px; flex:0 1 auto; }
+.pe-actions .msg { flex:1 0 100%; margin:0; font-size:14px; }
+.pe-actions .msg:empty { display:none; }
+.pe-group { margin:10px 0; border:1px solid #d6e1ed; border-radius:11px; background:#fff; overflow-wrap:anywhere; }
+.pe-group > summary { cursor:pointer; min-height:44px; padding:10px 12px; box-sizing:border-box; color:#1d466f; font-size:15px; font-weight:750; }
+.pe-group > summary span { display:inline; color:#536981; margin-left:7px; font-size:13px; font-weight:500; }
+.pe-body { padding:0 12px 12px; min-width:0; }
+.pe-body > .card2:first-child { margin-top:0; }
+.pe-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr)); gap:4px 10px; }
+.pe-fields input { min-width:0; }
+.pe-work { background:#f4f7fc; border-radius:8px; padding:8px 10px; margin-top:10px; }
+.pe-work .fld:first-child { margin-top:0; }
+.pe-work .fld span { font-weight:700; color:#2f4765; }
+.pe .fld > :is(input,select,textarea) { border:1px solid #aabbd0; border-radius:7px; background:#fff; font:400 16px system-ui,sans-serif; min-height:44px; }
+.pe-references { display:grid; gap:0 12px; }
+@media(min-width:760px){ .pe-references { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; } }
+@media(max-width:500px){ .pe-actions button { flex:1 1 120px; } }
+.pq-create button:disabled { background:#edf2f8; color:#51657c; cursor:default; }
+.pq-create input { border:1px solid #aabbd0; border-radius:7px; }
+
 </style>
 </head>
 <body>
@@ -152,19 +192,19 @@ button.fc-jump { width:auto; min-height:42px; margin-top:8px; padding:6px 11px; 
 <script src="photos.js"></script>
 <script src="store-save-revision.js"></script>
 <script src="photoqueue.js?v=36"></script>
-<script src="app.js?v=interface-review-1"></script>
+<script src="app.js?v=proposals-workspace-1"></script>
 <script src="work-list.js?v=interface-review-1"></script>
 <script src="form-cues.js?v=interface-review-2"></script>
 <script src="pages.js?v=work-maps-1"></script>
 <script src="signs.js?v=group-filter-1"></script>
 <script src="survey.js?v=interface-review-2"></script>
-<script src="proposals.js?v=interface-review-2"></script>
+<script src="proposals.js?v=proposals-workspace-1"></script>
 <script src="surveyview.js?v=work-maps-1"></script>
 <script src="exportproposal.js?v=34"></script>
 <script src="factory.js?v=interface-review-2"></script>
 <script src="tracker.js?v=interface-review-1"></script>
 <script src="users.js"></script>
-<script src="install-action-bar.js?v=interface-review-1"></script>
+<script src="install-action-bar.js?v=proposals-workspace-1"></script>
 <script src="review.js?v=interface-review-2"></script>
 <script src="lists.js"></script>
 <script src="photorules.js"></script>
