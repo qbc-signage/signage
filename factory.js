@@ -164,7 +164,7 @@
       if (!p.cm_no) throw new Error("This proposal has no CM number.");
       var rest = await Promise.all([
         db.from("assets").select("objectid,zone,lat,lng,pwa_eng_app").eq("objectid", p.objectid).maybeSingle(),
-        db.from("proposal_signs").select("slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id).order("slot_no"),
+        db.from("proposal_signs").select("slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,plate_sizes_mm,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id).order("slot_no"),
         Signs.load(db, false),
         db.from("factory_records").select("*").eq("cm_no", p.cm_no).maybeSingle(),
         db.from("install_jobs").select("team,status").eq("cm_no", p.cm_no).maybeSingle(),
@@ -230,7 +230,7 @@
       var face = h("input", { type: "text" }); face.value = rec ? (e.face_ref || "") : (sg.code || "");
       var size = h("input", { type: "text" }); size.value = rec ? (e.size_mm || "") : signSize(sg, ps);
       var q = h("input", { type: "number", min: "1" }); q.value = e.qty != null ? e.qty : ps.qty;
-      var plateCodes = (ps.plate_sign_ids || []).map(function (pid) { var c = catById[pid]; return c ? c.code : "?"; });
+      var plateCodes = (ps.plate_sign_ids || []).map(function (pid) { var c = catById[pid],size=(ps.plate_sizes_mm||{})[pid]; return (c ? c.code : "?")+(size==null?"":" ("+String(size).replace("x"," × ")+" mm)"); });
       var propSize = Signs.sizeText(sg, ps);
       var propNote = "Proposal: " + (ps.sign_action || "install") + " " + ps.qty + " sign " + (sg.code || "?") + (plateCodes.length ? " and " + plateCodes.join(" and ") : "") + propSize + ". Posts and foundations are entered below by the factory.";
       A.view.appendChild(h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56),
