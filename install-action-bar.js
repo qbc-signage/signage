@@ -381,8 +381,8 @@
       return function(rows){latest=rows;update();};
     },
     detail:appendManagerLocation,
-    lookupDetail:function(objectid, title){
-      var wrap=h("div");A.view.appendChild(wrap);
+    lookupDetail:function(objectid, title, parent){
+      var wrap=h("div");(parent||A.view).appendChild(wrap);
       db.from("assets").select("lat,lng").eq("objectid",objectid).maybeSingle().then(function(r){if(!wrap.isConnected)return;if(r.error){wrap.appendChild(h("p",{class:"note",text:"The registered location could not load. Try reopening this record."}));return;}appendManagerLocation(r.data||{},objectid,title,wrap);},function(){if(wrap.isConnected)wrap.appendChild(h("p",{class:"note",text:"The registered location could not load. Try reopening this record."}));});
     }
   };
