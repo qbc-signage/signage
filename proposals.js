@@ -260,7 +260,7 @@
       if (r.error) throw r.error; if (!r.data) throw new Error("Proposal not found.");
       p = r.data;
       var rest = await Promise.all([
-        db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id),
+        db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty,sign_action,sign_size_mm,sign_size_l_mm,sign_size_w_mm,plate_sign_ids,plate_sizes_mm,post_action,post_type,post_size_mm,foundation_action,fnd_l_mm,fnd_w_mm,fnd_h_mm").eq("proposal_id", id),
         Signs.load(db, true),
         db.from("surveys").select("*").eq("objectid", p.objectid).maybeSingle(),
         db.from("proposal_versions").select("version,status,changed_by,changed_at,snapshot").eq("proposal_id", id).order("changed_at", { ascending: false }),
@@ -307,7 +307,7 @@
 
     // ---- signs, posts and foundations: each part picked with an action, the sentence built from the picks
     var ACTIONS = [["install", "Install"], ["replace", "Replace"], ["none", "No action"]];
-    var slots = {}; signs.forEach(function (s) { slots[s.slot_no] = { sign_id: s.sign_id, qty: s.qty, post_qty: s.post_qty, foundation_qty: s.foundation_qty, sign_action: s.sign_action, sign_size_mm: s.sign_size_mm, sign_size_l_mm: s.sign_size_l_mm, sign_size_w_mm: s.sign_size_w_mm, plates: (s.plate_sign_ids || []).slice(), post_action: s.post_action, post_type: s.post_type, post_size_mm: s.post_size_mm, foundation_action: s.foundation_action, fnd_l_mm: s.fnd_l_mm, fnd_w_mm: s.fnd_w_mm, fnd_h_mm: s.fnd_h_mm }; });
+    var slots = {}; signs.forEach(function (s) { slots[s.slot_no] = { sign_id: s.sign_id, qty: s.qty, post_qty: s.post_qty, foundation_qty: s.foundation_qty, sign_action: s.sign_action, sign_size_mm: s.sign_size_mm, sign_size_l_mm: s.sign_size_l_mm, sign_size_w_mm: s.sign_size_w_mm, plates: (s.plate_sign_ids || []).slice(), plateSizes: Object.assign({},s.plate_sizes_mm||{}), post_action: s.post_action, post_type: s.post_type, post_size_mm: s.post_size_mm, foundation_action: s.foundation_action, fnd_l_mm: s.fnd_l_mm, fnd_w_mm: s.fnd_w_mm, fnd_h_mm: s.fnd_h_mm }; });
     var shared = p.shared_supports === true;
     var supportKeys = ["post_qty", "foundation_qty", "post_action", "post_type", "post_size_mm", "foundation_action", "fnd_l_mm", "fnd_w_mm", "fnd_h_mm"];
     function firstSlot() { return [1, 2, 3].find(function (n) { return slots[n]; }); }
@@ -323,10 +323,37 @@
     function optNum(v) { var t = String(v == null ? "" : v).trim(); if (t === "") return null; var n = Number(t); return Number.isInteger(n) && n > 0 ? n : NaN; }
     function actionSel(cur) { var el = h("select"); el.appendChild(h("option", { value: "", text: "-- action --" })); ACTIONS.forEach(function (a) { var o = h("option", { value: a[0], text: a[1] }); if (a[0] === cur) o.selected = true; el.appendChild(o); }); return el; }
     function touched() { signsChanged = true; drawWork(); }
+    function plateCaption(s, pid) {
+      var pc=catById[pid], size=(s.plateSizes||{})[pid];
+      return (pc?.code||"?")+(size==null||size===""?"":" size "+size);
+    }
+    function plateControl(s,pid,pc) {
+      var mode=Signs.sizeMode(pc), current=(s.plateSizes||{})[pid], controls=h("div");
+      if(mode==="none")return controls;
+      s.plateSizes=s.plateSizes||{};s.plateCustom=s.plateCustom||{};
+      var opts=Signs.sizeChoices(pc).map(v=>Array.isArray(v)?v.join("x"):String(v));
+      var chosen=current==null?"":String(current), select=h("select"), rectangular=mode==="custom";
+      function opt(v,label){select.appendChild(h("option",{value:v,text:label}));}
+      opt("",rectangular?"-- select width × height --":"-- select size --");
+      opts.forEach(v=>opt(v,v.replace("x"," × ")+" mm"));
+      if(chosen&&!chosen.includes("?")&&!opts.includes(chosen)&&!s.plateCustom[pid])opt(chosen,chosen.replace("x"," × ")+" mm (saved size)");
+      if(rectangular)opt("custom","Enter custom size");
+      select.value=s.plateCustom[pid]?"custom":chosen;
+      select.onchange=function(){var v=select.value;s.plateCustom[pid]=v==="custom";if(v!=="custom"){if(v)s.plateSizes[pid]=rectangular?v:Number(v);else delete s.plateSizes[pid];}touched();drawSigns();};
+      if(opts.length||!rectangular)controls.appendChild(fld(rectangular?"Plate standard size (width × height)":"Plate size (mm)",select));
+      if(rectangular&&(!opts.length||s.plateCustom[pid])){
+        var pair=chosen.split("x");
+        var w=h("input",{type:"number",min:"1",max:"999999",step:"1",inputmode:"numeric"}),l=h("input",{type:"number",min:"1",max:"999999",step:"1",inputmode:"numeric"});
+        w.value=pair[0]==="?"?"":pair[0]||"";l.value=pair[1]==="?"?"":pair[1]||"";
+        w.oninput=l.oninput=function(){if(!w.value&&!l.value)delete s.plateSizes[pid];else s.plateSizes[pid]=(w.value||"?")+"x"+(l.value||"?");touched();};
+        controls.appendChild(fld("Plate width (mm)",w));controls.appendChild(fld("Plate height (mm)",l));
+      }
+      return controls;
+    }
     function slotSentence(s) {
       var sign = catById[s.sign_id], parts = [];
       if (!sign) return "";
-      var codes = [sign.code].concat((s.plates || []).map(function (id) { var c = catById[id]; return c ? c.code : "?"; }));
+      var codes = [sign.code].concat((s.plates || []).map(function(id){return plateCaption(s,id);}));
       var sizeText = Signs.sizeText(sign, s);
       if (s.sign_action === "none") parts.push("no action on sign " + codes.join(" and "));
       else if (s.sign_action) parts.push(s.sign_action + " " + (s.qty || 1) + " sign " + codes.join(" and ") + sizeText);
@@ -554,9 +581,9 @@
           var psv = Object.keys(ssignBySlot).map(function (k) { return ssignBySlot[k]; }).filter(function (r) { return r.is_plate && r.sign_id === pid; })[0];
           var pparts = [];
           if (psv) { if (psv.face_condition) pparts.push("face " + psv.face_condition); if (psv.sign_size) pparts.push("size " + psv.sign_size); if (psv.back_condition) pparts.push("back " + psv.back_condition); if (psv.back_clip) pparts.push("clip " + psv.back_clip); }
-          plateBox.appendChild(h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
+          plateBox.appendChild(h("div", {class:"card2","aria-label":"Plate "+(pc?.code||i+1)},h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
             h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" }), pparts.length ? h("div", { class: "note", text: "Survey: " + pparts.join(", ") }) : null),
-            h("button", { text: "x", class: "small grey", onclick: function () { s.plates.splice(i, 1); touched(); drawSigns(); } })));
+            h("button", { text: "x", class: "small grey", onclick: function () { s.plates.splice(i, 1);if(s.plateSizes)delete s.plateSizes[pid];if(s.plateCustom)delete s.plateCustom[pid];touched(); drawSigns(); } })), plateControl(s,pid,pc)));
         });
         line.appendChild(h("div", { class: "card2" }, photoHeading("Sign", signPhotoGroup(n, s)), fld("Action", sa), fld("Sign qty", q), sizeFld,
           h("div", { class: "note", text: "Plates (extra refs on the same line, e.g. P200):" }), plateBox,
@@ -595,6 +622,7 @@
         for (var n = 1; n <= 3; n++) {
           if (slots[n]) {
             var sv2 = slots[n];
+            if(Object.values(sv2.plateSizes||{}).some(v=> !(typeof v==="number" ? Number.isInteger(v)&&v>0&&v<=999999 : /^[1-9][0-9]{0,5}x[1-9][0-9]{0,5}$/.test(v))))throw new Error("Sign " + n + ": enter the full plate size in whole millimetres.");
             if (!(sv2.qty > 0)) throw new Error("Sign " + n + ": sign qty must be 1 or more.");
             var acts = [sv2.sign_action, sv2.post_action, sv2.foundation_action].filter(Boolean);
             if (!shared && acts.length && acts.length < 3) throw new Error("Sign " + n + ": choose an action for the sign, the post and the foundation (Install / Replace / No action).");
@@ -610,7 +638,7 @@
           for (var k = 1; k <= 3; k++) {
             if (slots[k]) {
               var sk = serializedSlot(k);
-              var u = await db.from("proposal_signs").upsert({ proposal_id: id, slot_no: k, sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }, { onConflict: "proposal_id,slot_no" });
+              var u = await db.from("proposal_signs").upsert({ proposal_id: id, slot_no: k, sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, plate_sizes_mm: sk.plateSizes || {}, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }, { onConflict: "proposal_id,slot_no" });
               if (u.error) throw u.error;
             } else {
               var d = await db.from("proposal_signs").delete().eq("proposal_id", id).eq("slot_no", k);
@@ -634,7 +662,7 @@
       msg.className = "msg"; msg.textContent = "Creating...";
       var ins = await db.from("proposals").insert({ objectid: p.objectid, zone: p.zone, batch: p.batch, shared_supports: shared, inspection_date: p.inspection_date }).select("id");
       if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = friendly(ins.error || new Error("Not created")); return; }
-      var copy = Object.keys(slots).map(function (k) { var sk = serializedSlot(k); return { proposal_id: ins.data[0].id, slot_no: Number(k), sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }; });
+      var copy = Object.keys(slots).map(function (k) { var sk = serializedSlot(k); return { proposal_id: ins.data[0].id, slot_no: Number(k), sign_id: sk.sign_id, qty: sk.qty, post_qty: sk.post_qty, foundation_qty: sk.foundation_qty, sign_action: sk.sign_action || null, sign_size_mm: sk.sign_size_mm || null, sign_size_l_mm: sk.sign_size_l_mm || null, sign_size_w_mm: sk.sign_size_w_mm || null, plate_sign_ids: (sk.plates && sk.plates.length) ? sk.plates : null, plate_sizes_mm: sk.plateSizes || {}, post_action: sk.post_action || null, post_type: sk.post_type || null, post_size_mm: sk.post_size_mm || null, foundation_action: sk.foundation_action || null, fnd_l_mm: sk.fnd_l_mm || null, fnd_w_mm: sk.fnd_w_mm || null, fnd_h_mm: sk.fnd_h_mm || null }; });
       if (copy.length) { var sr = await db.from("proposal_signs").insert(copy); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs not copied: " + sr.error.message; return; } }
       location.hash = "#proposal/" + ins.data[0].id;
     }, "grey"));
