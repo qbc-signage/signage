@@ -71,9 +71,11 @@
     var list = h("div");
     A.view.appendChild(h("h2", { text: "To survey" }));
     A.view.appendChild(status);
-    A.view.appendChild(mapDiv);
-    A.view.appendChild(A.btn("Find my location", function () { locate(); }, "grey"));
-    A.view.appendChild(search); A.view.appendChild(list); A.view.appendChild(A.backBtn());
+    var locateBtn = A.btn("Find my location", function () { locate(); }, "small grey");
+    var ui = A.workList({search:search,list:list,trailing:locateBtn,mapLabel:"Survey map",map:function(parent) {
+      parent.appendChild(mapDiv); return drawSurveyMap;
+    }});
+    A.view.appendChild(A.backBtn());
 
     var assets = [], inProgress = {}, colours = {}, map = null, meMarker = null, shown = 100;
     try {
@@ -86,19 +88,35 @@
       (res[1].data || []).forEach(function (s) { inProgress[s.objectid] = true; });
       (res[2].data || []).forEach(function (t) { colours[t.code] = t.colour; });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
-    status.textContent = assets.length + " to survey";
-    if (!assets.length) return;
+    if (!list.isConnected) return;
+    status.textContent = "";
 
     function open(id) { location.hash = "#survey/" + encodeURIComponent(id); }
 
-    if (root.L) {
-      map = L.map(mapDiv, { preferCanvas: true });
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+    var pins, lastMapped = null;
+    function drawSurveyMap(rows) {
+      if (!root.L) {
+        mapDiv.className = "note";
+        mapDiv.textContent = "Map not available. You can still use the survey list.";
+        return;
+      }
+      if (!map) {
+        map = L.map(mapDiv, { preferCanvas: true, scrollWheelZoom: false });
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+        pins = L.layerGroup().addTo(map);
+        var watch = new MutationObserver(function(){if(!mapDiv.isConnected){watch.disconnect();map.remove();}});
+        watch.observe(A.view,{childList:true});
+      }
+      map.invalidateSize(false);
+      var key = JSON.stringify(rows.map(function(a){return a.objectid;}));
+      if (lastMapped === key) return;
+      lastMapped = key;
+      pins.clearLayers(); map.closePopup();
       var pts = [];
-      assets.forEach(function (a) {
+      rows.forEach(function (a) {
         if (a.lat == null || a.lng == null) return;
         var colour = colours[a.team] || "#1a73e8";
-        var m = L.circleMarker([a.lat, a.lng], { radius: 9, color: "#fff", weight: 2, fillColor: colour, fillOpacity: inProgress[a.objectid] ? 0.5 : 0.95 }).addTo(map);
+        var m = L.circleMarker([a.lat, a.lng], { radius: 9, color: "#fff", weight: 2, fillColor: colour, fillOpacity: inProgress[a.objectid] ? 0.5 : 0.95 }).addTo(pins);
         var pop = h("div", null, h("b", { text: a.objectid }), h("div", { text: [a.zone, a.sub_category].filter(Boolean).join(" - ") }),
           h("button", { text: inProgress[a.objectid] ? "Continue survey" : "Start survey", onclick: function () { open(a.objectid); } }));
         var street=A.workMaps?.streetViewLink(a.lat,a.lng,true); if(street)pop.appendChild(street);
@@ -106,15 +124,13 @@
         pts.push([a.lat, a.lng]);
       });
       if (pts.length) map.fitBounds(pts, { padding: [20, 20], maxZoom: 17 }); else map.setView([25.29, 51.53], 11);
-    } else {
-      mapDiv.textContent = "Map not available (no signal and no saved map). The list below still works.";
-      mapDiv.className = "note";
     }
 
     async function locate() {
+      ui.openMap();
       status.textContent = "Finding your location...";
       var fix = await getPosition();
-      status.textContent = assets.length + " to survey";
+      status.textContent = "";
       if (!fix) { status.className = "msg bad"; status.textContent = "Location not available. Check that location is on for Chrome."; return; }
       status.className = "msg";
       if (map) {
@@ -132,7 +148,10 @@
         rows = rows.map(function (a) { return { a: a, d: a.lat == null ? 1e12 : dist(lastFix, { lat: a.lat, lng: a.lng }) }; })
           .sort(function (x, y) { return x.d - y.d; });
       } else rows = rows.map(function (a) { return { a: a, d: null }; });
+      ui.count(rows.length,assets.length,"object to survey","objects to survey");
+      ui.map(rows.map(function(x){return x.a;}));
       list.replaceChildren();
+      if (!rows.length) list.appendChild(h("p",{class:"note",text:assets.length ? "No objects match this search." : "No objects to survey."}));
       rows.slice(0, shown).forEach(function (x) {
         var a = x.a;
         var item = h("div", { class: "pick" }, h("div", null,
@@ -194,12 +213,25 @@
       A.row("Zone", asset.zone || "-"), A.row("Sub category", asset.sub_category || "-"),
       A.row("Defect type", asset.defect_type || "-"), A.row("PWA Eng. App.", asset.pwa_eng_app || "-")));
 
-    A.workMaps?.detail(asset, objectid, "Survey location");
     // ---- location
     // survey teams (phone) must give a location; Office entering a survey on a PC does not
     var needLoc = A.getMe().role === "survey";
     var locLine = h("div", { class: "note", text: needLoc ? "Location: finding..." : "Location is not required for Office." });
-    function showFix(fix) { locLine.className = fix ? "note ok" : "note bad"; locLine.textContent = fix ? "Location OK (accuracy " + Math.round(fix.acc) + " m)" : "Location not found. Turn on location, then tap Try again."; }
+    function showFix(fix) { fixState=fix?"found":"unavailable"; showChecks(); locLine.className = fix ? "note ok" : "note bad"; locLine.textContent = fix ? "Location OK (accuracy " + Math.round(fix.acc) + " m)" : "Location not found. Turn on location, then tap Try again."; }
+    var cues = !readOnly && A.formCues({title:"Survey progress",state:"No unsaved field changes",detail:"Fields save automatically. Photos upload separately."});
+    var photoChecks = null, fixState = needLoc ? "checking" : "not needed";
+    function showChecks() {
+      if (!cues || !photoChecks) return;
+      var missing=missingList(photoChecks), list=missing.slice();
+      if(photoChecks.stuck) list.push(photoChecks.stuck+" photo upload(s) failed. Open Home to retry.");
+      if(photoChecks.total) list.push(photoChecks.total+(photoChecks.total===1?" photo still waiting to upload.":" photos still waiting to upload."));
+      if(fixState==="checking") list.push("Checking the phone location.");
+      if(fixState==="unavailable") list.push("Location unavailable. Turn on location and retry.");
+      var summary=missing.length?missing.length+(missing.length===1?" item missing before submit":" items missing before submit")+(photoChecks.total?" · "+photoChecks.total+" waiting to upload":""):photoChecks.total?"Photos still waiting to upload":fixState==="unavailable"?"Location still needed":"Survey photo check complete";
+      // Always show the relevant result, even when no details are needed.
+      cues.checks(list.length?list:[needLoc?"The app checks your location again before it submits.":"No missing signs or required photos were found."],summary);
+    }
+    A.workMaps?.detail(asset, objectid, "Survey location");
     A.view.appendChild(locLine);
     if (needLoc) {
       A.view.appendChild(A.btn("Try location again", function () { locLine.textContent = "Location: finding..."; getPosition().then(showFix); }, "grey"));
@@ -209,7 +241,7 @@
     // ---- saving (survey-level fields + per-sign fields)
     var fields = {};            // survey-level: key -> getter
     var signVals = {};          // per sign: slot -> { key: value }
-    var saveStatus = h("div", { class: "note" }), timer = null, saving = false;
+    var saveStatus = h("div", { class: "note" }), timer = null, saving = false, fieldEdit = 0;
     var SIGN_KEYS = ["face_condition", "back_condition", "sign_size", "back_clip"];
     signsRows.forEach(function (r) { signVals[r.slot_no] = { face_condition: r.face_condition, back_condition: r.back_condition, sign_size: r.sign_size, back_clip: r.back_clip }; });
     var slots = {}; signsRows.forEach(function (r) { slots[r.slot_no] = r.sign_id; });
@@ -239,10 +271,10 @@
       return fld(label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); if (key === "face_condition" || key === "back_condition") refreshPhotoUi(); }));
     }
     function collect() { var o = {}; Object.keys(fields).forEach(function (k) { o[k] = fields[k](); }); return o; }
-    function queueSave() { if (readOnly) return; saveStatus.className = "note"; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
+    function queueSave() { if (readOnly) return; fieldEdit++; cues.status("warn","Changes not saved yet","Automatic save is waiting."); saveStatus.className = "note"; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
     async function save() {
       if (saving) { timer = setTimeout(save, 800); return true; }
-      saving = true; saveStatus.className = "note"; saveStatus.textContent = "Saving...";
+      var started=fieldEdit; saving = true; cues.status("neutral","Saving fields…","Photos upload separately."); saveStatus.className = "note"; saveStatus.textContent = "Saving...";
       var r = await db.from("surveys").update(collect()).eq("id", survey.id);
       if (!r.error) {
         for (var n = 1; n <= 5 && !r.error; n++) {
@@ -252,7 +284,9 @@
         }
       }
       saving = false;
-      if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not saved: " + r.error.message; return false; }
+      if (r.error) { cues.status("bad","Could not save all fields",r.error.message); saveStatus.className = "note bad"; saveStatus.textContent = "Not saved: " + r.error.message; return false; }
+      if(started===fieldEdit)cues.status("ok","Fields saved","Photos upload separately.");
+      else cues.status("warn","Newer changes not saved yet","Automatic save is waiting.");
       saveStatus.className = "note ok"; saveStatus.textContent = "Saved"; return true;
     }
 
@@ -298,6 +332,7 @@
         ui.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + (waiver ? " (not required: " + waiver + ")" : " (need " + min + ")");
       });
       queueNote.textContent = p.total ? p.total + " photo(s) waiting to upload" + (p.stuck ? " - " + p.stuck + " failed, open Home to retry" : "") + ". Keep this app open until it reaches 0." : "";
+      photoChecks=p; showChecks();
       return p;
     }
     function photoControl(cat, n, label) {
@@ -430,7 +465,8 @@
     dateIn.onchange = queueSave; fields.inspection_date = function () { return dateIn.value || null; };
     A.view.appendChild(fld("Inspection date", dateIn));
 
-    A.view.appendChild(saveStatus);
+    var actions=h("section",{"aria-label":"Survey save and submit"});
+    actions.appendChild(saveStatus);
     var msg = h("div", { class: "msg" });
     // what is still missing (counts photos already saved + waiting on the phone)
     function missingList(p) {
@@ -444,8 +480,8 @@
       return miss;
     }
     if (!readOnly) {
-      A.view.appendChild(A.btn("Save", function () { clearTimeout(timer); save(); }, "grey"));
-      A.view.appendChild(A.btn("Submit survey", async function () {
+      actions.appendChild(A.btn("Save", function () { clearTimeout(timer); save(); }, "grey"));
+      actions.appendChild(A.btn("Submit survey", async function () {
         msg.className = "msg"; msg.textContent = "Checking...";
         var p = await refreshPhotoUi(), miss = missingList(p);
         if (miss.length) { msg.className = "msg bad"; msg.textContent = "Not ready: " + miss.join(" "); return; }
@@ -462,8 +498,10 @@
         if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
         location.hash = "#survey";
       }));
-      A.view.appendChild(msg);
+      actions.appendChild(msg);
+      cues.jump(actions,"Go to Save and Submit");
     }
+    A.view.appendChild(actions);
     A.view.appendChild(backToList());
   }
 

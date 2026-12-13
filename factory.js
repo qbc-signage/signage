@@ -88,8 +88,8 @@
       if (!rows.length) wrap.appendChild(h("p", { class: "note", text: "Nothing here." }));
       return wrap;
     }
-    var factoryMap;
-    function render() { if(factoryMap)factoryMap(rowsFor("ready_for_factory").concat(rowsFor("factory_cm"))); box.replaceChildren(); box.appendChild(section("Ready for factory", "ready_for_factory")); box.appendChild(section("Factory CM (in production)", "factory_cm")); drawBulk(); }
+    var factoryUi;
+    function render() { var matches=rowsFor("ready_for_factory").concat(rowsFor("factory_cm")); factoryUi.count(matches.length,props.length,"CM","CMs"); factoryUi.map(matches); box.replaceChildren(); box.appendChild(section("Ready for factory", "ready_for_factory")); box.appendChild(section("Factory CM (in production)", "factory_cm")); drawBulk(); }
 
     // ---- run one change per CM, then report each result
     async function runBulk(label, targets, action) {
@@ -142,9 +142,9 @@
           });
         }, "grey")));
     }
-    A.view.appendChild(search); factoryMap=A.workMaps?.recordList(A.view,"Factory work locations",props,p=>({title:p.cm_no||"Object "+p.objectid,stage:p.stage==="factory_cm"?"In production":"Ready for factory",href:"#factory/"+p.id}));
-    search.oninput = render; render();
-    A.view.appendChild(box); A.view.appendChild(bulk); A.view.appendChild(out);
+    if (!status.isConnected) return;
+    factoryUi=A.workList({search:search,list:box,mapLabel:"Factory map",map:A.workMaps && function(parent){return A.workMaps.recordList(parent,"Factory work locations",props,p=>({title:p.cm_no||"Object "+p.objectid,stage:p.stage==="factory_cm"?"In production":"Ready for factory",href:"#factory/"+p.id}));}});
+    search.oninput = render; render(); A.view.appendChild(bulk); A.view.appendChild(out);
     showResult(); RESULT = null;
     if (A.pages.canSee("tracker")) A.view.appendChild(A.btn("CM tracker (all CMs, read-only)", function () { location.hash = "#tracker"; }, "grey"));
     A.view.appendChild(A.backBtn());
@@ -184,6 +184,7 @@
 
     var approved = p.status === "approved", early = p.early_start && p.early_start_approved_by;
     A.view.appendChild(h("h2", { text: "Factory: CM " + p.cm_no }));
+    var cues=A.formCues({title:"Factory progress",state:rec?"No unsaved changes":"No Factory record saved yet",detail:rec?"Save keeps your changes. Handing over to a team is separate.":"Proposal quantities are suggestions. Save the actual quantities Factory makes."});
     A.view.appendChild(h("div", { class: "card2" }, A.row("OBJECTID", p.objectid), A.row("Zone", p.zone), A.row("Batch (Patch #)", p.batch),
       A.row("Approval", approved ? "Approved" + (p.approved_by ? " by " + p.approved_by : "") : p.status + (early ? " - Head Manager allowed an early start" : ""))));
     A.workMaps?.detail(asset,p.objectid,"Factory work location");
@@ -276,11 +277,7 @@
       } });
     });
 
-    // ---- save
-    var msg = h("div", { class: "msg" });
-    async function save() {
-      msg.className = "msg"; msg.textContent = "Saving...";
-      try {
+    function checkFactoryFields(){
         var got = lines.map(function (l) { return { l: l, row: l.get() }; });
         var rows = got.filter(function (g) { return g.row; }).map(function (g) { return g.row; });
         var diffs = got.filter(function (g) { return g.row && g.l.kind === "sign" && g.row.qty !== g.l.propQty; }).map(function (g) { return g.l.label; });
@@ -288,13 +285,32 @@
         if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) throw new Error("Latitude and longitude must be numbers.");
         var sno = int(sIn.value); if (Number.isNaN(sno)) throw new Error("S.No must be a whole number.");
         var head = { s_no: sno, cm_status: txt(stSel), zone: txt(zoneIn), lat: lat, lng: lng, pwa_eng: txt(pwaIn), fabrication_date: fabIn.value || null, installation_date: insIn.value || null };
+      return {rows:rows,diffs:diffs,head:head};
+    }
+    function checkPreview(){
+      var messages=[];
+      try { checkFactoryFields(); } catch(e) { messages.push(e.message); }
+      if(!rec) messages.push("Save the factory record before giving it to an installation team.");
+      cues.checks(messages,"Items to check");
+    }
+    var inputs=[...A.view.querySelectorAll(".fld input,.fld select")];
+    inputs.forEach(function(el){el.addEventListener("input",markEdits);el.addEventListener("change",markEdits);});
+    var edit=0;
+    function markEdits(){edit++;cues.status("warn","Changes not saved","Save to keep these quantities and details.");checkPreview();}
+    checkPreview();
+    // ---- save
+    var msg = h("div", { class: "msg" });
+    async function save() {
+      var started=edit; cues.status("neutral","Saving Factory record…"); msg.className = "msg"; msg.textContent = "Saving...";
+      try {
+        var checked=checkFactoryFields(),rows=checked.rows,diffs=checked.diffs,head=checked.head;
         var confirmed = rows.filter(function (x) { return x.kind === "post" || x.kind === "foundation"; });
         if (!rec && confirmed.length) {
           var summary = confirmed.map(function (x) {
             return (p.shared_supports && x.slot_no === psigns[0].slot_no ? "Shared " : "Sign " + x.slot_no + " ") + x.kind + ": " + x.qty;
           }).join("\n");
           if (!confirm("Save these as actual Factory quantities for the installer?\n\n" + summary + "\n\nCancel to change a quantity. Leave it empty or enter 0 for none.")) {
-            msg.textContent = "Not saved. Check the support quantities and try again."; return false;
+            cues.status("warn","Save cancelled","Check the support quantities and try again."); msg.textContent = "Not saved. Check the support quantities and try again."; return false;
           }
         }
         var fid;
@@ -309,13 +325,15 @@
           var ii = await db.from("factory_items").insert(rows.map(function (x) { return Object.assign({ factory_id: fid }, x); })); if (ii.error) throw ii.error;
         }
         flash = { cls: "ok", text: "Saved." + (diffs.length ? " Note: quantity differs from the proposal for " + diffs.join(", ") + "." : "") };
+        if(started!==edit) flash.text += " Later edits were not included in that save.";
         showForm(hash);
         return true;
-      } catch (e) { msg.className = "msg bad"; msg.textContent = (e && e.message) || String(e); return false; }
+      } catch (e) { cues.status("bad","Factory save did not finish",(e && e.message) || String(e)); msg.className = "msg bad"; msg.textContent = (e && e.message) || String(e); return false; }
     }
-    A.view.appendChild(A.btn(rec ? "Save changes" : "Save factory record", save));
-    A.view.appendChild(msg);
-    if (flash) { msg.className = "msg " + flash.cls; msg.textContent = flash.text; flash = null; }
+    var actions=h("section",{"aria-label":"Factory save actions"});
+    actions.appendChild(A.btn(rec ? "Save changes" : "Save factory record", save));
+    actions.appendChild(msg); A.view.appendChild(actions); cues.jump(actions,"Go to Save");
+    if (flash) { msg.className = "msg " + flash.cls; msg.textContent = flash.text; cues.status("ok","Factory record saved",flash.text.replace(/^Saved\.\s*/,"")); flash = null; }
 
     // ---- hand over to ONE installation team
     var give = h("div", { class: "card2" }, h("b", { text: "Give to an installation team" })); A.view.appendChild(give);

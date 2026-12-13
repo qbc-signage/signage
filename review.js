@@ -48,7 +48,7 @@
       item.onclick = function () { location.hash = "#review/" + encodeURIComponent(j.cm_no); };
       return item;
     }
-    var reviewMap;
+    var reviewUi;
     function render() {
       var plotted=[];
       var q = search.value.trim().toLowerCase(); box.replaceChildren();
@@ -59,10 +59,11 @@
         if (!v.length) box.appendChild(h("p", { class: "note", text: "Nothing here." }));
       }
       sec("Pending review", pending); sec("Returned to the team", returned); sec("Recently completed", done);
-      if(reviewMap)reviewMap(plotted);
+      reviewUi.count(plotted.length,pending.length+returned.length+done.length,"installation","installations"); reviewUi.map(plotted);
     }
-    A.view.appendChild(tsel); A.view.appendChild(search); reviewMap=A.workMaps?.fixedList(A.view,"Installation review locations");
-    tsel.onchange = render; search.oninput = render; render(); A.view.appendChild(box); A.view.appendChild(A.backBtn());
+    if (!status.isConnected) return;
+    reviewUi=A.workList({search:search,filters:[["Team",tsel]],list:box,mapLabel:"Review map",map:A.workMaps && function(parent){return A.workMaps.fixedList(parent,"Installation review locations");}});
+    tsel.onchange = render; search.oninput = render; render(); A.view.appendChild(A.backBtn());
   }
 
   // ================================================================ ONE CM
@@ -98,6 +99,7 @@
     var issues = [];
 
     A.view.appendChild(h("h2", { text: "CM " + cm }));
+    var cues=A.formCues({title:"Installation review",state:"Checking recorded work…"});
     var approved = prop && (prop.status === "approved" || (prop.early_start && prop.early_start_approved_by));
     if (!approved) issues.push("The proposal is not approved.");
     var lc = locCheck(job, asset); if (lc.level === "warn") issues.push(lc.text + ".");
@@ -174,7 +176,9 @@
 
     // ---- decision
     A.view.appendChild(h("h3", { text: "Decision" }));
-    var box = h("div", { class: "card2" }), msg = h("div", { class: "msg" });
+    var box = h("div", { class: "card2", "aria-label":"Review decision" }), msg = h("div", { class: "msg" });
+    cues.status(issues.length?"warn":"neutral",issues.length?issues.length+(issues.length===1?" item to review":" items to review"):"No issues found in these checks",issues.length?"Check the warnings before marking complete or returning to the team.":"Review the recorded quantities, photos and location before deciding.");
+    cues.checks(issues,"See review warnings"); cues.jump(box,"Go to decision");
     box.appendChild(issues.length ? h("div", { class: "bad" }, h("b", { text: issues.length + " thing(s) to check:" }), ...issues.slice(0, 15).map(function (t) { return h("div", { text: t }); })) : h("div", { class: "ok", text: "Approval, quantities, photos and location all look correct." }));
     if (job.status === "pending_review") {
       box.appendChild(A.btn("Mark Complete", async function () {
@@ -187,7 +191,7 @@
     }
     if (job.status === "pending_review" || job.status === "complete") {
       var reason = h("textarea", { rows: "2", class: "full", placeholder: "Reason for sending it back (required)" });
-      box.appendChild(reason);
+      box.appendChild(h("label",{class:"fld"},h("span",{text:"Reason for returning (required to send back)"}),reason));
       box.appendChild(A.btn("Return to the team", async function () {
         if (!reason.value.trim()) { msg.className = "msg bad"; msg.textContent = "Write the reason first."; return; }
         if (!confirm("Send CM " + cm + " back to " + job.team + "?")) return;
