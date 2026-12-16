@@ -172,10 +172,100 @@
     };
     return {forget:function(ids){if(layer)forget(ids);}};
   }
+  function pendingReturnReview(parent,onDecision) {
+    var panel = h("section", {class:"return-review"}, h("h3", {text:"Returns awaiting Office"}));
+    var rows = h("div"), msg = h("p", {class:"note",role:"status"});
+    panel.append(rows,msg); parent.appendChild(panel);
+    load();
+    async function load() {
+      var r = await db.rpc("list_survey_returns");
+      if (!panel.isConnected) return;
+      rows.replaceChildren(); msg.textContent = "";
+      if (r.error) { msg.textContent = "Could not load pending returns. Refresh to check."; return; }
+      if (!r.data?.length) { msg.textContent = "No pending return requests."; return; }
+      r.data.forEach(function (item) {
+        var c = h("div", {class:"return-review-card"}, h("strong",{text:item.objectid}), h("p",{class:"note",text:"Requested by "+item.team+": "+item.reason}));
+        if (item.phase === "review") {
+          var details = h("div");
+          var open = A.btn("Review return", function(){open.disabled=true; review(item,details,open);},"small");
+          c.append(open,details);
+        } else {
+          c.append(h("p",{class:"return-pending",text:"Drive deletion pending: "+item.remaining+" of "+item.photo_count+" photos outstanding. This object has not been returned to unassigned."}));
+          if (item.remaining_labels?.length) c.appendChild(h("p",{class:"note",text:"Still outstanding: "+item.remaining_labels.join(", ")+"."}));
+          if (item.issue) c.appendChild(h("p",{class:"note bad",text:"Drive needs attention before this return can finish."}));
+        }
+        rows.append(c);
+      });
+    }
+    async function review(item,details,open) {
+      var r = await db.rpc("review_survey_return", {p_request_id:item.request_id});
+      if (!details.isConnected) return;
+      details.replaceChildren();
+      if (r.error || !r.data?.revision) { details.append(h("p",{class:"bad",text:r.error?.message || "Could not verify this request. Refresh to check."})); open.disabled=false; return; }
+      var d = r.data, photos = d.photos || [], answers = d.answers || [];
+      var card = h("div",{class:"return-review-details"},h("h4",{text:"Survey progress · read-only"}),
+        h("p",{class:"note",text:answers.length+" saved answers · "+photos.length+" Drive photo"+(photos.length===1?"":"s")}));
+      var answerList = h("dl");
+      answers.forEach(function (a) { answerList.append(h("dt",{text:a.label}),h("dd",{text:a.value})); });
+      card.append(answerList);
+      var checks = [], verified = [];
+      var state = h("p",{class:"note",role:"status"});
+      var approve = A.btn("Approve return…", function(){decision(true);},"small destructive");
+      var decline = A.btn("Decline return…", function(){decision(false);},"small grey");
+      approve.disabled = photos.length > 0 || !d.worker_ready;
+      if (!d.worker_ready) state.textContent = "Drive deletion is not available. Approval is paused; you can still decline.";
+      else if (photos.length) state.textContent = "Verify every photo to enable approval.";
+      photos.forEach(function (photo) {
+        var fig=h("figure",{class:"return-review-card"});
+        var check=h("input",{type:"checkbox","aria-label":"Verified "+photo.label});
+        var note=h("p",{class:"note",text:photo.hidden?"Previously removed from view. Verify the Drive original.":"Open the photo to verify it belongs to this survey."});
+        check.disabled=true; checks.push(check);
+        check.onchange=function(){approve.disabled=!d.worker_ready||checks.some(function(x){return !x.checked;});if(d.worker_ready) state.textContent=approve.disabled?"Verify every photo to enable approval.":"All photos verified.";};
+        var view = A.btn("Open photo",async function(){
+          view.disabled=true;
+          try {
+            var url=await Photos.dataUrl(db,photo.file_id);
+            if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url))throw new Error("Photo not verified");
+            await new Promise(function(resolve,reject){
+              var img=h("img",{alt:photo.label}); img.onload=function(){resolve();}; img.onerror=reject;
+              img.src=url; fig.insertBefore(img,note);
+            });
+            check.disabled=false; view.textContent="Photo loaded"; note.textContent="Verify the image is for "+item.objectid+" before approving.";
+          } catch(e) {view.disabled=false;note.textContent="This photo could not be opened. Approval stays blocked.";}
+        },"small grey");
+        fig.append(h("figcaption",{text:photo.label}),view,note,h("label",null,check,h("span",{text:" Verified this photo"}))); card.append(fig);
+        verified.push(photo.id);
+      });
+      card.append(state,approve,decline); details.appendChild(card);
+      function decision(isApprove) {
+        if (!details.isConnected || (isApprove && approve.disabled)) return;
+        var dialog=h("dialog",{class:"survey-photo-dialog","aria-labelledby":"survey-return-decision-title"});
+        var confirm=A.btn(isApprove?"Permanently delete and approve":"Decline return",async function(){
+          confirm.disabled=true; cancel.disabled=true;
+          try {
+            var args={p_request_id:item.request_id};
+            if(isApprove){ args.p_revision=d.revision; args.p_verified_photo_ids=verified; }
+            var out=await db.rpc(isApprove?"approve_survey_return":"decline_survey_return",args);
+            if(out.error)throw out.error;
+            if(!out.data)throw new Error("The decision was not confirmed. Reopen the pending list to check.");
+          } catch(e) { notice.textContent=e.message||"Could not confirm the decision."; confirm.disabled=false; cancel.disabled=false; return; }
+          dialog.close(); dialog.remove(); await load(); if(onDecision) await onDecision();
+        },isApprove?"destructive":"");
+        var cancel=A.btn("Cancel",function(){dialog.close();dialog.remove();},"grey");
+        var notice=h("p",{class:"bad",role:"status"});
+        dialog.append(h("h3",{id:"survey-return-decision-title",text:(isApprove?"Approve return for ":"Decline return for ")+item.objectid+"?"}),
+          h("p",{class:isApprove?"bad":"note",text:isApprove?"This permanently deletes the survey progress and "+photos.length+" saved photo file(s) from the app and Google Drive. It cannot be undone. The object only returns to unassigned after all Drive deletions are verified.":"The object stays with its survey team. No answers, photos or progress will be deleted."}),notice,confirm,cancel);
+        dialog.addEventListener("cancel",function(e){if(confirm.disabled)e.preventDefault();});
+        dialog.addEventListener("close",function(){dialog.remove();}); document.body.append(dialog); dialog.showModal();
+      }
+    }
+  }
+
   async function show() {
     A.clear();
     if (!allowed()) return;
     A.view.appendChild(h("h2", {text:"Assign survey teams"}));
+    pendingReturnReview(A.view,function(){return load(true);});
     A.view.appendChild(h("p", {class:"note",text:"Registered objects with no survey team. A survey team sees an object only after you assign it."}));
     var search = h("input", {type:"search",class:"full",placeholder:"Find by exact OBJECTID","aria-label":"OBJECTID"});
     var status = h("p", {role:"status",class:"msg"}), list = h("div"), count = 0, cursor = null, chosenId = "", generation = 0;
@@ -188,7 +278,7 @@
       var seq = ++generation;
       if (reset) { count = 0; cursor = null; chosenId = search.value.trim(); list.replaceChildren(); }
       var id = chosenId;
-      var query = db.from("assets").select("objectid,zone,sub_category").is("team",null).eq("stage","registered").order("objectid");
+      var query = db.from("assets").select("objectid,zone,sub_category,created_at,updated_at").is("team",null).eq("stage","registered").order("objectid");
       if (id) query = query.eq("objectid",id);
       else if (cursor !== null) query = query.gt("objectid",cursor);
       status.className = "msg"; status.textContent = "Loading..."; more.hidden = true;
@@ -198,9 +288,19 @@
         if (result[0].error || result[1].error) throw result[0].error || result[1].error;
         var rows = result[0].data || [], teams = result[1].data || [];
         count += rows.length; if (rows.length) cursor = rows[rows.length-1].objectid; more.hidden = rows.length < 50 || !!id;
+        var notes={};
+        if(rows.length){
+          var nr=await db.from("survey_unassigned_notes").select("objectid,old_team,reason").in("objectid",rows.map(function(a){return a.objectid;}));
+          if(seq!==generation||!status.isConnected)return;
+          if(nr.error)throw nr.error;
+          notes=Object.fromEntries((nr.data||[]).map(function(n){return [n.objectid,n];}));
+        }
         status.textContent = !count ? "No unassigned objects found." : !teams.length ? "No active survey teams are available." : "";
         rows.forEach(function (a) {
           var box = h("section", {class:"card2"}, h("b",{text:a.objectid}), h("p",{class:"note",text:[a.zone,a.sub_category].filter(Boolean).join(" / ")}));
+          if (Object.hasOwn(notes,a.objectid)) {
+            var n=notes[a.objectid];box.appendChild(h("p",{class:"note",text:"Returned by "+n.old_team+": "+n.reason}));
+          }
           var team = h("select", {"aria-label":"Survey team for "+a.objectid}, h("option",{value:"",text:"Choose a survey team"}));
           teams.forEach(function (t) { team.appendChild(h("option",{value:t.code,text:t.name+" ("+t.code+")"})); });
           var one = h("p",{role:"status",class:"note"});
@@ -222,7 +322,23 @@
           }, "small");
           function updateButton() { save.disabled = !team.value; save.classList.toggle("grey",save.disabled); }
           team.onchange = updateButton; updateButton();
-          box.append(h("label",{class:"fld"},h("span",{text:"Survey team"}),team),save,one); list.appendChild(box);
+          box.append(h("label",{class:"fld"},h("span",{text:"Survey team"}),team),save);
+          if (A.isOffice()) {
+            var remove=A.btn("Remove empty object",async function(){
+              if(!remove.isConnected||!A.isOffice())return;
+              if(navigator.onLine===false){one.className="note bad";one.textContent="Connect to the internet before removing this object.";return;}
+              if(!confirm("Permanently remove "+a.objectid+"? Only an unassigned object with no linked work can be removed. This cannot be undone."))return;
+              remove.disabled=true; save.disabled=true; team.disabled=true;
+              try{
+                var r=await db.rpc("remove_empty_unassigned_asset",{p_objectid:a.objectid,p_created_at:a.created_at,p_updated_at:a.updated_at});
+                if(r.error)throw r.error;if(r.data!==true)throw new Error("Removal not confirmed. Refresh and check before retrying.");
+                mapPicker.forget([a.objectid]);await load(true);
+                if(status.isConnected)status.textContent=a.objectid+" was removed.";
+              }catch(e){if(one.isConnected){one.className="note bad";one.textContent=e.message||"Removal not confirmed. Refresh before retrying.";remove.disabled=false;team.disabled=false;updateButton();}}
+            },"small grey");
+            box.appendChild(remove);
+          }
+          box.appendChild(one);list.appendChild(box);
         });
       } catch (e) { if (seq === generation && status.isConnected) { status.className = "msg bad"; status.textContent = "Could not load unassigned objects. " + (e.message || e); } }
     }

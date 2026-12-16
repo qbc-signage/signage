@@ -2,8 +2,8 @@
    Works with weak or no signal: items stay in IndexedDB until they are uploaded. */
 (function (root) {
   "use strict";
-  var listeners = [], running = false, timer = null, db = null;
-  var PERMANENT = /Not your job|Bad owner|Only JPEG|Photo too large/i;
+  var listeners = [], running = false, returning = false, timer = null, db = null;
+  var PERMANENT = /Not your job|Bad owner|Only JPEG|Photo too large|survey no longer exists/i;
   var MAX_TRIES = 8;
 
   function uuid() {
@@ -38,8 +38,30 @@
       emit(); PQ.process();
     },
     discard: async function (id) { await Store.obDel(id); emit(); },
+    withSurveyReturn: async function (work) {
+      async function guard() {
+        if (running || returning) throw new Error("Photo sync is running. Wait for it to finish, then review the return again.");
+        returning = true;
+        try { return await work(); }
+        finally { returning = false; schedule(0); }
+      }
+      if (root.navigator?.locks) return root.navigator.locks.request("signage-photo-outbox", {ifAvailable:true}, function (lock) {
+        if (!lock) throw new Error("Photo sync is running on this device. Wait for it to finish, then review the return again.");
+        return guard();
+      });
+      return guard();
+    },
     process: async function () {
-      if (running || !db) return;
+      if (running || returning || !db) return;
+      if (root.navigator?.locks) return root.navigator.locks.request("signage-photo-outbox", {ifAvailable:true}, function (lock) {
+        if (!lock) { schedule(1500); return; }
+        return processQueue();
+      });
+      return processQueue();
+    }
+  };
+  async function processQueue() {
+      if (running || returning || !db) return;
       running = true;
       var retryLater = false;
       try {
@@ -48,6 +70,11 @@
           var it = items[i], m = it.meta;
           if (it.status === "stuck") continue;
           try {
+            if (m.ownerType === "survey" && !it.drive_file_id) {
+              var current = await db.from("surveys").select("id").eq("id",m.ownerId).eq("objectid",m.objectid).maybeSingle();
+              if (current.error) throw current.error;
+              if (!current.data) throw new Error("This survey no longer exists or is not accessible. Review the photo with Office.");
+            }
             if (!it.drive_file_id) {
               var up = await Photos.upload(db, { type: m.ownerType, id: m.ownerId, folder: m.folder }, it.blob, m.category + "_" + it.id + ".jpg");
               it.drive_file_id = up.file_id; await Store.obPut(it);
@@ -76,7 +103,6 @@
         }
       } finally { running = false; }
       if (retryLater) schedule(30000);
-    }
-  };
+  }
   root.PhotoQueue = PQ;
 })(typeof window !== "undefined" ? window : globalThis);

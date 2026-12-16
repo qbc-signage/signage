@@ -52,6 +52,56 @@
     }
   }
 
+  async function requestSurveyReturn(objectid) {
+    if (A.getMe()?.role !== "survey" || document.getElementById("survey-return-title")) return;
+    function checkQueue(items) {
+      if (!Array.isArray(items)) throw new Error("Could not check this phone's photo queue.");
+      if (items.some(function (item) { return item.meta?.ownerType === "survey" && item.meta.objectid === objectid; }))
+        throw new Error("This phone still has photos to sync for this object. Let them upload before requesting a return. If a photo failed, ask Office for help. Nothing was deleted.");
+    }
+    var snapshot;
+    try {
+      if (navigator.onLine === false) throw new Error("Connect to the internet before requesting a return.");
+      checkQueue(await PhotoQueue.all());
+      var preview = await db.rpc("preview_survey_return", { p_objectid: objectid });
+      if (preview.error) throw preview.error;
+      snapshot = preview.data;
+      if (!snapshot || !snapshot.revision) throw new Error("Could not verify this object. Nothing was deleted.");
+    } catch (e) {
+      A.view.prepend(h("p", { class: "msg bad", role: "status", text: e.message || "Could not check progress." }));
+      return;
+    }
+    if (location.hash !== "#survey" || document.getElementById("survey-return-title")) return;
+    var dialog = h("dialog", { "aria-labelledby": "survey-return-title", class: "survey-photo-dialog" });
+    var reason = h("textarea", { maxlength: "500", rows: "3", class: "full", "aria-label": "Reason for return" });
+    var msg = h("p", { class: "bad", role: "status" });
+    var cancel = A.btn("Cancel", function () { dialog.close(); dialog.remove(); }, "grey");
+    function preventDuringSend(e) { if (send.disabled) e.preventDefault(); }
+    var send = A.btn("Send request to Office", async function () {
+      var why = reason.value.trim();
+      if (!why || why.length > 500) { msg.textContent = "Enter a reason, up to 500 characters."; reason.focus(); return; }
+      send.disabled = true; cancel.disabled = true;
+      try {
+        if (navigator.onLine === false) throw new Error("Connect to the internet to send the request.");
+        await PhotoQueue.withSurveyReturn(async function () {
+          checkQueue(await PhotoQueue.all());
+          var r = await db.rpc("request_survey_return", { p_objectid: objectid, p_reason: why, p_revision: snapshot.revision });
+          if (r.error) throw r.error;
+          if (!r.data) throw new Error("Request not confirmed. Refresh the survey list to check before retrying.");
+        });
+      } catch (e) { msg.textContent = e.message || "Request could not be confirmed."; send.disabled = false; cancel.disabled = false; return; }
+      dialog.close(); dialog.remove();
+      if (location.hash === "#survey") await showList();
+    });
+    dialog.append(h("h3", { id: "survey-return-title", text: "Request return for " + objectid + "?" }),
+      h("p", { text: "Office will review this request. Nothing is deleted now. The object stays with your team, and survey edits are paused until Office decides." }),
+      h("p", { class: "note", text: "If Office approves, the survey progress and photos will be permanently deleted from the app and Drive before the object is unassigned." }),
+      h("label", { class: "fld" }, h("span", { text: "Why are you returning this object?" }), reason), msg, send, cancel);
+    dialog.addEventListener("cancel", preventDuringSend);
+    dialog.addEventListener("close", function () { dialog.remove(); });
+    document.body.appendChild(dialog); dialog.showModal(); reason.focus();
+  }
+
   // ---------------------------------------------------------------- LIST + MAP
   async function showList() {
     if (unsubForm) { unsubForm(); unsubForm = null; }
@@ -71,13 +121,16 @@
     }});
     A.view.appendChild(A.backBtn());
 
-    var assets = [], inProgress = {}, colours = {}, map = null, meMarker = null, shown = 100;
+    var assets = [], inProgress = Object.create(null), pending = Object.create(null), colours = {}, map = null, meMarker = null, shown = 100;
     try {
       var res = await Promise.all([
         fetchFiltered("assets", "objectid,zone,sub_category,defect_type,lat,lng,team", "objectid", function (q) { return q.eq("stage", "registered").not("team", "is", null); }),
         db.from("surveys").select("objectid").eq("status", "in_progress"),
-        db.from("teams").select("code,colour")
+        db.from("teams").select("code,colour"),
+        db.rpc("list_survey_returns")
       ]);
+      if (res[3].error) throw res[3].error;
+      (res[3].data || []).forEach(function (r) { pending[r.objectid] = r; });
       assets = res[0];
       (res[1].data || []).forEach(function (s) { inProgress[s.objectid] = true; });
       (res[2].data || []).forEach(function (t) { colours[t.code] = t.colour; });
@@ -85,7 +138,7 @@
     if (!list.isConnected) return;
     status.textContent = "";
 
-    function open(id) { location.hash = "#survey/" + encodeURIComponent(id); }
+    function open(id) { if (pending[id]) return; location.hash = "#survey/" + encodeURIComponent(id); }
 
     var pins, lastMapped = null;
     function drawSurveyMap(rows) {
@@ -112,7 +165,7 @@
         var colour = colours[a.team] || "#1a73e8";
         var m = L.circleMarker([a.lat, a.lng], { radius: 9, color: "#fff", weight: 2, fillColor: colour, fillOpacity: inProgress[a.objectid] ? 0.5 : 0.95 }).addTo(pins);
         var pop = h("div", null, h("b", { text: a.objectid }), h("div", { text: [a.zone, a.sub_category].filter(Boolean).join(" - ") }),
-          h("button", { text: inProgress[a.objectid] ? "Continue survey" : "Start survey", onclick: function () { open(a.objectid); } }));
+          pending[a.objectid] ? h("p", {text:"Return pending"}) : h("button", { text: inProgress[a.objectid] ? "Continue survey" : "Start survey", onclick: function () { open(a.objectid); } }));
         var street=A.workMaps?.streetViewLink(a.lat,a.lng,true); if(street)pop.appendChild(street);
         m.bindPopup(pop);
         pts.push([a.lat, a.lng]);
@@ -149,10 +202,21 @@
       rows.slice(0, shown).forEach(function (x) {
         var a = x.a;
         var item = h("div", { class: "pick" }, h("div", null,
-          h("b", { text: a.objectid }), inProgress[a.objectid] ? h("span", { class: "badge", text: "in progress" }) : null,
+          h("b", { text: a.objectid }), inProgress[a.objectid] && !pending[a.objectid] ? h("span", { class: "badge", text: "in progress" }) : null,
           h("div", { text: [a.zone, a.sub_category, a.defect_type].filter(Boolean).join(" - ") }),
           x.d != null && x.d < 1e12 ? h("div", { class: "note", text: fmtDist(x.d) + " away" }) : null));
         item.onclick = function () { open(a.objectid); };
+        if (pending[a.objectid]) {
+          item.classList.add("return-held");
+          item.appendChild(h("p", {class:"return-pending",text: pending[a.objectid].phase === "review" ? "Return pending · Waiting for Office review. Nothing has been deleted." : "Return pending · Office approved. Photo deletion is not complete."}));
+        } else if (me.role === "survey") {
+          var sendBack=A.btn("Request return", function (e) {
+            if(e) e.stopPropagation();
+            requestSurveyReturn(a.objectid);
+          },"small grey");
+          sendBack.addEventListener("click",function(e){e.stopPropagation();});
+          item.appendChild(sendBack);
+        }
         list.appendChild(item);
       });
       if (rows.length > shown) list.appendChild(A.btn("Show more (" + (rows.length - shown) + " left)", function () { shown += 100; renderList(); }, "grey"));
@@ -177,6 +241,12 @@
       if (a.error) throw a.error;
       if (!a.data) { status.className = "msg bad"; status.textContent = "Not found, or not assigned to your team."; A.view.appendChild(backToList()); return; }
       asset = a.data;
+      var holds=await db.rpc("list_survey_returns");
+      if (holds.error) throw holds.error;
+      if ((holds.data || []).some(function(x){return x.objectid===objectid;})) {
+        status.className="return-pending"; status.textContent="Return pending. Survey edits are paused while Office handles the request.";
+        A.view.appendChild(backToList()); return;
+      }
       if (asset.team == null) { status.className = "msg bad"; status.textContent = "Assign a survey team before starting the survey."; A.unassignedAssets?.addLink(A.view); A.view.appendChild(backToList()); return; }
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
       if (s.error) throw s.error;
@@ -270,12 +340,14 @@
     async function save() {
       if (saving) { timer = setTimeout(save, 800); return true; }
       var started=fieldEdit; saving = true; cues.status("neutral","Saving fields…","Photos upload separately."); saveStatus.className = "note"; saveStatus.textContent = "Saving...";
-      var r = await db.from("surveys").update(collect()).eq("id", survey.id);
+      var r = await db.from("surveys").update(collect()).eq("id", survey.id).select("id").maybeSingle();
+      if (!r.error && !r.data) r.error = { message: "This survey is no longer editable. It may have been returned to Office. Reopen the survey list." };
       if (!r.error) {
         for (var n = 1; n <= 5 && !r.error; n++) {
           if (!slots[n]) continue;
           var patch = {}; SIGN_KEYS.forEach(function (k) { patch[k] = (signVals[n] || {})[k] || null; });
-          r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("id", rowIds[n]);
+          r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("id", rowIds[n]).select("id").maybeSingle();
+          if (!r.error && !r.data) r.error = { message: "This sign is no longer editable. Reopen the survey list." };
         }
       }
       saving = false;
@@ -526,8 +598,8 @@
         }
         clearTimeout(timer);
         if (!(await save())) { msg.className = "msg bad"; msg.textContent = "Could not save your entries. " + saveStatus.textContent; return; }
-        var r = await db.from("surveys").update({ status: "submitted", submit_lat: fix ? fix.lat : null, submit_lng: fix ? fix.lng : null }).eq("id", survey.id);
-        if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
+        var r = await db.from("surveys").update({ status: "submitted", submit_lat: fix ? fix.lat : null, submit_lng: fix ? fix.lng : null }).eq("id", survey.id).select("id").maybeSingle();
+        if (r.error || !r.data) { msg.className = "msg bad"; msg.textContent = r.error?.message || "Submission was not saved. This survey may have been returned to Office. Reopen the survey list."; return; }
         location.hash = "#survey";
       }));
       actions.appendChild(msg);
