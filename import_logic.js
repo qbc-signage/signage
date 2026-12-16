@@ -8,8 +8,8 @@
     pwaengapp: "pwa_eng_app", zone: "zone", latitude: "lat", longitude: "lng",
     team: "team", status: "status"
   };
-  var REQUIRED = [["objectid", "OBJECTID"], ["zone", "Zone"], ["lat", "Latitude"],
-                  ["lng", "Longitude"], ["team", "Team"]];
+  var REQUIRED = [["objectid", "OBJECTID"], ["sub_category", "Asset Sub Category"], ["zone", "Zone"],
+                  ["lat", "Latitude"], ["lng", "Longitude"]];
   var MAX_ROWS = 20000;
 
   function norm(s) { return String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]/g, ""); }
@@ -68,7 +68,7 @@
   // Decide which rows can be added. NEVER overwrites. Every skipped row gets a reason.
   function classify(rows, existingIds, teams) {
     var existing = existingIds instanceof Set ? existingIds : new Set(existingIds);
-    var teamBy = {};
+    var teamBy = Object.create(null);
     teams.forEach(function (t) { teamBy[norm(t.code)] = t; teamBy[norm(t.name)] = t; });
 
     var count = {}, firstRow = {};
@@ -87,11 +87,11 @@
           why.push("OBJECTID repeated in file (first copy is row " + firstRow[r.objectid] + ", later copies skipped)");
         if (existing.has(r.objectid)) why.push("OBJECTID already exists (not overwritten)");
       }
-      var team = teamBy[norm(r.team)];
-      if (!r.team) why.push("Missing Team");
-      else if (!team) why.push('Unknown team "' + r.team + '"');
-      else if (team.type !== "survey") why.push('Team "' + team.code + '" is not a survey team');
-      else if (team.active === false) why.push('Team "' + team.code + '" is not active');
+      var team = r.team ? teamBy[norm(r.team)] : null;
+      if (r.team && !team) why.push('Unknown team "' + r.team + '"');
+      else if (team && team.type !== "survey") why.push('Team "' + team.code + '" is not a survey team');
+      else if (team && team.active !== true) why.push('Team "' + team.code + '" is not active');
+      if (!r.sub_category) why.push("Missing Asset Sub Category");
       if (!r.zone) why.push("Missing Zone");
       var lat = toNumber(r.lat), lng = toNumber(r.lng);
       if (lat === null || Number.isNaN(lat) || lat < -90 || lat > 90) why.push("Bad Latitude");
@@ -101,7 +101,7 @@
       else toAdd.push({
         rowNo: r.rowNo, objectid: r.objectid,
         sub_category: r.sub_category || null, defect_type: r.defect_type || null,
-        pwa_eng_app: r.pwa_eng_app || null, zone: r.zone, lat: lat, lng: lng, team: team.code
+        pwa_eng_app: r.pwa_eng_app || null, zone: r.zone, lat: lat, lng: lng, team: team ? team.code : null
       });
     });
     return { toAdd: toAdd, skipped: skipped };

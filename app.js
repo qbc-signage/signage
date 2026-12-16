@@ -117,7 +117,7 @@
 
   var IMPORTS = {
     assets: {
-      help: "Choose the Excel file (.xlsx). Existing OBJECTIDs, unknown teams and later copies of a repeated OBJECTID are skipped. Nothing is overwritten.",
+      help: "Choose an Excel file (.xlsx) with OBJECTID, Asset Sub Category, Zone, Latitude, and Longitude filled in. Leave Team blank or omit the column to import objects without a survey team. Existing OBJECTIDs, unknown teams and later copies of a repeated OBJECTID are skipped. Nothing is overwritten.",
       noun: "objects", idLabel: "OBJECTID", table: "assets",
       parse: function (buf) { return ImportLogic.parseWorkbook(ExcelJS, buf); },
       load: async function () {
@@ -153,6 +153,7 @@
     var out = h("div");
     var file = h("input", { type: "file", accept: ".xlsx" });
     view.appendChild(h("p", { text: cfg.help }));
+    if (kind === "assets") A.unassignedAssets?.addLink(view);
     view.appendChild(file);
     view.appendChild(btn("Check file", function () { check(); }));
     view.appendChild(status);
@@ -177,6 +178,7 @@
       out.appendChild(row("Rows read", String(parsed.rows.length)));
       out.appendChild(row("Will be added", String(c.toAdd.length)));
       out.appendChild(row("Will be skipped", String(c.skipped.length)));
+      if (kind === "assets") out.appendChild(row("Will be added without a survey team", String(c.toAdd.filter(function (r) { return r.team === null; }).length)));
       var n = cfg.note(parsed);
       if (n) out.appendChild(h("p", { text: n, class: "note" }));
       if (c.warnings && c.warnings.length) {
@@ -210,7 +212,7 @@
         }
         var skipped = c.skipped.concat(failed);
         status.textContent = "Saving the import log...";
-        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: cfg.logId(r), result: "added", reason: r.warning || null }; })
+        var log = added.map(function (r) { return { file_name: fileName, row_no: r.rowNo, objectid: cfg.logId(r), result: "added", reason: r.warning || (kind === "assets" && r.team === null ? "Imported without a survey team" : null) }; })
           .concat(skipped.map(function (s) { return { file_name: fileName, row_no: s.rowNo, objectid: s.objectid || null, result: "skipped", reason: s.reason }; }));
         for (var k = 0; k < log.length; k += 500) {
           var lr = await db.from("import_log").insert(log.slice(k, k + 500));
@@ -219,6 +221,10 @@
         status.className = "msg ok"; status.textContent = "Done.";
         out.appendChild(row("Added", String(added.length)));
         out.appendChild(row("Skipped", String(skipped.length)));
+        if (kind === "assets") {
+          out.appendChild(row("Added without a survey team", String(added.filter(function (r) { return r.team === null; }).length)));
+          A.unassignedAssets?.addLink(out);
+        }
         var warned = added.filter(function (r) { return r.warning; });
         if (warned.length) {
           out.appendChild(row("Added without picture", String(warned.length)));

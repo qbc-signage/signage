@@ -33,7 +33,7 @@
   // small counters on the home buttons (each returns a text like " (3 to do)" or ""; failures are ignored)
   function head(table, apply) { var q = A.db.from(table).select("*", { count: "exact", head: true }); return Promise.resolve(apply(q)).then(function (r) { return r && !r.error ? r.count : null; }); }
   var COUNTS = {
-    survey: function () { return head("assets", function (q) { return q.eq("stage", "registered"); }).then(function (n) { return n ? " (" + n + " to survey)" : ""; }); },
+    survey: function () { return head("assets", function (q) { return q.eq("stage", "registered").not("team", "is", null); }).then(function (n) { return n ? " (" + n + " to survey)" : ""; }); },
     awaiting: function () { return head("awaiting_list", function (q) { return q; }).then(function (n) { return n ? " (" + n + ")" : ""; }); },
     proposals: function () { return head("proposals", function (q) { return q.eq("status", "submitted"); }).then(function (n) { return n ? " (" + n + " to approve)" : ""; }); },
     factory: function () { return head("proposals", function (q) { return q.eq("stage", "ready_for_factory"); }).then(function (n) { return n ? " (" + n + " ready)" : ""; }); },

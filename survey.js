@@ -63,6 +63,7 @@
     var search = h("input", { type: "search", placeholder: "Search OBJECTID, zone, type", class: "full" });
     var list = h("div");
     A.view.appendChild(h("h2", { text: "To survey" }));
+    A.unassignedAssets?.addLink(A.view);
     A.view.appendChild(status);
     var locateBtn = A.btn("Find my location", function () { locate(); }, "small grey");
     var ui = A.workList({search:search,list:list,trailing:locateBtn,mapLabel:"Survey map",map:function(parent) {
@@ -73,7 +74,7 @@
     var assets = [], inProgress = {}, colours = {}, map = null, meMarker = null, shown = 100;
     try {
       var res = await Promise.all([
-        fetchFiltered("assets", "objectid,zone,sub_category,defect_type,lat,lng,team", "objectid", function (q) { return q.eq("stage", "registered"); }),
+        fetchFiltered("assets", "objectid,zone,sub_category,defect_type,lat,lng,team", "objectid", function (q) { return q.eq("stage", "registered").not("team", "is", null); }),
         db.from("surveys").select("objectid").eq("status", "in_progress"),
         db.from("teams").select("code,colour")
       ]);
@@ -176,6 +177,7 @@
       if (a.error) throw a.error;
       if (!a.data) { status.className = "msg bad"; status.textContent = "Not found, or not assigned to your team."; A.view.appendChild(backToList()); return; }
       asset = a.data;
+      if (asset.team == null) { status.className = "msg bad"; status.textContent = "Assign a survey team before starting the survey."; A.unassignedAssets?.addLink(A.view); A.view.appendChild(backToList()); return; }
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
       if (s.error) throw s.error;
       survey = s.data;
