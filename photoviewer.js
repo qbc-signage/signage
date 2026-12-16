@@ -106,15 +106,15 @@
     function onKey(e) { if (e.key === "Escape") close(); }
     document.addEventListener("keydown", onKey);
     if (opts.canRemove && opts.onRemove) {
-      bar.appendChild(btn("Remove photo", async function () {
+      bar.appendChild(btn(window.SignageLanguage.t("Remove photo"), async function () {
         if (busy) return;
-        if (!confirm("Remove this photo? You can take a new one after.")) return;
-        busy = true; this.textContent = "Removing...";
+        if (!confirm(window.SignageLanguage.t("Remove this photo? You can take a new one after."))) return;
+        busy = true; this.textContent = window.SignageLanguage.t("Removing...");
         try { await opts.onRemove(); close(); }
-        catch (e) { busy = false; this.textContent = "Remove photo"; alert("Could not remove: " + (e.message || e)); }
+        catch (e) { busy = false; this.textContent = window.SignageLanguage.t("Remove photo"); alert(window.SignageLanguage.t("Could not remove: {1}",(e.message || e))); }
       }, "#b3261e"));
     }
-    bar.appendChild(btn("Close", close, "#5b6b7f"));
+    bar.appendChild(btn(window.SignageLanguage.t("Close"), close, "#5b6b7f"));
     ov.appendChild(bar);
     document.body.appendChild(ov);
     return { close: close };

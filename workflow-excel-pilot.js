@@ -140,10 +140,11 @@
  function show(){
   A.clear();if(A.getMe()?.role!=='head_manager')return;
   const section=h('select'),mode=h('select'), file=h('input',{type:'file',accept:'.xlsx'}), status=h('p',{role:'status',class:'note'}), result=h('div');
-  const objectInput=h('input',{type:'text',autocomplete:'off',placeholder:'Optional for blank template'});
-  const previewBtn=h('button',{text:'Preview workbook',type:'button',disabled:'disabled'}), templateBtn=h('button',{text:'Download template',type:'button'});
+  const objectInput=h('input',{type:'text',autocomplete:'off',placeholder:window.SignageLanguage.t("Optional for blank template")});
+  const previewBtn=h('button',{text:window.SignageLanguage.t("Preview workbook"),type:'button',disabled:'disabled'}), templateBtn=h('button',{text:window.SignageLanguage.t("Download template"),type:'button'});
   const field=(label,input)=>h('label',{class:'fld'},h('span',{text:label}),input);
-  const option=t=>h('option',{text:t,value:t});
+  const T=root.SignageLanguage.t;
+  const option=t=>h('option',{text:T(t),value:t});
   Object.keys(X.map).forEach(s=>section.append(option(s)));
   let serial=0,locked=false;
   function invalidate(){serial++;result.replaceChildren();status.textContent=''; previewBtn.disabled=locked||file.files.length!==1;}
@@ -152,28 +153,28 @@
   section.onchange=updateModes;mode.onchange=()=>{syncMode();invalidate();};file.onchange=invalidate;
   updateModes();
   templateBtn.onclick=async()=>{
-   if(locked)return;lock(true);status.textContent='Preparing template…';
+   if(locked)return;lock(true);status.textContent=window.SignageLanguage.t("Preparing template…");
    try{
     const s=section.value,m=mode.value,id=objectInput.value.trim();let ids;
     if(m==='Update'&&id){const snap=await rpc('export_object_snapshot',{p_objectid:id});ids=X.editableIdentifiers(snap,s);if(!ids.length)throw Error('No eligible records for this object and section.');}
     download('Signage-'+s+'-'+m+'.xlsx',await X.template(deps,s,m,ids),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    status.textContent=id&&m==='Update'?ids.length+' eligible record(s) included. Change only editable columns; keep the IDs.':'Blank template downloaded.';
+    status.textContent=id&&m==='Update'?window.SignageLanguage.t("{1} eligible record(s) included. Change only editable columns; keep the IDs.",(ids.length)):window.SignageLanguage.t("Blank template downloaded.");
    }
    catch(e){status.textContent=e.message;}finally{lock(false);}
   };
   function reportRows(rows){
    result.replaceChildren();const counts={Create:0,Update:0,Unchanged:0,Blocked:0,Derived:0};rows.forEach(r=>counts[r.result]++);
-   result.append(h('h3',{text:'Preview'}),h('p',{text:Object.keys(counts).map(k=>k+': '+counts[k]).join(' · ')}));
+   result.append(h('h3',{text:window.SignageLanguage.t("Preview")}),h('p',{text:Object.keys(counts).map(k=>T(k)+': '+counts[k]).join(' · ')}));
    rows.forEach(r=>{
-    const card=h('div',{class:'card2'},h('b',{text:(r.result==='Derived'?'Generated work description':'Excel row '+r.row+' · '+r.result)+(r.key?.objectid?' · '+r.key.objectid:'')}));
-    if(r.error)card.append(h('p',{class:'bad',text:r.error}));
-    const value=v=>v==null?'Blank':String(v);
+    const card=h('div',{class:'card2'},h('b',{text:(r.result==='Derived'?T('Generated work description'):T('Excel row {1} · {2}',r.row,T(r.result)))+(r.key?.objectid?' · '+r.key.objectid:'')}));
+    if(r.error)card.append(h('p',{class:'bad',text:T(r.error)}));
+    const value=v=>v==null?T('Blank'):String(v);
     for(const k of Object.keys(r.new||{})) card.append(A.row(k.replaceAll('_',' '),r.result==='Create'?value(r.new[k]):value(r.old[k])+' → '+value(r.new[k])));
-    if(r.seed_lines?.length) card.append(h('p',{class:'note',text:r.seed_lines.length+' draft sign line(s) copied from the submitted survey.'}));
+    if(r.seed_lines?.length) card.append(h('p',{class:'note',text:window.SignageLanguage.t("{1} draft sign line(s) copied from the submitted survey.",(r.seed_lines.length))}));
     result.append(card);
    });
    const blocked=rows.filter(r=>r.result==='Blocked');
-   if(blocked.length)result.append(h('button',{type:'button',text:'Download row errors',onclick:async()=>{
+   if(blocked.length)result.append(h('button',{type:'button',text:window.SignageLanguage.t("Download row errors"),onclick:async()=>{
     const wb=new deps.ExcelJS.Workbook(),ws=wb.addWorksheet('Row errors');ws.addRow(['Excel row','Object ID','Problem']);blocked.forEach(r=>ws.addRow([r.row,r.key?.objectid||'',r.error]));
     download('signage-import-errors.xlsx',await wb.xlsx.writeBuffer(),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
    }}));
@@ -181,30 +182,30 @@
   function lock(b){locked=b;templateBtn.disabled=b;section.disabled=b;mode.disabled=b;file.disabled=b;syncMode();previewBtn.disabled=b||file.files.length!==1;}
   previewBtn.onclick=async()=>{
    if(locked||!file.files.length)return;
-   const run=++serial;lock(true);result.replaceChildren();status.textContent='Reading workbook…';
+   const run=++serial;lock(true);result.replaceChildren();status.textContent=window.SignageLanguage.t("Reading workbook…");
    try{
     const data=await X.parse(deps,await file.files[0].arrayBuffer());
     if(data.section!==section.value||data.mode!==mode.value)throw Error('The file does not match the selected section and mode.');
     if(run!==serial)return;
-    if(data.problems.length){reportRows(data.problems.map(r=>({...r,result:'Blocked'})));status.textContent='Fix the workbook errors before previewing the database changes.';return;}
+    if(data.problems.length){reportRows(data.problems.map(r=>({...r,result:'Blocked'})));status.textContent=window.SignageLanguage.t("Fix the workbook errors before previewing the database changes.");return;}
     const p=await rpc('excel_import_preview',{p_payload:data});if(run!==serial)return;
-    reportRows(p.rows);status.textContent=p.batch_id?'Review each change below. Nothing has been saved.':'Nothing can be committed from this preview.';
+    reportRows(p.rows);status.textContent=p.batch_id?window.SignageLanguage.t("Review each change below. Nothing has been saved."):window.SignageLanguage.t("Nothing can be committed from this preview.");
     if(!p.batch_id)return;
-    const confirmInput=h('input',{type:'text',autocomplete:'off'}), apply=h('button',{type:'button',text:'Apply reviewed batch',disabled:'disabled'});
+    const confirmInput=h('input',{type:'text',autocomplete:'off'}), apply=h('button',{type:'button',text:window.SignageLanguage.t("Apply reviewed batch"),disabled:'disabled'});
     const refresh=()=>{apply.disabled=confirmInput.value!=='APPLY';apply.style.opacity=apply.disabled?'0.45':'1';apply.style.cursor=apply.disabled?'not-allowed':'pointer';};
     confirmInput.oninput=refresh;refresh();
     apply.onclick=async()=>{
      if(locked||run!==serial||confirmInput.value!=='APPLY')return;
-     lock(true);apply.disabled=true;confirmInput.disabled=true;status.textContent='Applying reviewed batch…';
-     try{const saved=await rpc('excel_import_commit',{p_batch:p.batch_id,p_confirm:confirmInput.value});++serial;result.replaceChildren();status.textContent='Saved '+saved.rows_written+' row(s).';}
-     catch(e){status.textContent=(e.message||'Import failed.')+' Preview the workbook again before retrying.';}
+     lock(true);apply.disabled=true;confirmInput.disabled=true;status.textContent=window.SignageLanguage.t("Applying reviewed batch…");
+     try{const saved=await rpc('excel_import_commit',{p_batch:p.batch_id,p_confirm:confirmInput.value});++serial;result.replaceChildren();status.textContent=window.SignageLanguage.t("Saved {1} row(s).",(saved.rows_written));}
+     catch(e){status.textContent=window.SignageLanguage.t("{1} Preview the workbook again before retrying.",(e.message||'Import failed.'));}
      finally{lock(false);}
     };
-    result.append(h('div',{class:'card2'},field('Type APPLY to confirm',confirmInput),apply));
-   }catch(e){status.textContent=e.message||'Could not preview workbook.';}
+    result.append(h('div',{class:'card2'},field(window.SignageLanguage.t("Type APPLY to confirm"),confirmInput),apply));
+   }catch(e){status.textContent=T(e.message)||window.SignageLanguage.t("Could not preview workbook.");}
    finally{lock(false);}
   };
-  A.view.append(h('h2',{text:'Workflow Excel import'}),h('p',{text:'Choose a section and mode. Blank cells leave existing values unchanged. Use [CLEAR] only for an optional value you intend to remove. Submission, approvals, assignments and closing stay in the app.'}),h('div',{class:'card2'},field('Section',section),field('Mode',mode),field('Object ID for Update template',objectInput),templateBtn,field('Workbook',file),previewBtn),status,result);
+  A.view.append(h('h2',{text:window.SignageLanguage.t("Workflow Excel import")}),h('p',{text:window.SignageLanguage.t("Choose a section and mode. Blank cells leave existing values unchanged. Use [CLEAR] only for an optional value you intend to remove. Submission, approvals, assignments and closing stay in the app.")}),h('div',{class:'card2'},field(window.SignageLanguage.t("Section"),section),field(window.SignageLanguage.t("Mode"),mode),field(window.SignageLanguage.t("Object ID for Update template"),objectInput),templateBtn,field(window.SignageLanguage.t("Workbook"),file),previewBtn),status,result);
  }
  A.routes.push({hash:'#workflow-import',page:'workflow_import',fn:show});
 })(window);

@@ -1,7 +1,7 @@
 /* Page catalogue: which pages exist, which roles may use them, and per-user page choices. */
 (function (root) {
   "use strict";
-  var A = root.App;
+  var A = root.App,T=root.SignageLanguage.t;
 
   // roles: who may ever use the page. fixed: always on for those roles (cannot be switched off).
   var CATALOG = [
@@ -30,19 +30,20 @@
     { key: "photo_rules", label: "Photo rules (types + minimum)", hash: "#photorules", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "photo_stamp", label: "Photo stamp (time, place, logo)", hash: "#photostamp", roles: ["head_manager"], grey: true, group: "Settings" },
     { key: "work_hours", label: "Working hours", hash: "#hoursettings", roles: ["office", "head_manager"], grey: true, group: "Settings" },
+    { key: "wording", label: "Wording", hash: "#wording", roles: ["head_manager"], fixed: true, grey: true, group: "Settings" },
     { key: "users", label: "Users", hash: "#users", roles: ["office", "head_manager"], fixed: true }
   ];
   // small counters on the home buttons (each returns a text like " (3 to do)" or ""; failures are ignored)
   function head(table, apply) { var q = A.db.from(table).select("*", { count: "exact", head: true }); return Promise.resolve(apply(q)).then(function (r) { return r && !r.error ? r.count : null; }); }
   var COUNTS = {
-    survey: function () { return head("assets", function (q) { return q.eq("stage", "registered").not("team", "is", null); }).then(function (n) { return n ? " (" + n + " to survey)" : ""; }); },
+    survey: function () { return head("assets", function (q) { return q.eq("stage", "registered").not("team", "is", null); }).then(function (n) { return n ? T(" ({1} to survey)",n) : ""; }); },
     awaiting: function () { return head("awaiting_list", function (q) { return q; }).then(function (n) { return n ? " (" + n + ")" : ""; }); },
-    proposals: function () { return head("proposals", function (q) { return q.eq("status", "submitted"); }).then(function (n) { return n ? " (" + n + " to approve)" : ""; }); },
-    factory: function () { return head("proposals", function (q) { return q.eq("stage", "ready_for_factory"); }).then(function (n) { return n ? " (" + n + " ready)" : ""; }); },
-    install: function () { return Promise.all([head("install_jobs", function (q) { return q.in("status", ["not_started", "in_progress"]); }), head("install_jobs", function (q) { return q.eq("status", "in_progress").not("return_reason", "is", null); })]).then(function (v) { return v[0] ? " (" + v[0] + " to do" + (v[1] ? ", " + v[1] + " returned" : "") + ")" : ""; }); },
-    review: function () { return head("install_jobs", function (q) { return q.eq("status", "pending_review"); }).then(function (n) { return n ? " (" + n + " to review)" : ""; }); }
+    proposals: function () { return head("proposals", function (q) { return q.eq("status", "submitted"); }).then(function (n) { return n ? T(" ({1} to approve)",n) : ""; }); },
+    factory: function () { return head("proposals", function (q) { return q.eq("stage", "ready_for_factory"); }).then(function (n) { return n ? T(" ({1} ready)",n) : ""; }); },
+    install: function () { return Promise.all([head("install_jobs", function (q) { return q.in("status", ["not_started", "in_progress"]); }), head("install_jobs", function (q) { return q.eq("status", "in_progress").not("return_reason", "is", null); })]).then(function (v) { return v[0] ? (v[1]?T(" ({1} to do, {2} returned)",v[0],v[1]):T(" ({1} to do)",v[0])) : ""; }); },
+    review: function () { return head("install_jobs", function (q) { return q.eq("status", "pending_review"); }).then(function (n) { return n ? T(" ({1} to review)",n) : ""; }); }
   };
-  function labelOf(p, role) { return typeof p.label === "function" ? p.label(role) : p.label; }
+  function labelOf(p, role) { return root.SignageLanguage.t(typeof p.label === "function" ? p.label(role) : p.label); }
   function isOfficeRole(role) { return role === "office" || role === "head_manager"; }
 
   var Pages = {

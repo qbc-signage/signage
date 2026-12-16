@@ -12,21 +12,21 @@
   async function show() {
     A.clear();
     var msg = h("div", { class: "msg" });
-    A.view.appendChild(h("h2", { text: "Working hours" }));
-    A.view.appendChild(h("p", { class: "note", text: "Installation work inside this window counts for the day the window starts. Example: with 6 PM - 10 AM, work finished at 2 AM on the 10th counts for the 9th. The daily / weekly reports, closing packs and the outside-hours flags all use this. Work outside the window still goes through: the installer sees a warning and Office sees a flag in review." }));
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Working hours") }));
+    A.view.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Installation work inside this window counts for the day the window starts. Example: with 6 PM - 10 AM, work finished at 2 AM on the 10th counts for the 9th. The daily / weekly reports, closing packs and the outside-hours flags all use this. Work outside the window still goes through: the installer sees a warning and Office sees a flag in review.") }));
     var cur = await SL.load(db);
     var start = hourSel(cur.start), end = hourSel(cur.end);
     A.view.appendChild(h("div", { class: "card2" },
-      fld("Work starts at", start),
-      fld("Work ends at (the next day when earlier than the start)", end),
-      A.btn("Save", async function () {
-        if (start.value === end.value) { msg.className = "msg bad"; msg.textContent = "Start and end cannot be the same hour."; return; }
+      fld(window.SignageLanguage.t("Work starts at"), start),
+      fld(window.SignageLanguage.t("Work ends at (the next day when earlier than the start)"), end),
+      A.btn(window.SignageLanguage.t("Save"), async function () {
+        if (start.value === end.value) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Start and end cannot be the same hour."); return; }
         try {
           var hh = await SL.save(db, { start: Number(start.value), end: Number(end.value) });
-          msg.className = "msg ok"; msg.textContent = "Saved. Working hours are now " + SL.windowText(hh) + ".";
+          msg.className = "msg ok"; msg.textContent = window.SignageLanguage.t("Saved. Working hours are now {1}.",(SL.windowText(hh)));
         } catch (e) {
           var m = (e && e.message) || String(e);
-          msg.className = "msg bad"; msg.textContent = /row-level security|permission denied/i.test(m) ? "The database refused the change." : m;
+          msg.className = "msg bad"; msg.textContent = /row-level security|permission denied/i.test(m) ? window.SignageLanguage.t("The database refused the change.") : m;
         }
       })));
     A.view.appendChild(msg); A.view.appendChild(A.backBtn());

@@ -17,8 +17,8 @@
     A.clear();
     var status = h("div", { class: "msg" });
     var hours = await root.SettingsLogic.load(db);   // the working-hours window defines the work day
-    A.view.appendChild(h("h2", { text: "Daily / weekly report (PowerPoint)" }));
-    A.view.appendChild(h("p", { class: "note", text: "Builds the signage progress report as a PowerPoint file, in the same layout as the ZF-091 deck: cover, summary totals, works list, then one slide per job with the before and after photos. Use this on a PC (Chrome or Edge); the file downloads at the end. Photos are read from Google Drive, so each job takes a little while." }));
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Daily / weekly report (PowerPoint)") }));
+    A.view.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Builds the signage progress report as a PowerPoint file, in the same layout as the ZF-091 deck: cover, summary totals, works list, then one slide per job with the before and after photos. Use this on a PC (Chrome or Edge); the file downloads at the end. Photos are read from Google Drive, so each job takes a little while.") }));
 
     // ---- controls
     var today = ReportLogic.qatarToday(hours.start), wk = ReportLogic.weekSunSat(today);
@@ -26,26 +26,26 @@
     var day = h("input", { type: "date", class: "full", value: today });
     var wFrom = h("input", { type: "date", class: "full", value: wk.from }), wTo = h("input", { type: "date", class: "full", value: wk.to });
     var weeklyBox = h("div", { style: "display:none" },
-      h("label", { class: "fld" }, h("span", { text: "From (Sunday)" }), wFrom),
-      h("label", { class: "fld" }, h("span", { text: "To (Saturday)" }), wTo));
-    var dailyBox = h("label", { class: "fld" }, h("span", { text: "Report day" }), day);
+      h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t("From (Sunday)") }), wFrom),
+      h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t("To (Saturday)") }), wTo));
+    var dailyBox = h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t("Report day") }), day);
     function kind() { return rWeekly.checked ? "weekly" : "daily"; }
     function drawBoxes() { dailyBox.style.display = kind() === "daily" ? "" : "none"; weeklyBox.style.display = kind() === "weekly" ? "" : "none"; }
     rDaily.onchange = drawBoxes; rWeekly.onchange = drawBoxes;
     A.view.appendChild(h("div", { class: "card2" },
-      h("label", { style: "display:block;margin-top:6px" }, rDaily, h("span", { text: " Daily report (one day, defaults to today)" })),
-      h("label", { style: "display:block;margin-top:6px" }, rWeekly, h("span", { text: " Weekly report (Sunday to Saturday, or pick any dates)" }))));
+      h("label", { style: "display:block;margin-top:6px" }, rDaily, h("span", { text: window.SignageLanguage.t(" Daily report (one day, defaults to today)") })),
+      h("label", { style: "display:block;margin-top:6px" }, rWeekly, h("span", { text: window.SignageLanguage.t(" Weekly report (Sunday to Saturday, or pick any dates)") }))));
     A.view.appendChild(dailyBox); A.view.appendChild(weeklyBox);
     drawBoxes();
 
     var out = h("div", { class: "msg" }), progress = h("div", { class: "note" }), cancelBtn = null, cancelled = false, running = false;
-    var go = A.btn("Build the PowerPoint report", async function () {
+    var go = A.btn(window.SignageLanguage.t("Build the PowerPoint report"), async function () {
       if (running) return;
       var k = kind(), from = k === "daily" ? day.value : wFrom.value, to = k === "daily" ? day.value : wTo.value;
-      if (!from || !to) { out.className = "msg bad"; out.textContent = "Pick the date(s) first."; return; }
-      if (to < from) { out.className = "msg bad"; out.textContent = "The end date is before the start date."; return; }
-      running = true; cancelled = false; out.className = "msg"; out.replaceChildren(); progress.textContent = "Loading the jobs...";
-      if (cancelBtn) cancelBtn.remove(); cancelBtn = A.btn("Cancel", function () { cancelled = true; progress.textContent = "Cancelling..."; }, "grey"); A.view.insertBefore(cancelBtn, progress);
+      if (!from || !to) { out.className = "msg bad"; out.textContent = window.SignageLanguage.t("Pick the date(s) first."); return; }
+      if (to < from) { out.className = "msg bad"; out.textContent = window.SignageLanguage.t("The end date is before the start date."); return; }
+      running = true; cancelled = false; out.className = "msg"; out.replaceChildren(); progress.textContent = window.SignageLanguage.t("Loading the jobs...");
+      if (cancelBtn) cancelBtn.remove(); cancelBtn = A.btn(window.SignageLanguage.t("Cancel"), function () { cancelled = true; progress.textContent = window.SignageLanguage.t("Cancelling..."); }, "grey"); A.view.insertBefore(cancelBtn, progress);
       try {
         // all jobs the installer ever finished (the report and the to-date totals both come from these)
         var jobs = [], off = 0;
@@ -77,7 +77,7 @@
         var sel = ReportLogic.selectJobs(jobs, from, to);
         if (!sel.length) {
           progress.textContent = "";
-          out.className = "msg bad"; out.textContent = "No work has an installer completion date in this period, so there is nothing to report."; running = false; cancelBtn.remove(); cancelBtn = null; return;
+          out.className = "msg bad"; out.textContent = window.SignageLanguage.t("No work has an installer completion date in this period, so there is nothing to report."); running = false; cancelBtn.remove(); cancelBtn = null; return;
         }
         // photos only for the jobs in the report
         var photosByJob = {};
@@ -99,10 +99,10 @@
         await pool(wanted.map(function (id) { return function () {
           if (cancelled) return Promise.resolve();
           return Photos.dataUrl(db, id).then(function (u) { imageData[id] = u; }, function () { fails++; });
-        }; }), 3, function (d, n) { progress.textContent = "Reading the photos from Drive: " + d + " of " + n + "..."; });
+        }; }), 3, function (d, n) { progress.textContent = window.SignageLanguage.t("Reading the photos from Drive: {1} of {2}...",(d),(n)); });
         if (cancelled) throw new Error("Cancelled.");
 
-        progress.textContent = "Building the PowerPoint file...";
+        progress.textContent = window.SignageLanguage.t("Building the PowerPoint file...");
         var pptx = ReportLogic.buildPptx(root.PptxGenJS, model, imageData);
         var name = ReportLogic.fileName(model, from, to);
         var data = await pptx.write({ outputType: "arraybuffer" });
@@ -111,10 +111,9 @@
         setTimeout(function () { URL.revokeObjectURL(a2.href); a2.remove(); }, 10000);
         progress.textContent = "";
         out.className = "msg ok";
-        out.textContent = "Done: " + name + " (" + model.jobs.length + " job(s), " + (3 + Math.max(1, Math.ceil(model.jobs.length / 14)) + model.jobs.length) + " slides). Check your downloads."
-          + (fails ? " " + fails + " photo(s) could not be read from Drive; their boxes are marked in the file." : "");
+        out.textContent = window.SignageLanguage.t("Done: {1} ({2} job(s), {3} slides). Check your downloads.{4}",(name),(model.jobs.length),(3 + Math.max(1, Math.ceil(model.jobs.length / 14)) + model.jobs.length),(fails ? " " + fails + " photo(s) could not be read from Drive; their boxes are marked in the file." : ""));
       } catch (e) {
-        progress.textContent = ""; out.className = "msg bad"; out.textContent = (e && e.message === "Cancelled.") ? "Cancelled. Nothing was downloaded." : "Error: " + (e.message || e);
+        progress.textContent = ""; out.className = "msg bad"; out.textContent = (e && e.message === "Cancelled.") ? window.SignageLanguage.t("Cancelled. Nothing was downloaded.") : window.SignageLanguage.t("Error: {1}",(e.message || e));
       }
       running = false; if (cancelBtn) { cancelBtn.remove(); cancelBtn = null; }
     });

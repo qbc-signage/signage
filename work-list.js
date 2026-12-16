@@ -1,12 +1,12 @@
 /* Shared work-list layout. Each page still owns filtering, selection, and actions. */
 (function (A) {
   "use strict";
-  var h = A.h;
+  var h = A.h,T=window.SignageLanguage.t;
   function control(text, el, css) {
-    return h("label", { class: css || "wl-field" }, h("span", { text: text }), el);
+    return h("label", { class: css || "wl-field" }, h("span", { text: T(text) }), el);
   }
   A.workList = function (o) {
-    var panel = h("section", { class: "wl", "aria-label": "Find work" });
+    var panel = h("section", { class: "wl", "aria-label": window.SignageLanguage.t("Find work") });
     var bar = h("div", { class: "wl-bar" });
     var fields = h("div", { class: "wl-fields" });
     fields.appendChild(control(o.searchLabel || "Search", o.search, "wl-field wl-search"));
@@ -20,10 +20,10 @@
     bar.appendChild(meta); panel.appendChild(bar);
     var drawer, body, start, opened, draw, latest;
     if (o.map) {
-      var title = h("span", { class: "wl-map-title", text: o.mapLabel || "Map" });
+      var title = h("span", { class: "wl-map-title", text: T(o.mapLabel || "Map") });
       drawer = h("details", { class: "wl-map" }, h("summary", null, title,
-        h("span", { class: "wl-map-hint wl-closed", text: "Show map" }),
-        h("span", { class: "wl-map-hint wl-open", text: "Hide map" })));
+        h("span", { class: "wl-map-hint wl-closed", text: window.SignageLanguage.t("Show map") }),
+        h("span", { class: "wl-map-hint wl-open", text: window.SignageLanguage.t("Hide map") })));
       body = h("div", { class: "wl-map-body" }); drawer.appendChild(body); panel.appendChild(drawer);
       start = function () {
         if (!drawer.open || !drawer.isConnected) return;
@@ -38,8 +38,8 @@
     if (start) start();
     return {
       count: function (n, total, singular, plural) {
-        var label = (total === 1 ? singular : plural);
-        var text = n === total ? total + " " + label : n + " of " + total + " " + label;
+        var label = T(total === 1 ? singular : plural);
+        var text = n === total ? T("{1} {2}",total,label) : T("{1} of {2} {3}",n,total,label);
         if (caption.textContent !== text) caption.textContent = text;
       },
       map: function (rows) { latest = rows; if (drawer && drawer.open && draw) draw(rows); },

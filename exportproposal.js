@@ -92,44 +92,44 @@
 
     var notes = [], counts = {};
     items.forEach(function (it) { counts[it.status] = (counts[it.status] || 0) + 1; });
-    notes.push(items.length + " row(s): " + Object.keys(counts).map(function (k) { return counts[k] + " " + k; }).join(", ") + ".");
+    notes.push(window.SignageLanguage.t("{1} row(s): {2}.",(items.length),(Object.keys(counts).map(function (k) { return counts[k] + " " + k; }).join(", "))));
     var noCm = items.filter(function (it) { return !it.cm_no; }).length, noImg = items.filter(function (it) { return !it.image; }).length;
     var noWork = items.filter(function (it) { return !it.proposed_work; }).length;
-    if (noCm) notes.push(noCm + " row(s) have no CM #.");
-    if (noWork) notes.push(noWork + " row(s) have no proposed work.");
-    if (noImg) notes.push(noImg + " row(s) have no defect photo.");
+    if (noCm) notes.push(window.SignageLanguage.t("{1} row(s) have no CM #.",(noCm)));
+    if (noWork) notes.push(window.SignageLanguage.t("{1} row(s) have no proposed work.",(noWork)));
+    if (noImg) notes.push(window.SignageLanguage.t("{1} row(s) have no defect photo.",(noImg)));
     return { items: items, notes: notes };
   }
 
   A.exportCard = function (allRows) {
     var zones = distinct(allRows, "zone");
     var zSel = h("select"), bSel = h("select"), msg = h("div", { class: "msg" }), out = h("div");
-    zSel.appendChild(h("option", { value: "", text: "Zone" })); zones.forEach(function (z) { zSel.appendChild(h("option", { value: z, text: z })); });
+    zSel.appendChild(h("option", { value: "", text: window.SignageLanguage.t("Zone") })); zones.forEach(function (z) { zSel.appendChild(h("option", { value: z, text: z })); });
     function fillBatches() {
-      bSel.replaceChildren(); bSel.appendChild(h("option", { value: "", text: "Batch" }));
+      bSel.replaceChildren(); bSel.appendChild(h("option", { value: "", text: window.SignageLanguage.t("Batch") }));
       distinct(allRows.filter(function (r) { return r.zone === zSel.value; }), "batch").forEach(function (b) { bSel.appendChild(h("option", { value: b, text: b })); });
     }
     zSel.onchange = fillBatches; fillBatches();
-    var btn = A.btn("Download Excel (one file for this zone and batch)", async function () {
+    var btn = A.btn(window.SignageLanguage.t("Download Excel (one file for this zone and batch)"), async function () {
       out.replaceChildren();
-      if (!zSel.value || !bSel.value) { msg.className = "msg bad"; msg.textContent = "Choose a zone and a batch."; return; }
+      if (!zSel.value || !bSel.value) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Choose a zone and a batch."); return; }
       btn.disabled = true; msg.className = "msg";
       try {
         var data = await collect(zSel.value, bSel.value, function (t) { msg.textContent = t; });
         if (!data.items.length) { msg.className = "msg bad"; msg.textContent = data.notes[0]; btn.disabled = false; return; }
-        msg.textContent = "Building the Excel file...";
+        msg.textContent = window.SignageLanguage.t("Building the Excel file...");
         var wb = await ExportLogic.buildWorkbook(ExcelJS, data.items, bSel.value);
         var buf = await wb.xlsx.writeBuffer();
         var blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
         var fname = ExportLogic.safeFileName(zSel.value, bSel.value);
         var a = h("a", { href: URL.createObjectURL(blob), download: fname }); document.body.appendChild(a); a.click(); a.remove();
-        msg.className = "msg ok"; msg.textContent = "Downloaded " + fname + " (" + Math.round(buf.byteLength / 1024) + " KB).";
+        msg.className = "msg ok"; msg.textContent = window.SignageLanguage.t("Downloaded {1} ({2} KB).",(fname),(Math.round(buf.byteLength / 1024)));
         data.notes.forEach(function (n) { out.appendChild(h("p", { class: /no /.test(n) ? "bad" : "note", text: n })); });
-      } catch (e) { msg.className = "msg bad"; msg.textContent = "Error: " + (e.message || e); }
+      } catch (e) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); }
       btn.disabled = false;
     });
-    return h("div", { class: "card2" }, h("b", { text: "Download proposal Excel" }),
-      h("p", { class: "note", text: "One file per zone and batch, one row per OBJECTID, named \"Proposal Zone [zone] Batch [batch].xlsx\". The last column (PWA Eng. Comments) stays empty for the engineer. Sending it to the engineer is done by you." }),
+    return h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Download proposal Excel") }),
+      h("p", { class: "note", text: window.SignageLanguage.t("One file per zone and batch, one row per OBJECTID, named \"Proposal Zone [zone] Batch [batch].xlsx\". The last column (PWA Eng. Comments) stays empty for the engineer. Sending it to the engineer is done by you.") }),
       zSel, bSel, btn, msg, out);
   };
 })(window);

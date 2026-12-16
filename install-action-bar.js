@@ -1,12 +1,19 @@
 /* Installation team (phone): own jobs, job page with required photos, offline drafts, submit when everything is recorded. */
 (function (root) {
   "use strict";
-  var A = root.App, h = A.h, db = A.db;
+  var A = root.App, h = A.h, db = A.db, T=root.SignageLanguage.t;
   var lastFix = null;
   var syncing = {};
   var listeners = [];
 
   // ---------- small helpers ----------
+  function displayDraftError(v) {
+    if(!v)return v;
+    var raw=String(v);
+    if(raw.indexOf('Submit failed: ')===0)return T('Submit failed: {1}',raw.slice(15));
+    if(raw.indexOf('Not saved: ')===0)return T('Not saved: {1}',T(raw.slice(11)));
+    return T(raw);
+  }
   function qatarDay(v) { return v ? String(v).slice(0, 10) : ""; }
   function isNetErr(e) { return e instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false) || /failed to fetch|network|load failed|timed out|timeout/i.test(String((e && e.message) || e)); }
   function dist(a, b) { var R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r; var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
@@ -107,12 +114,12 @@
       if (r.per === "job") {
         if (r.owner_type === "scrap" && !((r.category === "scrap_sign" && form.job.scrap_sign) || (r.category === "scrap_post" && form.job.scrap_post) || (r.category === "scrap_foundation" && form.job.scrap_foundation))) return;
         var need = r.owner_type === "scrap" ? r.min_count * scrapQty(form.job, r.category) : r.min_count;   // each removed unit needs its own photo
-        if (have(r.category, 0) < need) missing("Photos: " + r.label + " " + have(r.category, 0) + " of " + need + ".", "photo|"+r.category+"|0");
+        if (have(r.category, 0) < need) missing(T("Photos: {1} {2} of {3}.",T(r.label),have(r.category,0),need), "photo|"+r.category+"|0");
       } else {
         detail.signs.forEach(function (s) {
           var it = effective(detail, form, s.slot_no);
           var needed = (r.part === "sign" && it.sign_qty > 0) || (r.part === "post" && it.post_qty > 0) || (r.part === "foundation" && it.foundation_qty > 0) || !r.part;
-          if (needed && have(r.category, s.slot_no) < r.min_count) missing("Sign " + s.slot_no + " photo: " + r.label + " " + have(r.category, s.slot_no) + " of " + r.min_count + ".", "photo|"+r.category+"|"+s.slot_no);
+          if (needed && have(r.category, s.slot_no) < r.min_count) missing(T("Sign {1} photo: {2} {3} of {4}.",s.slot_no,T(r.label),have(r.category,s.slot_no),r.min_count), "photo|"+r.category+"|"+s.slot_no);
         });
       }
     });
@@ -178,30 +185,30 @@
   async function showList() {
     A.clear();
     var me = A.getMe();
-    var status = h("div", { class: "msg", text: "Loading..." });
-    A.view.appendChild(h("h2", { text: "My jobs" })); A.view.appendChild(status);
+    var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("My jobs") })); A.view.appendChild(status);
     var data;
-    try { data = await loadJobs(); } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(A.backBtn()); return; }
-    status.className = data.offline ? "msg bad" : "msg"; status.textContent = data.offline ? "Offline: showing the jobs saved on this phone." : "";
+    try { data = await loadJobs(); } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(A.backBtn()); return; }
+    status.className = data.offline ? "msg bad" : "msg"; status.textContent = data.offline ? window.SignageLanguage.t("Offline: showing the jobs saved on this phone.") : "";
     var drafts = {};
     for (var j of data.jobs) { var d = await getDraft(j.id); if (d) drafts[j.id] = d; }
     var waiting = Object.keys(drafts).filter(function (k) { return drafts[k].dirty || drafts[k].submitRequested; }).length;
-    var search = h("input", { type: "search", placeholder: "Search CM or OBJECTID", class: "full" });
+    var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search CM or OBJECTID"), class: "full" });
     var list = h("div"), fix = lastFix;
     if (waiting) {
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: waiting + " job(s) waiting to sync" }), h("p", { class: "note", text: "Your entries are saved on this phone. They are sent when there is signal." }),
-        A.btn("Sync now", function () { syncAll().then(showList); }, "small")));
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("{1} job(s) waiting to sync",(waiting)) }), h("p", { class: "note", text: window.SignageLanguage.t("Your entries are saved on this phone. They are sent when there is signal.") }),
+        A.btn(window.SignageLanguage.t("Sync now"), function () { syncAll().then(showList); }, "small")));
     }
     function row(j) {
       var a = data.assets[j.objectid] || {}, dr = drafts[j.id];
       var d2 = fix && a.lat != null ? dist(fix, { lat: a.lat, lng: a.lng }) : null;
-      var item = h("div", { class: "pick" }, h("div", { style: "flex:1" }, h("b", { text: "CM " + j.cm_no }),
-        j.status === "in_progress" && !j.return_reason ? h("span", { class: "badge", text: "in progress" }) : null,
-        j.return_reason && j.status === "in_progress" ? h("span", { class: "badge", style: "background:#fecaca", text: "returned" }) : null,
-        dr && (dr.dirty || dr.submitRequested) ? h("span", { class: "badge", style: "background:#fde68a", text: dr.submitRequested ? "submit waiting" : "not synced" }) : null,
-        h("div", { class: "note", text: "OBJECTID " + j.objectid + " | " + [a.zone, a.sub_category].filter(Boolean).join(" - ") + (d2 != null ? " | " + fmtDist(d2) + " away" : "") }),
-        j.return_reason && j.status === "in_progress" ? h("div", { class: "bad", text: "Returned: " + j.return_reason }) : null,
-        dr && dr.lastError ? h("div", { class: "bad", text: dr.lastError }) : null));
+      var item = h("div", { class: "pick" }, h("div", { style: "flex:1" }, h("b", { text: window.SignageLanguage.t("CM {1}",(j.cm_no)) }),
+        j.status === "in_progress" && !j.return_reason ? h("span", { class: "badge", text: window.SignageLanguage.t("in progress") }) : null,
+        j.return_reason && j.status === "in_progress" ? h("span", { class: "badge", style: "background:#fecaca", text: window.SignageLanguage.t("returned") }) : null,
+        dr && (dr.dirty || dr.submitRequested) ? h("span", { class: "badge", style: "background:#fde68a", text: dr.submitRequested ? window.SignageLanguage.t("submit waiting") : window.SignageLanguage.t("not synced") }) : null,
+        h("div", { class: "note", text: window.SignageLanguage.t("OBJECTID {1} | {2}{3}",(j.objectid),([a.zone, a.sub_category].filter(Boolean).join(" - ")),(d2 != null ? " | " + fmtDist(d2) + " away" : "")) }),
+        j.return_reason && j.status === "in_progress" ? h("div", { class: "bad", text: window.SignageLanguage.t("Returned: {1}",(j.return_reason)) }) : null,
+        dr && dr.lastError ? h("div", { class: "bad", text: displayDraftError(dr.lastError) }) : null));
       item.onclick = function () { location.hash = "#install/" + j.id; };
       return item;
     }
@@ -212,16 +219,16 @@
       var todo = vis.filter(function (j) { return j.status === "not_started" || j.status === "in_progress"; });
       var sub = vis.filter(function (j) { return j.status === "pending_review"; });
       list.replaceChildren();
-      list.appendChild(h("h3", { text: "To do (" + todo.length + ")" }));
+      list.appendChild(h("h3", { text: window.SignageLanguage.t("To do ({1})",(todo.length)) }));
       todo.forEach(function (j) { list.appendChild(row(j)); });
-      if (!todo.length) list.appendChild(h("p", { class: "note", text: "Nothing to do." }));
-      list.appendChild(h("h3", { text: "Submitted, waiting for Office (" + sub.length + ")" }));
+      if (!todo.length) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Nothing to do.") }));
+      list.appendChild(h("h3", { text: window.SignageLanguage.t("Submitted, waiting for Office ({1})",(sub.length)) }));
       sub.forEach(function (j) { var r = row(j); r.onclick = null; r.style.cursor = "default"; list.appendChild(r); });
     }
     if (!status.isConnected) return;
-    var installerUi=A.workList({search:search,list:list,desktopMap:false,mapLabel:"My jobs map",
-      trailing:A.btn("Find my location",async function(){fix=await getPosition();render();},"small grey"),
-      map:function(parent){return attachWorkMap(parent,"Assigned job locations",false);}});
+    var installerUi=A.workList({search:search,list:list,desktopMap:false,mapLabel:window.SignageLanguage.t("My jobs map"),
+      trailing:A.btn(window.SignageLanguage.t("Find my location"),async function(){fix=await getPosition();render();},"small grey"),
+      map:function(parent){return attachWorkMap(parent,window.SignageLanguage.t("Assigned job locations"),false);}});
     search.oninput = render; render();
     A.view.appendChild(A.backBtn());
     getPosition().then(function (f) { if (f) { fix = f; render(); } });
@@ -230,62 +237,62 @@
   // Head Manager entry list: existing active jobs only. It does not assign, create, submit or complete work.
   async function showManagerList() {
     A.clear(); if (A.getMe()?.role !== "head_manager") return;
-    A.view.appendChild(h("h2", {text:"Installation list"}));
-    A.view.appendChild(h("p", {class:"note",text:"Enter quantities, notes and photos for existing jobs, then submit for review when ready."}));
-    var msg=h("p",{class:"msg",role:"status",text:"Loading…"});A.view.appendChild(msg);
-    if(navigator.onLine===false){msg.textContent="Connect to load the installation list.";A.view.appendChild(A.backBtn());return;}
+    A.view.appendChild(h("h2", {text:window.SignageLanguage.t("Installation list")}));
+    A.view.appendChild(h("p", {class:"note",text:window.SignageLanguage.t("Enter quantities, notes and photos for existing jobs, then submit for review when ready.")}));
+    var msg=h("p",{class:"msg",role:"status",text:window.SignageLanguage.t("Loading…")});A.view.appendChild(msg);
+    if(navigator.onLine===false){msg.textContent=window.SignageLanguage.t("Connect to load the installation list.");A.view.appendChild(A.backBtn());return;}
     var jobs=[],page=0,r;
     try {
       do{r=await db.from("install_jobs").select("id,cm_no,objectid,team,status,return_reason").in("status",["not_started","in_progress"]).order("cm_no").order("id").range(page*100,(page+1)*100-1);if(r.error)throw r.error;jobs=jobs.concat(r.data);page++;}while(r.data.length===100);
-    }catch(e){msg.textContent="Installation list could not load. Try again when connected.";A.view.appendChild(A.backBtn());return;}
+    }catch(e){msg.textContent=window.SignageLanguage.t("Installation list could not load. Try again when connected.");A.view.appendChild(A.backBtn());return;}
     if(location.hash!=="#installation-entry")return;
     var assets=null;try{assets=await assetsForJobs(jobs);}catch(e){}
     if(!msg.isConnected||location.hash!=="#installation-entry")return;
     msg.textContent="";
-    function filter(label,values){var el=h("select",{"aria-label":label});values.forEach(function(x){el.appendChild(h("option",{value:x[0],text:x[1]}));});return el;}
+    function filter(label,values){var el=h("select",{"aria-label":label});values.forEach(function(x){el.appendChild(h("option",{value:x[0],text:label==="Job status"?window.SignageLanguage.status(x[1]):x[0]===""?window.SignageLanguage.t(x[1]):x[1]}));});return el;}
     function label(j){return j.status==="not_started"?"Not started":j.return_reason?"Returned":"In progress";}
     var managerUi;
-    var search=h("input",{type:"search",placeholder:"Search CM or OBJECTID","aria-label":"Search CM or OBJECTID",class:"full"}),team=filter("Installation team",[["","All teams"]].concat([...new Set(jobs.map(j=>j.team).filter(Boolean))].sort().map(t=>[t,t]))),state=filter("Job status",[["","All statuses"],["Not started","Not started"],["In progress","In progress"],["Returned","Returned"]]), list=h("div");
+    var search=h("input",{type:"search",placeholder:window.SignageLanguage.t("Search CM or OBJECTID"),"aria-label":window.SignageLanguage.t("Search CM or OBJECTID"),class:"full"}),team=filter("Installation team",[["","All teams"]].concat([...new Set(jobs.map(j=>j.team).filter(Boolean))].sort().map(t=>[t,t]))),state=filter("Job status",[["","All statuses"],["Not started","Not started"],["In progress","In progress"],["Returned","Returned"]]), list=h("div");
     function render(){var q=search.value.trim().toLowerCase(), visible=jobs.filter(j=>(!q||(j.cm_no+" "+j.objectid).toLowerCase().includes(q))&&(!team.value||team.value===j.team)&&(!state.value||state.value===label(j)));list.replaceChildren();managerUi.count(visible.length,jobs.length,"job","jobs");
       if(assets)managerUi.map(visible.map(j=>({title:j.cm_no,stage:label(j),asset:assets[j.objectid],href:"#installation-entry/"+j.id})));
-      if(!visible.length)list.appendChild(h("p",{class:"note",text:"No jobs match these filters."}));
-      visible.forEach(function(j){var b=A.btn(j.cm_no,function(){location.hash="#installation-entry/"+j.id;},"grey");b.classList.add("wl-job");b.appendChild(h("span",{style:"display:block;font-size:14px",text:"Object "+j.objectid+" · "+(j.team||"No team")+" · "+label(j)}));list.appendChild(b);});}
-    managerUi=A.workList({search:search,filters:[["Installation team",team],["Job status",state]],list:list,mapLabel:"Installation map",map:function(parent){
-      if(assets) return attachWorkMap(parent,"Installation job locations",false);
-      parent.appendChild(h("p",{class:"note",text:"Map locations could not load. You can still use the job list."}));
+      if(!visible.length)list.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("No jobs match these filters.")}));
+      visible.forEach(function(j){var b=A.btn(j.cm_no,function(){location.hash="#installation-entry/"+j.id;},"grey");b.classList.add("wl-job");b.appendChild(h("span",{style:"display:block;font-size:14px",text:window.SignageLanguage.t("Object {1} · {2} · {3}",(j.objectid),(j.team||"No team"),(window.SignageLanguage.status(label(j))))}));list.appendChild(b);});}
+    managerUi=A.workList({search:search,filters:[["Installation team",team],["Job status",state]],list:list,mapLabel:window.SignageLanguage.t("Installation map"),map:function(parent){
+      if(assets) return attachWorkMap(parent,window.SignageLanguage.t("Installation job locations"),false);
+      parent.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("Map locations could not load. You can still use the job list.")}));
     }});
     search.oninput=team.onchange=state.onchange=render; A.view.appendChild(A.backBtn()); render();
   }
   function streetViewLink(lat,lng,compact) {
     if(!validPoint({lat:lat,lng:lng}))return null;
     var pano=new URL("https://www.google.com/maps/@");pano.searchParams.set("api","1");pano.searchParams.set("map_action","pano");pano.searchParams.set("viewpoint",Number(lat)+","+Number(lng));
-    return h("a",{href:pano.href,target:"_blank",rel:"noopener noreferrer",class:"work-street-view",style:"display:inline-flex;min-height:44px;box-sizing:border-box;align-items:center;padding:8px 14px;border-radius:8px;background:#125bbd;color:white;text-decoration:none;font-weight:600"+(compact?";margin-top:6px":""),text:"Open Street View"});
+    return h("a",{href:pano.href,target:"_blank",rel:"noopener noreferrer",class:"work-street-view",style:"display:inline-flex;min-height:44px;box-sizing:border-box;align-items:center;padding:8px 14px;border-radius:8px;background:#125bbd;color:white;text-decoration:none;font-weight:600"+(compact?";margin-top:6px":""),text:window.SignageLanguage.t("Open Street View")});
   }
   function appendManagerLocation(asset, objectId, title, parent) {
     title=title||"Installation location";
-    var panel=h("section",{class:"card2","aria-label":title});
-    panel.appendChild(h("h3",{text:title,style:"margin:0 0 6px"}));
+    var panel=h("section",{class:"card2","aria-label":T(title)});
+    panel.appendChild(h("h3",{text:T(title),style:"margin:0 0 6px"}));
     (parent||A.view).appendChild(panel);
     var lat=asset.lat,lng=asset.lng;
     if(lat==null||lng==null||lat===""||lng===""||!Number.isFinite(Number(lat))||!Number.isFinite(Number(lng))||Math.abs(lat)>85.05||Math.abs(lng)>180){
-      panel.appendChild(h("p",{class:"note",text:"No usable map coordinates are saved for this object. Street View is unavailable."}));return;
+      panel.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("No usable map coordinates are saved for this object. Street View is unavailable.")}));return;
     }
     lat=Number(lat);lng=Number(lng);
-    if(title!=="Installation location")panel.appendChild(h("a",{href:"https://www.google.com/maps?q="+lat+","+lng,target:"_blank",rel:"noopener noreferrer",text:"Open in Maps"}));
+    if(title!=="Installation location")panel.appendChild(h("a",{href:"https://www.google.com/maps?q="+lat+","+lng,target:"_blank",rel:"noopener noreferrer",text:window.SignageLanguage.t("Open in Maps")}));
     panel.appendChild(h("div",{style:"margin-top:10px"},streetViewLink(lat,lng)));
-    panel.appendChild(h("p",{class:"note",text:"Google opens the nearest available Street View imagery. Coverage varies by location."}));
-    var point=h("p",{class:"note",text:"Registered object location. Individual signs do not have separate map pins."});
+    panel.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("Google opens the nearest available Street View imagery. Coverage varies by location.")}));
+    var point=h("p",{class:"note",text:window.SignageLanguage.t("Registered object location. Individual signs do not have separate map pins.")});
     panel.appendChild(point);
-    if(!root.L){panel.appendChild(h("p",{class:"note",text:"The embedded map is unavailable. Use the external map link to open the location."}));return;}
-    var frame=h("div",{class:"map",role:"region","aria-label":"Map of object "+objectId,style:"height:clamp(220px,34vh,310px);background:#edf1f5"});
+    if(!root.L){panel.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("The embedded map is unavailable. Use the external map link to open the location.")}));return;}
+    var frame=h("div",{class:"map",role:"region","aria-label":window.SignageLanguage.t("Map of object {1}",(objectId)),style:"height:clamp(220px,34vh,310px);background:#edf1f5"});
     panel.appendChild(frame);
     var notice=h("p",{class:"note",role:"status"});notice.hidden=true;panel.appendChild(notice);
-    function unavailable(){notice.textContent="Some map tiles could not load. Use the external map link to open the location.";notice.hidden=false;}
+    function unavailable(){notice.textContent=window.SignageLanguage.t("Some map tiles could not load. Use the external map link to open the location.");notice.hidden=false;}
     var map;
     try{
       map=root.L.map(frame,{scrollWheelZoom:false}).setView([lat,lng],16);
       root.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"}).on("tileerror",unavailable).addTo(map);
-      root.L.marker([lat,lng],{title:"Object "+objectId,alt:"Registered location of object "+objectId,icon:root.L.divIcon({className:"installation-map-marker",html:'<span style="display:block;width:18px;height:18px;background:#125bbd;border:3px solid white;box-sizing:border-box;border-radius:50%;box-shadow:0 0 0 2px #125bbd"></span>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(map).bindPopup(h("span",{text:"Object "+objectId+" · Registered location"}));
+      root.L.marker([lat,lng],{title:window.SignageLanguage.t("Object {1}",(objectId)),alt:"Registered location of object "+objectId,icon:root.L.divIcon({className:"installation-map-marker",html:'<span style="display:block;width:18px;height:18px;background:#125bbd;border:3px solid white;box-sizing:border-box;border-radius:50%;box-shadow:0 0 0 2px #125bbd"></span>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(map).bindPopup(h("span",{text:window.SignageLanguage.t("Object {1} · Registered location",(objectId))}));
       var observer=new MutationObserver(function(){if(!frame.isConnected){observer.disconnect();map.remove();}});
       observer.observe(A.view,{childList:true,subtree:!!parent});
     }catch(e){if(map)map.remove();frame.remove();unavailable();}
@@ -306,22 +313,22 @@
   function attachWorkMap(parent, title, large) {
     var box=h("section",{class:"card2","aria-label":title,style:"margin-bottom:12px"}),summary=h("p",{class:"note",role:"status"});
     box.appendChild(h("h3",{text:title,style:"margin:0"}));box.appendChild(summary);parent.appendChild(box);
-    var frame=h("div",{class:"map",role:"region","aria-label":title+" interactive map",style:"height:"+(large?"clamp(300px,55vh,600px)":"clamp(220px,34vh,310px)")+";background:#edf1f5"});
+    var frame=h("div",{class:"map",role:"region","aria-label":window.SignageLanguage.t("{1} interactive map",(title)),style:"height:"+(large?"clamp(300px,55vh,600px)":"clamp(220px,34vh,310px)")+";background:#edf1f5"});
     var warning=h("p",{class:"note",role:"status"});warning.hidden=true;box.appendChild(frame);box.appendChild(warning);
     function warn(text){warning.textContent=text;warning.hidden=false;}
     var L=root.L,map,layer,tiles;
     if(L)try{
       map=L.map(frame,{scrollWheelZoom:false});
       tiles=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"&copy; OpenStreetMap contributors"});
-      var failed=false;tiles.on("loading",()=>{warning.hidden=true;failed=false;}).on("tileerror",()=>{failed=true;}).on("load",()=>{if(failed)warn("Some map tiles could not load. Work is still available in the list.");});
+      var failed=false;tiles.on("loading",()=>{warning.hidden=true;failed=false;}).on("tileerror",()=>{failed=true;}).on("load",()=>{if(failed)warn(window.SignageLanguage.t("Some map tiles could not load. Work is still available in the list."));});
       layer=L.layerGroup().addTo(map);
       var observer=new MutationObserver(function(){if(!frame.isConnected){observer.disconnect();map.remove();}});observer.observe(A.view,{childList:true});
     }catch(e){if(map)map.remove();map=null;}
-    if(!map){warn("The embedded map is unavailable. Work is still available in the list.");frame.hidden=true;}
+    if(!map){warn(window.SignageLanguage.t("The embedded map is unavailable. Work is still available in the list."));frame.hidden=true;}
     return function draw(rows,reset){
       var groups=new Map(),missing=0;
       rows.forEach(function(w){if(!validPoint(w.asset)){missing++;return;}var lat=Number(w.asset.lat),lng=Number(w.asset.lng),key=lat+","+lng;if(!groups.has(key))groups.set(key,{lat:lat,lng:lng,rows:[]});groups.get(key).rows.push(w);});
-      summary.textContent=(rows.length-missing)+" of "+rows.length+" mapped · "+missing+" without coordinates";
+      summary.textContent=window.SignageLanguage.t("{1} of {2} mapped · {3} without coordinates",(rows.length-missing),(rows.length),(missing));
       if(!map)return;
       if(!frame.isConnected)return;layer.clearLayers();map.closePopup();frame.hidden=!groups.size;if(!groups.size){if(map.hasLayer(tiles))map.removeLayer(tiles);warning.hidden=true;return;}
       map.invalidateSize();var points=[];
@@ -330,7 +337,7 @@
         pop.appendChild(streetViewLink(p.lat,p.lng,true));
         var ink=p.rows.length>1?"#374663":p.rows[0].color||"#125bbd";
         var icon=L.divIcon({className:"work-map-pin",html:'<span style="display:grid;place-items:center;width:24px;height:24px;color:white;font-weight:bold;background:'+ink+';border:2px solid white;box-sizing:border-box;border-radius:50%;box-shadow:0 0 0 1px '+ink+'">'+(p.rows.length>1?p.rows.length:"")+'</span>',iconSize:[24,24],iconAnchor:[12,12]});
-        L.marker([p.lat,p.lng],{icon:icon,title:p.rows.length===1?p.rows[0].title:p.rows.length+" work records at this location"}).addTo(layer).bindPopup(pop);points.push([p.lat,p.lng]);
+        L.marker([p.lat,p.lng],{icon:icon,title:p.rows.length===1?p.rows[0].title:window.SignageLanguage.t("{1} work records at this location",(p.rows.length))}).addTo(layer).bindPopup(pop);points.push([p.lat,p.lng]);
       });
       if(reset!==false)map.fitBounds(points,{padding:[24,24],maxZoom:16,animate:false});
       if(!map.hasLayer(tiles))tiles.addTo(map);
@@ -338,16 +345,16 @@
   }
   async function showWorkOverview() {
     A.clear();if(A.getMe()?.role!=="head_manager")return;
-    A.view.appendChild(h("h2",{text:"All work map"}));A.view.appendChild(h("p",{class:"note",text:"One map for Survey, Proposals, Factory, Installation, Review and completed work. Pins use registered object locations."}));
-    var msg=h("p",{class:"msg",role:"status",text:"Loading work…"});A.view.appendChild(msg);
-    if(navigator.onLine===false){msg.textContent="Connect to load the work map.";A.view.appendChild(A.backBtn());return;}
+    A.view.appendChild(h("h2",{text:window.SignageLanguage.t("All work map")}));A.view.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("One map for Survey, Proposals, Factory, Installation, Review and completed work. Pins use registered object locations.")}));
+    var msg=h("p",{class:"msg",role:"status",text:window.SignageLanguage.t("Loading work…")});A.view.appendChild(msg);
+    if(navigator.onLine===false){msg.textContent=window.SignageLanguage.t("Connect to load the work map.");A.view.appendChild(A.backBtn());return;}
     var results;
     try {results=await Promise.all([pageWork("assets","objectid,lat,lng,stage,zone,team","objectid"),pageWork("proposals","id,objectid,cm_no,stage,zone","id"),pageWork("install_jobs","id,cm_no,objectid,team,status,return_reason","id")]);}
-    catch(e){if(!msg.isConnected)return;msg.textContent="Work could not load. Try again when connected.";A.view.appendChild(A.backBtn());return;}
+    catch(e){if(!msg.isConnected)return;msg.textContent=window.SignageLanguage.t("Work could not load. Try again when connected.");A.view.appendChild(A.backBtn());return;}
     if(!msg.isConnected||location.hash!=="#work-map")return;
     var [assets,props,jobs]=results,assetBy=new Map(assets.map(a=>[a.objectid,a])),jobBy=new Map(jobs.map(j=>[j.cm_no,j])),propObjs=new Set(props.map(p=>p.objectid)),propCms=new Set(props.map(p=>p.cm_no).filter(Boolean));
     var laneNames={registered:["Survey","#survey","#125bbd"],awaiting_proposal:["Proposals","#awaiting","#7642a9"],awaiting_approval:["Proposals","#proposals","#7642a9"],ready_for_factory:["Factory","#factory","#a45608"],factory_cm:["Factory","#factory","#a45608"],ready_for_installation:["Installation","#installation-entry","#00786c"],pending_review:["Review","#review","#ae3526"],complete:["Complete","#review","#435365"]};
-    function work(objectid,cm,stage,team,href,state){var a=assetBy.get(objectid),lane=laneNames[stage]||["Other",null,"#515c6b"];return {title:cm||"Object "+objectid,objectid,asset:a,team:team||a?.team||"",lane:lane[0],stage:state?lane[0]+" · "+state:lane[0],color:lane[2],href:href||lane[1]};}
+    function work(objectid,cm,stage,team,href,state){var a=assetBy.get(objectid),lane=laneNames[stage]||["Other",null,"#515c6b"];return {title:cm||window.SignageLanguage.t("Object {1}",(objectid)),objectid,asset:a,team:team||a?.team||"",lane:lane[0],stage:state?lane[0]+" · "+state:lane[0],color:lane[2],href:href||lane[1]};}
     function stageOf(j){return j.status==="pending_review"?"pending_review":j.status==="complete"?"complete":"ready_for_installation";}
     function jobWork(j){var stage=stageOf(j),active=stage==="ready_for_installation";return work(j.objectid,j.cm_no,stage,j.team,active?"#installation-entry/"+j.id:"#review/"+encodeURIComponent(j.cm_no),active?(j.status==="not_started"?"Not started":j.return_reason?"Returned":"In progress"):null);}
     var jobObjs=new Set(jobs.map(j=>j.objectid));
@@ -356,15 +363,15 @@
     jobs.filter(j=>!propCms.has(j.cm_no)).forEach(j=>works.push(jobWork(j)));
     var shell=A.view.closest(".card"),oldMax=shell&&shell.style.maxWidth;
     if(shell){shell.style.maxWidth="1200px";var watch=new MutationObserver(()=>{if(!msg.isConnected||location.hash!=="#work-map"){watch.disconnect();shell.style.maxWidth=oldMax;}});watch.observe(A.view,{childList:true});}
-    var search=h("input",{type:"search",placeholder:"Search CM or OBJECTID","aria-label":"Search work by CM or OBJECTID",class:"full"});
-    var lane=h("select",{"aria-label":"Workflow stage",style:"min-height:44px;font:inherit;margin:8px 0;max-width:100%"},h("option",{value:"",text:"All stages"}));
+    var search=h("input",{type:"search",placeholder:window.SignageLanguage.t("Search CM or OBJECTID"),"aria-label":window.SignageLanguage.t("Search work by CM or OBJECTID"),class:"full"});
+    var lane=h("select",{"aria-label":window.SignageLanguage.t("Workflow stage"),style:"min-height:44px;font:inherit;margin:8px 0;max-width:100%"},h("option",{value:"",text:window.SignageLanguage.t("All stages")}));
     [...new Set(works.map(w=>w.lane))].sort().forEach(w=>lane.appendChild(h("option",{value:w,text:w})));
-    A.view.appendChild(search);A.view.appendChild(lane);var draw=attachWorkMap(A.view,"Work locations",true),list=h("div");A.view.appendChild(list);A.view.appendChild(A.backBtn());
-    var key=h("p",{class:"note","aria-label":"Map legend",style:"display:flex;gap:8px 14px;flex-wrap:wrap"});
+    A.view.appendChild(search);A.view.appendChild(lane);var draw=attachWorkMap(A.view,window.SignageLanguage.t("Work locations"),true),list=h("div");A.view.appendChild(list);A.view.appendChild(A.backBtn());
+    var key=h("p",{class:"note","aria-label":window.SignageLanguage.t("Map legend"),style:"display:flex;gap:8px 14px;flex-wrap:wrap"});
     Object.values(laneNames).filter((x,i,a)=>a.findIndex(y=>y[0]===x[0])===i).forEach(x=>key.appendChild(h("span",null,h("span",{"aria-hidden":"true",style:"color:"+x[2],text:"● "}),h("span",{text:x[0]}))));
     A.view.insertBefore(key,A.view.querySelector("section"));
-    function render(){var q=search.value.trim().toLowerCase(),rows=works.filter(w=>(!lane.value||w.lane===lane.value)&&(!q||(w.title+" "+w.objectid).toLowerCase().includes(q)));msg.textContent=rows.length+" work records";draw(rows);list.replaceChildren();var shown=0;
-      function more(){var end=Math.min(rows.length,shown+50);for(;shown<end;shown++){var w=rows[shown],caption=w.title+" · "+w.stage+(!validPoint(w.asset)?" · No coordinates":"");list.appendChild(h("p",{class:"pick"},w.href?h("a",{href:w.href,text:caption}):h("span",{text:caption})));}if(shown<rows.length){var b=A.btn("Show 50 more",function(){b.remove();more();},"grey");list.appendChild(b);}}more();}
+    function render(){var q=search.value.trim().toLowerCase(),rows=works.filter(w=>(!lane.value||w.lane===lane.value)&&(!q||(w.title+" "+w.objectid).toLowerCase().includes(q)));msg.textContent=window.SignageLanguage.t("{1} work records",(rows.length));draw(rows);list.replaceChildren();var shown=0;
+      function more(){var end=Math.min(rows.length,shown+50);for(;shown<end;shown++){var w=rows[shown],caption=w.title+" · "+w.stage+(!validPoint(w.asset)?" · No coordinates":"");list.appendChild(h("p",{class:"pick"},w.href?h("a",{href:w.href,text:caption}):h("span",{text:caption})));}if(shown<rows.length){var b=A.btn(window.SignageLanguage.t("Show 50 more"),function(){b.remove();more();},"grey");list.appendChild(b);}}more();}
     search.oninput=lane.onchange=render;render();
   }
   A.workMaps={
@@ -373,13 +380,13 @@
     recordList:function(parent,title,all,identify){
       var draw=attachWorkMap(parent,title,false),latest=[],assets=null;
       function update(){if(assets)draw(latest.map(w=>Object.assign(identify(w),{asset:assets[w.objectid]})));}
-      assetsForJobs(all).then(function(byId){assets=byId;update();},function(){var box=parent.querySelector('section:last-of-type');if(box&&box.getAttribute("aria-label")===title){box.replaceChildren(h("h3",{text:title}),h("p",{class:"note",text:"Map locations could not load. Work is still available in the list."}));}});
+      assetsForJobs(all).then(function(byId){assets=byId;update();},function(){var box=parent.querySelector('section:last-of-type');if(box&&box.getAttribute("aria-label")===title){box.replaceChildren(h("h3",{text:title}),h("p",{class:"note",text:window.SignageLanguage.t("Map locations could not load. Work is still available in the list.")}));}});
       return function(rows){latest=rows;update();};
     },
     detail:appendManagerLocation,
     lookupDetail:function(objectid, title, parent){
       var wrap=h("div");(parent||A.view).appendChild(wrap);
-      db.from("assets").select("lat,lng").eq("objectid",objectid).maybeSingle().then(function(r){if(!wrap.isConnected)return;if(r.error){wrap.appendChild(h("p",{class:"note",text:"The registered location could not load. Try reopening this record."}));return;}appendManagerLocation(r.data||{},objectid,title,wrap);},function(){if(wrap.isConnected)wrap.appendChild(h("p",{class:"note",text:"The registered location could not load. Try reopening this record."}));});
+      db.from("assets").select("lat,lng").eq("objectid",objectid).maybeSingle().then(function(r){if(!wrap.isConnected)return;if(r.error){wrap.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("The registered location could not load. Try reopening this record.")}));return;}appendManagerLocation(r.data||{},objectid,title,wrap);},function(){if(wrap.isConnected)wrap.appendChild(h("p",{class:"note",text:window.SignageLanguage.t("The registered location could not load. Try reopening this record.")}));});
     }
   };
 
@@ -394,13 +401,13 @@
     var me = A.getMe(), isOfficeUser = A.isOffice();
     if (fromManager && me?.role !== "head_manager") return;
     var hours = await root.SettingsLogic.load(db);   // working-hours window (warn-only outside it)
-    var status = h("div", { class: "msg", text: "Loading..." });
+    var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
     A.view.appendChild(status);
     var detail;
-    try { detail = await loadDetail(jobId); } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backBtn()); return; }
-    if(fromManager && (detail.offline || navigator.onLine===false || !["not_started","in_progress"].includes(detail.job.status))){status.textContent=detail.offline||navigator.onLine===false?"Connect to open this installation job.":"This job has left the entry list. Open Review installations to see submitted work.";A.view.appendChild(A.btn("Back to Installation list",function(){location.hash="#installation-entry";},"grey"));return;}
+    try { detail = await loadDetail(jobId); } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(backBtn()); return; }
+    if(fromManager && (detail.offline || navigator.onLine===false || !["not_started","in_progress"].includes(detail.job.status))){status.textContent=detail.offline||navigator.onLine===false?window.SignageLanguage.t("Connect to open this installation job."):window.SignageLanguage.t("This job has left the entry list. Open Review installations to see submitted work.");A.view.appendChild(A.btn(window.SignageLanguage.t("Back to Installation list"),function(){location.hash="#installation-entry";},"grey"));return;}
     var job = detail.job, locked = !isOfficeUser && !(job.status === "not_started" || job.status === "in_progress");
-    status.className = "msg"; status.textContent = detail.offline ? "Offline: the job is shown from this phone. Everything you enter is saved here and sent later." : "";
+    status.className = "msg"; status.textContent = detail.offline ? window.SignageLanguage.t("Offline: the job is shown from this phone. Everything you enter is saved here and sent later.") : "";
 
     // ---- form state (from the draft if there is one, else from the database)
     var draft = await getDraft(jobId);
@@ -419,21 +426,21 @@
 
     var d0 = draft || { dirty: false, submitRequested: false, lastError: null };
     function persist(extra) {var body=structuredClone({job:form.job,items:form.items}),editId=PhotoQueue.uuid();return notePersist(Store.kvChange(draftKey(jobId),function(latest){return Object.assign(latest||{submitRequested:false,lastError:null},body,{dirty:true,editId:editId,managerEntry:fromManager,managerExpectedAt:fromManager?(latest?.managerExpectedAt||detail.job.updated_at):null},extra||{});}));}
-    function changed() {if(locked)return;clearTimeout(saveTimer);persist().then(function(){savedLine.textContent="Saved on this phone";},function(){savedLine.textContent="Not saved on this phone";});savedLine.className="note";saveTimer=setTimeout(function(){if(!localSaveFailed && navigator.onLine!==false)syncJob(jobId);},500);}
+    function changed() {if(locked)return;clearTimeout(saveTimer);persist().then(function(){savedLine.textContent=window.SignageLanguage.t("Saved on this phone");},function(){savedLine.textContent=window.SignageLanguage.t("Not saved on this phone");});savedLine.className="note";saveTimer=setTimeout(function(){if(!localSaveFailed && navigator.onLine!==false)syncJob(jobId);},500);}
 
 
-    A.view.appendChild(h("h2", { text: "CM " + job.cm_no }));
-    if (job.return_reason && job.status === "in_progress") A.view.appendChild(h("div", { class: "card2" }, h("b", { class: "bad", text: "Returned by Office" }), h("p", { text: job.return_reason })));
-    if (locked) A.view.appendChild(h("p", { class: "bad", text: "This job was submitted. Office has it now." }));
-    if (d0.lastError) A.view.appendChild(h("p", { class: "bad", text: d0.lastError }));
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("CM {1}",(job.cm_no)) }));
+    if (job.return_reason && job.status === "in_progress") A.view.appendChild(h("div", { class: "card2" }, h("b", { class: "bad", text: window.SignageLanguage.t("Returned by Office") }), h("p", { text: job.return_reason })));
+    if (locked) A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("This job was submitted. Office has it now.") }));
+    if (d0.lastError) A.view.appendChild(h("p", { class: "bad", text: displayDraftError(d0.lastError) }));
     var a = detail.asset || {};
-    A.view.appendChild(h("div", { class: "card2" }, A.row("OBJECTID", job.objectid), A.row("Zone", a.zone || "-"), A.row("Proposed work", detail.proposal.proposed_work || "-"),
-      a.lat != null ? h("div", { class: "row" }, h("span", { text: "Location" }), h("a", { href: "https://www.google.com/maps?q=" + a.lat + "," + a.lng, target: "_blank", rel: "noopener", text: "Open in Maps" })) : null));
+    A.view.appendChild(h("div", { class: "card2" }, A.row(window.SignageLanguage.t("OBJECTID"), job.objectid), A.row(window.SignageLanguage.t("Zone"), a.zone || "-"), A.row(window.SignageLanguage.t("Proposed work"), detail.proposal.proposed_work || "-"),
+      a.lat != null ? h("div", { class: "row" }, h("span", { text: window.SignageLanguage.t("Location") }), h("a", { href: "https://www.google.com/maps?q=" + a.lat + "," + a.lng, target: "_blank", rel: "noopener", text: window.SignageLanguage.t("Open in Maps") })) : null));
     if (fromManager) appendManagerLocation(a, job.objectid);
-    else {var jobMap=h("details",{class:"card2"},h("summary",{text:"Installation map"}));A.view.appendChild(jobMap);jobMap.ontoggle=function(){if(jobMap.open&&jobMap.children.length===1)appendManagerLocation(a,job.objectid,"Job location",jobMap);};}
-    var savedLine = h("div", { class: "note", text: d0.dirty ? "Waiting to sync" : "" });
+    else {var jobMap=h("details",{class:"card2"},h("summary",{text:window.SignageLanguage.t("Installation map")}));A.view.appendChild(jobMap);jobMap.ontoggle=function(){if(jobMap.open&&jobMap.children.length===1)appendManagerLocation(a,job.objectid,window.SignageLanguage.t("Job location"),jobMap);};}
+    var savedLine = h("div", { class: "note", text: d0.dirty ? window.SignageLanguage.t("Waiting to sync") : "" });
 
-    function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
+    function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t(label) }), input); }
     function numInput(slot, key, label, ph) {
       var it = form.items[slot] = form.items[slot] || {}, i = h("input", { type: "number", min: "0", inputmode: "numeric" }); i.value = it[key] == null ? "" : it[key]; if (ph) i.placeholder = ph; if (locked) i.disabled = true;
       i.oninput = function () { var n = int(i.value); it[key] = Number.isNaN(n) ? null : n; changed(); refresh(); }; fieldTargets["field|"+slot+"|"+key]=i; return fld(label, i);
@@ -492,10 +499,10 @@
           var qid = await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
           var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push({ u: u, qid: qid }); drawQueued();
           refresh();
-        } catch (e) { msg.className = "msg bad"; msg.textContent = "Photo failed: " + (e.message || e); }
+        } catch (e) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Photo failed: {1}",(e.message || e)); }
       };
       photoUi[k] = { text: text, min: min, drawSaved: drawSaved };
-      var cam = h("button", { text: "Take photo: " + rule.label + (min > 1 ? " (min " + min + ")" : ""), class: "small", onclick: function () { file.click(); } });
+      var cam = h("button", { text: window.SignageLanguage.t("Take photo: {1}{2}",(rule.label),(min > 1 ? " (min " + min + ")" : "")), class: "small", onclick: function () { file.click(); } });
       fieldTargets["photo|"+k]=cam;
       if (locked && !isOfficeUser) cam.disabled = true;
       return h("div", null, cam, file, text, thumbs, savedWrap);
@@ -505,58 +512,58 @@
     async function refresh() {
       var stamp=++viewTick, view=await Promise.all([pendingFor(jobId),getDraft(jobId)]);if(stamp!==viewTick)return;
       pend=view[0]; var current=view[1];
-      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = (counts[k] || 0) + " saved" + (w ? ", " + w + " waiting to upload" : "") + " (need " + ui.min + ")"; if (ui.drawSaved) ui.drawSaved(); });
-      queueNote.textContent = pend.total ? pend.total + " photo(s) waiting to upload. They upload by themselves when there is signal." : "";
+      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); });
+      queueNote.textContent = pend.total ? window.SignageLanguage.t("{1} photo(s) waiting to upload. They upload by themselves when there is signal.",(pend.total)) : "";
       var targets=[], miss = problems(detail, form, counts, pend, targets);
       if(actionBar){
         var offline=navigator.onLine===false, queued=current&&current.submitRequested;
-        actionStatus.textContent=localSaveFailed?"Draft not saved on this phone":localWritePending?"Saving draft on this phone…":current?.lastError?"Needs attention":current?.dirty?(offline?"Saved on this phone":"Draft waiting to sync"):current?"Draft saved to server":offline?"Showing the copy on this phone":"No unsaved edits";
-        actionDetail.textContent=localSaveFailed?"Try Save draft again before leaving this job.":current?.lastError|| (queued?(pend.total?"Review request queued. Waiting for photos to upload.":"Review request queued. Not submitted yet."):miss.length?miss[0]:pend.total?"Photos are waiting to upload.":"All required items are recorded.");
-        actionNext.textContent=miss.length?"Review "+miss.length+" missing item"+(miss.length===1?"":"s"):queued?"Review request queued":offline||pend.total?"Queue for review":"Submit for review";
+        actionStatus.textContent=localSaveFailed?window.SignageLanguage.t("Draft not saved on this phone"):localWritePending?window.SignageLanguage.t("Saving draft on this phone…"):current?.lastError?window.SignageLanguage.t("Needs attention"):current?.dirty?(offline?window.SignageLanguage.t("Saved on this phone"):window.SignageLanguage.t("Draft waiting to sync")):current?window.SignageLanguage.t("Draft saved to server"):offline?window.SignageLanguage.t("Showing the copy on this phone"):window.SignageLanguage.t("No unsaved edits");
+        actionDetail.textContent=localSaveFailed?window.SignageLanguage.t("Try Save draft again before leaving this job."):displayDraftError(current?.lastError)|| (queued?(pend.total?window.SignageLanguage.t("Review request queued. Waiting for photos to upload."):window.SignageLanguage.t("Review request queued. Not submitted yet.")):miss.length?miss[0]:pend.total?window.SignageLanguage.t("Photos are waiting to upload."):window.SignageLanguage.t("All required items are recorded."));
+        actionNext.textContent=miss.length?window.SignageLanguage.t("Review {1} missing item{2}",(miss.length),(miss.length===1?"":"s")):queued?window.SignageLanguage.t("Review request queued"):offline||pend.total?window.SignageLanguage.t("Queue for review"):window.SignageLanguage.t("Submit for review");
         actionNext.disabled=!!queued&&!miss.length || localSaveFailed || localWritePending;
         actionNext.onclick=miss.length?function(){ var target=fieldTargets[targets[0]];if(!target || !target.isConnected)target=checklist;target.scrollIntoView({block:"center"});target.focus({preventScroll:true});}:function(){submitButton.click();};
       }
       checklist.replaceChildren();
-      if (!locked) { checklist.appendChild(h("b", { text: miss.length ? "Still missing (" + miss.length + ")" : "Everything is recorded" })); miss.slice(0, 40).forEach(function (m) { checklist.appendChild(h("div", { class: "note bad", text: m })); }); if (miss.length > 40) checklist.appendChild(h("div", { class: "note", text: "... and " + (miss.length - 40) + " more." })); if (!miss.length) checklist.className = "card2 ok"; else checklist.className = "card2"; }
+      if (!locked) { checklist.appendChild(h("b", { text: miss.length ? window.SignageLanguage.t("Still missing ({1})",(miss.length)) : window.SignageLanguage.t("Everything is recorded") })); miss.slice(0, 40).forEach(function (m) { checklist.appendChild(h("div", { class: "note bad", text: m })); }); if (miss.length > 40) checklist.appendChild(h("div", { class: "note", text: window.SignageLanguage.t("... and {1} more.",(miss.length - 40)) })); if (!miss.length) checklist.className = "card2 ok"; else checklist.className = "card2"; }
     }
     var queueNote = h("div", { class: "note" }), checklist = h("div", { class: "card2", tabindex:"-1" }), msg = h("div", { class: "msg" });
     var rulesBy = {}; detail.rules.forEach(function (r) { rulesBy[r.category] = r; });
 
     // ---- before / during (whole job)
-    A.view.appendChild(h("h3", { text: "1. Before and during" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("1. Before and during") }));
     var jc = h("div", { class: "card2" });
     ["before", "during"].forEach(function (c) { if (rulesBy[c]) jc.appendChild(photoControl(rulesBy[c], 0)); });
     A.view.appendChild(jc);
 
     // ---- each sign slot
-    A.view.appendChild(h("h3", { text: "2. Signs, posts, foundations" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("2. Signs, posts, foundations") }));
     detail.signs.forEach(function (s) {
       var sg = detail.catalogue[s.sign_id] || {}, fi = detail.factory.filter(function (x) { return x.slot_no === s.slot_no; });
       var fSign = fi.filter(function (x) { return x.kind === "sign"; })[0], fPost = fi.filter(function (x) { return x.kind === "post"; })[0], fFnd = fi.filter(function (x) { return x.kind === "foundation"; })[0];
       var ex = expected(detail, s.slot_no), plan = h("div", { class: "note" });
-      plan.appendChild(h("div", { text: "Proposal: sign " + s.qty + ". Factory: post " + ex.post + ", foundation " + ex.foundation + "." }));
-      if (fSign) plan.appendChild(h("div", { text: "Factory sign: " + [fSign.face_ref, fSign.shape, fSign.material, fSign.type, fSign.size_mm ? fSign.size_mm + " mm" : null].filter(Boolean).join(", ") }));
-      if (fPost) plan.appendChild(h("div", { text: "Factory post: " + [fPost.post_type, fPost.mounting_height_mm != null ? "mounting " + fPost.mounting_height_mm + " mm" : null, fPost.height_mm != null ? "height " + fPost.height_mm + " mm" : null].filter(Boolean).join(", ") }));
-      if (fFnd) plan.appendChild(h("div", { text: "Factory foundation: " + [fFnd.fnd_l_mm, fFnd.fnd_w_mm, fFnd.fnd_h_mm].map(function (v) { return v == null ? "-" : v; }).join(" x ") + " mm" }));
-      var card = h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56), h("div", null, h("b", { text: "Sign " + s.slot_no + ": " + (sg.code || "?") }), h("div", { text: sg.name || "" }))), plan);
-      card.appendChild(numInput(s.slot_no, "sign_qty", "Installed sign qty", "of " + s.qty));
-      card.appendChild(textInput(s.slot_no, "sign_size_mm", "Sign size (mm)")); card.appendChild(textInput(s.slot_no, "sign_thickness_mm", "Sign thickness (mm)"));
+      plan.appendChild(h("div", { text: window.SignageLanguage.t("Proposal: sign {1}. Factory: post {2}, foundation {3}.",(s.qty),(ex.post),(ex.foundation)) }));
+      if (fSign) plan.appendChild(h("div", { text: window.SignageLanguage.t("Factory sign: {1}",([fSign.face_ref, fSign.shape, fSign.material, fSign.type, fSign.size_mm ? fSign.size_mm + " mm" : null].filter(Boolean).join(", "))) }));
+      if (fPost) plan.appendChild(h("div", { text: window.SignageLanguage.t("Factory post: {1}",([fPost.post_type, fPost.mounting_height_mm != null ? "mounting " + fPost.mounting_height_mm + " mm" : null, fPost.height_mm != null ? "height " + fPost.height_mm + " mm" : null].filter(Boolean).join(", "))) }));
+      if (fFnd) plan.appendChild(h("div", { text: window.SignageLanguage.t("Factory foundation: {1} mm",([fFnd.fnd_l_mm, fFnd.fnd_w_mm, fFnd.fnd_h_mm].map(function (v) { return v == null ? "-" : v; }).join(" x "))) }));
+      var card = h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56), h("div", null, h("b", { text: window.SignageLanguage.t("Sign {1}: {2}",(s.slot_no),(sg.code || "?")) }), h("div", { text: sg.name || "" }))), plan);
+      card.appendChild(numInput(s.slot_no, "sign_qty", window.SignageLanguage.t("Installed sign qty"), "of " + s.qty));
+      card.appendChild(textInput(s.slot_no, "sign_size_mm", window.SignageLanguage.t("Sign size (mm)"))); card.appendChild(textInput(s.slot_no, "sign_thickness_mm", window.SignageLanguage.t("Sign thickness (mm)")));
       detail.rules.filter(function (r) { return r.per === "sign" && r.part === "sign"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       if (ex.post > 0) {
-        card.appendChild(h("b", { text: "Post" })); card.appendChild(numInput(s.slot_no, "post_qty", "Installed post qty", "of " + ex.post));
-        card.appendChild(numInput(s.slot_no, "post_height_mm", "Post height (mm)")); card.appendChild(numInput(s.slot_no, "post_mounting_height_mm", "Mounting height (mm)")); card.appendChild(textInput(s.slot_no, "post_thickness_mm", "Post thickness (mm)"));
+        card.appendChild(h("b", { text: window.SignageLanguage.t("Post") })); card.appendChild(numInput(s.slot_no, "post_qty", window.SignageLanguage.t("Installed post qty"), "of " + ex.post));
+        card.appendChild(numInput(s.slot_no, "post_height_mm", window.SignageLanguage.t("Post height (mm)"))); card.appendChild(numInput(s.slot_no, "post_mounting_height_mm", window.SignageLanguage.t("Mounting height (mm)"))); card.appendChild(textInput(s.slot_no, "post_thickness_mm", window.SignageLanguage.t("Post thickness (mm)")));
         detail.rules.filter(function (r) { return r.per === "sign" && r.part === "post"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       }
       if (ex.foundation > 0) {
-        card.appendChild(h("b", { text: "Foundation" })); card.appendChild(numInput(s.slot_no, "foundation_qty", "Installed foundation qty", "of " + ex.foundation));
-        card.appendChild(numInput(s.slot_no, "fnd_l_mm", "Length L (mm)")); card.appendChild(numInput(s.slot_no, "fnd_w_mm", "Width W (mm)")); card.appendChild(numInput(s.slot_no, "fnd_h_mm", "Height H (mm)"));
+        card.appendChild(h("b", { text: window.SignageLanguage.t("Foundation") })); card.appendChild(numInput(s.slot_no, "foundation_qty", window.SignageLanguage.t("Installed foundation qty"), "of " + ex.foundation));
+        card.appendChild(numInput(s.slot_no, "fnd_l_mm", window.SignageLanguage.t("Length L (mm)"))); card.appendChild(numInput(s.slot_no, "fnd_w_mm", window.SignageLanguage.t("Width W (mm)"))); card.appendChild(numInput(s.slot_no, "fnd_h_mm", window.SignageLanguage.t("Height H (mm)")));
         detail.rules.filter(function (r) { return r.per === "sign" && r.part === "foundation"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       }
       A.view.appendChild(card);
     });
 
     // ---- scrap (only what was removed)
-    A.view.appendChild(h("h3", { text: "3. Removed (scrap)" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("3. Removed (scrap)") }));
     var first = detail.signs.length ? detail.signs[0].slot_no : 1, sc = h("div", { class: "card2" });
     [["scrap_sign", "scrap_sign_size", "Sign removed"], ["scrap_post", "scrap_post_size", "Post removed"], ["scrap_foundation", "scrap_foundation_size", "Foundation removed"]].forEach(function (x) {
       var cb = h("input", { type: "checkbox" }); cb.checked = !!form.job[x[0]]; if (locked) cb.disabled = true;
@@ -567,30 +574,30 @@
           if (form.job[x[0] + "_qty"] == null) form.job[x[0] + "_qty"] = 1;
           var qi = h("input", { type: "number", min: "1", max: "99", inputmode: "numeric" }); qi.value = form.job[x[0] + "_qty"]; if (locked) qi.disabled = true;
           qi.oninput = function () { var n = parseInt(qi.value, 10); form.job[x[0] + "_qty"] = Number.isNaN(n) ? null : n; changed(); draw(); };
-          inner.appendChild(fld("How many removed?", qi));
-          inner.appendChild(textInput(first, x[1], "Scrap size (mm)"));
+          inner.appendChild(fld(window.SignageLanguage.t("How many removed?"), qi));
+          inner.appendChild(textInput(first, x[1], window.SignageLanguage.t("Scrap size (mm)")));
           if (rulesBy[x[0]]) inner.appendChild(photoControl(rulesBy[x[0]], 0, rulesBy[x[0]].min_count * scrapQty(form.job, x[0])));
         }
         refresh();
       }
       cb.onchange = function () { form.job[x[0]] = cb.checked; changed(); draw(); };
-      sc.appendChild(h("label", { style: "display:block;margin-top:8px" }, cb, h("span", { text: " " + x[2] }))); sc.appendChild(inner); draw();
+      sc.appendChild(h("label", { style: "display:block;margin-top:8px" }, cb, h("span", { text: " " + T(x[2]) }))); sc.appendChild(inner); draw();
     });
     A.view.appendChild(sc);
     var notes = h("textarea", { rows: "2", class: "full" }); notes.value = form.job.notes || ""; if (locked) notes.disabled = true;
     notes.oninput = function () { form.job.notes = notes.value; changed(); };
-    A.view.appendChild(fld("Notes", notes));
+    A.view.appendChild(fld(window.SignageLanguage.t("Notes"), notes));
     A.view.appendChild(checklist); A.view.appendChild(queueNote); A.view.appendChild(savedLine);
 
     if (!locked) {
-      var saveButton=A.btn(fromManager?"Save entry":isOfficeUser?"Save (in progress)":"Save draft", async function () { clearTimeout(saveTimer); d0.dirty = true; try {await persist();}catch(e){return;} msg.className = "msg"; msg.textContent = navigator.onLine === false ? "Saved on this phone. It is sent when there is signal." : "Saving..."; await syncJob(jobId); var dd = await getDraft(jobId); msg.className = dd && dd.lastError ? "msg bad" : "msg ok"; msg.textContent = dd && dd.lastError ? dd.lastError : (navigator.onLine === false ? "Saved on this phone. It is sent when there is signal." : dd && dd.dirty ? "Draft waiting to sync." : "Saved."); }, "grey");
+      var saveButton=A.btn(fromManager?window.SignageLanguage.t("Save entry"):isOfficeUser?window.SignageLanguage.t("Save (in progress)"):window.SignageLanguage.t("Save draft"), async function () { clearTimeout(saveTimer); d0.dirty = true; try {await persist();}catch(e){return;} msg.className = "msg"; msg.textContent = navigator.onLine === false ? window.SignageLanguage.t("Saved on this phone. It is sent when there is signal.") : window.SignageLanguage.t("Saving..."); await syncJob(jobId); var dd = await getDraft(jobId); msg.className = dd && dd.lastError ? "msg bad" : "msg ok"; msg.textContent = dd && dd.lastError ? displayDraftError(dd.lastError) : (navigator.onLine === false ? window.SignageLanguage.t("Saved on this phone. It is sent when there is signal.") : dd && dd.dirty ? window.SignageLanguage.t("Draft waiting to sync.") : window.SignageLanguage.t("Saved.")); }, "grey");
       if(isOfficeUser)A.view.appendChild(saveButton);
       if(fromManager){
         var managerBusy=false;
-        var managerSubmit=A.btn("Submit for review",async function(){
+        var managerSubmit=A.btn(window.SignageLanguage.t("Submit for review"),async function(){
           if(managerBusy||A.getMe()?.role!=="head_manager"||!managerSubmit.isConnected)return;
           function tell(text,bad){msg.className=bad?"msg bad":"msg ok";msg.textContent=text;}
-          if(navigator.onLine===false){tell("Connect to submit. Your review request has not been queued.",true);return;}
+          if(navigator.onLine===false){tell(window.SignageLanguage.t("Connect to submit. Your review request has not been queued."),true);return;}
           managerBusy=true;managerSubmit.disabled=true;saveButton.disabled=true;
           var restore=Array.from(A.view.querySelectorAll("input:not(:disabled),textarea:not(:disabled),select:not(:disabled),button:not(:disabled)")).map(el=>{el.disabled=true;return el;});
           try {
@@ -599,59 +606,59 @@
             if(savedPhotos.error)throw savedPhotos.error;
             var confirmedCounts={};savedPhotos.data.forEach(function(p){var k=p.category+"|"+(p.sign_no||0);confirmedCounts[k]=(confirmedCounts[k]||0)+1;});
             var outstanding=await pendingFor(jobId), missing=problems(detail,form,confirmedCounts,{});
-            if(outstanding.total){tell("Wait for "+outstanding.total+" photo(s) to upload before submitting. Nothing has been submitted.",true);return;}
-            if(missing.length){tell("Not ready. "+missing.slice(0,6).join(" "),true);return;}
-            if(!managerSubmit.isConnected||!confirm("Submit "+job.cm_no+" to Review installations as Head Manager? This doesn't approve or close the job."))return;
-            if(navigator.onLine===false){tell("Connection lost. Nothing has been submitted.",true);return;}
-            tell("Saving and submitting for review…",false);
+            if(outstanding.total){tell(window.SignageLanguage.t("Wait for {1} photo(s) to upload before submitting. Nothing has been submitted.",(outstanding.total)),true);return;}
+            if(missing.length){tell(window.SignageLanguage.t("Not ready. {1}",(missing.slice(0,6).join(" "))),true);return;}
+            if(!managerSubmit.isConnected||!confirm(window.SignageLanguage.t("Submit {1} to Review installations as Head Manager? This doesn't approve or close the job.",(job.cm_no))))return;
+            if(navigator.onLine===false){tell(window.SignageLanguage.t("Connection lost. Nothing has been submitted."),true);return;}
+            tell(window.SignageLanguage.t("Saving and submitting for review…"),false);
             await persist({submitRequested:false,lastError:null});
             for(var retry=0;syncing[jobId]&&retry<80;retry++)await new Promise(r=>setTimeout(r,100));
             await syncJob(jobId);
             var after=await getDraft(jobId);
-            if(!after?.managerSavedAt||after.dirty||after.lastError||syncing[jobId]){tell(after?.lastError||"The entry is not confirmed saved. Review wasn't requested. Try saving first.",true);return;}
-            if(!managerSubmit.isConnected||A.getMe()?.role!=="head_manager"||navigator.onLine===false){tell("Review wasn't requested. Open the job online to try again.",true);return;}
-            if((await pendingFor(jobId)).total){tell("Wait for all photos to upload before submitting.",true);return;}
+            if(!after?.managerSavedAt||after.dirty||after.lastError||syncing[jobId]){tell(displayDraftError(after?.lastError)||window.SignageLanguage.t("The entry is not confirmed saved. Review wasn't requested. Try saving first."),true);return;}
+            if(!managerSubmit.isConnected||A.getMe()?.role!=="head_manager"||navigator.onLine===false){tell(window.SignageLanguage.t("Review wasn't requested. Open the job online to try again."),true);return;}
+            if((await pendingFor(jobId)).total){tell(window.SignageLanguage.t("Wait for all photos to upload before submitting."),true);return;}
             var r=await db.from("install_jobs").update({status:"pending_review",submit_lat:null,submit_lng:null}).eq("id",jobId).eq("updated_at",after.managerSavedAt).in("status",["not_started","in_progress"]).select("id,status").maybeSingle();
-            if(r.error){if(isNetErr(r.error)){tell("Submission could not be confirmed. Reopen the job or check Review installations before retrying.",true);return;}throw r.error;}
-            if(!r.data){tell("This job changed before submission. Reopen it or check Review installations.",true);return;}
+            if(r.error){if(isNetErr(r.error)){tell(window.SignageLanguage.t("Submission could not be confirmed. Reopen the job or check Review installations before retrying."),true);return;}throw r.error;}
+            if(!r.data){tell(window.SignageLanguage.t("This job changed before submission. Reopen it or check Review installations."),true);return;}
             try{await Store.kvChange(draftKey(jobId),function(latest){return latest?.editId===after.editId?undefined:latest;});await kvDel("jobdetail:"+jobId);await kvDel("myjobs");}catch(e){/* The server already confirmed receipt. */}
             if(!managerSubmit.isConnected)return;
-            A.clear();A.view.appendChild(h("h2",{text:"Submitted for review"}));A.view.appendChild(h("p",{text:job.cm_no+" is in Review installations. It has not been approved or closed."}));
-            A.view.appendChild(A.btn("Back to Installation list",function(){location.hash="#installation-entry";},"grey"));
-            A.view.appendChild(A.btn("Open in Review installations",function(){location.hash="#review/"+encodeURIComponent(job.cm_no);},"grey"));
-          }catch(e){tell("Submission not confirmed. "+(e?.message||"Check Review installations before retrying."),true);}
+            A.clear();A.view.appendChild(h("h2",{text:window.SignageLanguage.t("Submitted for review")}));A.view.appendChild(h("p",{text:window.SignageLanguage.t("{1} is in Review installations. It has not been approved or closed.",(job.cm_no))}));
+            A.view.appendChild(A.btn(window.SignageLanguage.t("Back to Installation list"),function(){location.hash="#installation-entry";},"grey"));
+            A.view.appendChild(A.btn(window.SignageLanguage.t("Open in Review installations"),function(){location.hash="#review/"+encodeURIComponent(job.cm_no);},"grey"));
+          }catch(e){tell(window.SignageLanguage.t("Submission not confirmed. {1}",(e?.message||"Check Review installations before retrying.")),true);}
           finally{managerBusy=false;managerSubmit.disabled=false;saveButton.disabled=false;restore.forEach(el=>{el.disabled=false;});}
         });
         A.view.appendChild(managerSubmit);
       }
 
       if (!isOfficeUser && hours && !root.SettingsLogic.inWindow(new Date().toISOString(), hours)) {
-        A.view.appendChild(h("p", { class: "note bad", text: "Outside working hours (" + root.SettingsLogic.windowText(hours) + "). You can still submit; Office will see an outside-hours flag." }));
+        A.view.appendChild(h("p", { class: "note bad", text: window.SignageLanguage.t("Outside working hours ({1}). You can still submit; Office will see an outside-hours flag.",(root.SettingsLogic.windowText(hours))) }));
       }
-      if (!isOfficeUser) {submitButton=A.btn("Submit for review", async function () {
+      if (!isOfficeUser) {submitButton=A.btn(window.SignageLanguage.t("Submit for review"), async function () {
         pend = await pendingFor(jobId);
         var miss = problems(detail, form, counts, pend);
-        if (miss.length) { msg.className = "msg bad"; msg.textContent = "Not ready. " + miss.slice(0, 6).join(" ") + (miss.length > 6 ? " ..." : ""); return; }
-        if (!confirm("Submit CM " + job.cm_no + " for Office review? You cannot change it after this.")) return;
+        if (miss.length) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Not ready. {1}{2}",(miss.slice(0, 6).join(" ")),(miss.length > 6 ? " ..." : "")); return; }
+        if (!confirm(window.SignageLanguage.t("Submit CM {1} for Office review? You cannot change it after this.",(job.cm_no)))) return;
         var fix = await getPosition();
         d0.dirty = true; d0.submitRequested = true; d0.fix = fix || lastFix || null; d0.lastError = null; try {await persist({submitRequested:true,fix:d0.fix,lastError:null});}catch(e){return;}
-        msg.className = "msg"; msg.textContent = navigator.onLine === false ? "Saved. It will be submitted when there is signal and all photos are uploaded." : "Submitting...";
+        msg.className = "msg"; msg.textContent = navigator.onLine === false ? window.SignageLanguage.t("Saved. It will be submitted when there is signal and all photos are uploaded.") : window.SignageLanguage.t("Submitting...");
         await syncJob(jobId); var dd = await getDraft(jobId);
         if (!dd) { location.hash = "#install"; return; }
-        msg.className = dd.lastError ? "msg bad" : "msg"; msg.textContent = dd.lastError || (pend.total ? "Waiting for " + pend.total + " photo(s) to upload, then it is submitted." : "It will be submitted when there is signal.");
+        msg.className = dd.lastError ? "msg bad" : "msg"; msg.textContent = displayDraftError(dd.lastError) || (pend.total ? window.SignageLanguage.t("Waiting for {1} photo(s) to upload, then it is submitted.",(pend.total)) : window.SignageLanguage.t("It will be submitted when there is signal."));
       });
       actionStatus=h("strong",{role:"status"});actionDetail=h("div",{class:"install-action-detail"});actionNext=h("button",{type:"button"});
-      actionBar=h("aside",{class:"install-action-bar","aria-label":"Job actions"},actionStatus,actionDetail,h("div",{class:"install-action-buttons"},saveButton,actionNext));
+      actionBar=h("aside",{class:"install-action-bar","aria-label":window.SignageLanguage.t("Job actions")},actionStatus,actionDetail,h("div",{class:"install-action-buttons"},saveButton,actionNext));
       var spacer=h("div",{class:"install-action-spacer","aria-hidden":"true"});A.view.appendChild(spacer);A.view.appendChild(actionBar);
       var barObserver=new ResizeObserver(function(){spacer.style.height=actionBar.offsetHeight+"px";});barObserver.observe(actionBar);
       root.visualViewport?.addEventListener("resize",keyboardLayout);root.addEventListener("online",refresh);root.addEventListener("offline",refresh);document.addEventListener("focusin",keyboardLayout);document.addEventListener("focusout",keyboardLayout);
       unsub.push(function(){barObserver.disconnect();root.visualViewport?.removeEventListener("resize",keyboardLayout);root.removeEventListener("online",refresh);root.removeEventListener("offline",refresh);document.removeEventListener("focusin",keyboardLayout);document.removeEventListener("focusout",keyboardLayout);});
       }
     } else if (isOfficeUser) {
-      A.view.appendChild(A.btn("Save changes", async function () { clearTimeout(saveTimer); d0.dirty = true; await persist(); await syncJob(jobId); var dd = await getDraft(jobId); msg.className = dd && dd.lastError ? "msg bad" : "msg ok"; msg.textContent = dd && dd.lastError ? dd.lastError : "Saved."; }));
+      A.view.appendChild(A.btn(window.SignageLanguage.t("Save changes"), async function () { clearTimeout(saveTimer); d0.dirty = true; await persist(); await syncJob(jobId); var dd = await getDraft(jobId); msg.className = dd && dd.lastError ? "msg bad" : "msg ok"; msg.textContent = dd && dd.lastError ? displayDraftError(dd.lastError) : window.SignageLanguage.t("Saved."); }));
     }
     if (isOfficeUser && !locked) { /* Office editing a job in progress uses the same buttons above */ }
-    A.view.appendChild(msg); A.view.appendChild(fromManager?A.btn("Back to Installation list",function(){location.hash="#installation-entry";},"grey"):backBtn());
+    A.view.appendChild(msg); A.view.appendChild(fromManager?A.btn(window.SignageLanguage.t("Back to Installation list"),function(){location.hash="#installation-entry";},"grey"):backBtn());
 
     unsub.push(PhotoQueue.onChange(function () {
       if (typeof navigator !== "undefined" && navigator.onLine === false) { refresh(); return; }
@@ -664,7 +671,7 @@
     refresh();
     if (!isOfficeUser) getPosition();
   }
-  function backBtn() { return A.btn("Back to my jobs", function () { location.hash = isOffice() ? "#review" : "#install"; }, "grey"); }
+  function backBtn() { return A.btn(window.SignageLanguage.t("Back to my jobs"), function () { location.hash = isOffice() ? "#review" : "#install"; }, "grey"); }
   function isOffice() { return A.isOffice(); }
 
   A.routes.push({ hash: "#work-map", page: "work_map", fn: showWorkOverview });

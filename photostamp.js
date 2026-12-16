@@ -37,12 +37,12 @@
   async function show() {
     A.clear();
     var me = A.getMe();
-    A.view.appendChild(h("h2", { text: "Photo stamp" }));
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Photo stamp") }));
     if (!me || me.role !== "head_manager") {
-      A.view.appendChild(h("p", { class: "bad", text: "Head Manager only." }));
+      A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("Head Manager only.") }));
       A.view.appendChild(A.backBtn()); return;
     }
-    A.view.appendChild(h("p", { class: "note", text: "New photos get a stamp drawn on them at capture: date and time, GPS coordinates, a small map and the logos, like a GPS camera app. The map appears when the phone is online; an offline photo still gets the time, coordinates and logos. Changes apply to photos taken from now on - existing photos do not change." }));
+    A.view.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("New photos get a stamp drawn on them at capture: date and time, GPS coordinates, a small map and the logos, like a GPS camera app. The map appears when the phone is online; an offline photo still gets the time, coordinates and logos. Changes apply to photos taken from now on - existing photos do not change.") }));
     var msg = h("div", { class: "msg" });
     A.view.appendChild(msg);
 
@@ -58,7 +58,7 @@
     var en = chk("Stamp new photos", cfg.enabled);
     var dt = chk("Date and time", cfg.showDateTime);
     var co = chk("GPS coordinates", cfg.showCoords);
-    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Stamp content" }), en.el, dt.el, co.el));
+    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Stamp content") }), en.el, dt.el, co.el));
 
     // ---- five slots: assign what goes where
     var SLOTL = [["tl", "Top left"], ["tr", "Top right"], ["bl", "Bottom left"], ["br", "Bottom right"], ["bc", "Bottom center"]];
@@ -70,7 +70,7 @@
         sel.appendChild(h("option", { value: o[0], text: o[1] }));
       });
       customLogos.forEach(function (l) {
-        sel.appendChild(h("option", { value: "logo:custom:" + l.id, text: "Uploaded: " + l.name }));
+        sel.appendChild(h("option", { value: "logo:custom:" + l.id, text: window.SignageLanguage.t("Uploaded: {1}",(l.name)) }));
       });
     }
     function slotValues() { var v = {}; Stamp.SLOTS.forEach(function (s) { v[s] = slotSels[s].value; }); return v; }
@@ -94,8 +94,8 @@
       s.onchange = redraw;
       return s;
     }
-    var slotsCard = h("div", { class: "card2" }, h("b", { text: "Stamp layout (five slots)" }),
-      h("p", { class: "note", text: "Choose what goes in each slot and how big it is. The map and the date/coordinates text each sit in one slot; logos can be in several. The preview below shows it live." }));
+    var slotsCard = h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Stamp layout (five slots)") }),
+      h("p", { class: "note", text: window.SignageLanguage.t("Choose what goes in each slot and how big it is. The map and the date/coordinates text each sit in one slot; logos can be in several. The preview below shows it live.") }));
     SLOTL.forEach(function (sl) {
       var sel = h("select");
       elementOptions(sel);
@@ -106,29 +106,29 @@
       slotSels[sl[0]] = sel;
       slotSizes[sl[0]] = sizeSel(cfg.slotSizes ? cfg.slotSizes[sl[0]] : 1);
       slotsCard.appendChild(fld(sl[1], sel));
-      slotsCard.appendChild(fld(sl[1] + " size", slotSizes[sl[0]]));
+      slotsCard.appendChild(fld(window.SignageLanguage.t("{1} size",(sl[1])), slotSizes[sl[0]]));
     });
     var zoomSel = h("select");
     [["15", "15 - wide area"], ["16", "16 - closer"], ["17", "17 - street detail"]].forEach(function (o) {
       var op = h("option", { value: o[0], text: o[1] }); if (Number(o[0]) === (cfg.mapZoom || 17)) op.selected = true; zoomSel.appendChild(op);
     });
     zoomSel.onchange = redraw;
-    slotsCard.appendChild(fld("Map zoom", zoomSel));
+    slotsCard.appendChild(fld(window.SignageLanguage.t("Map zoom"), zoomSel));
     var styleSel = h("select");
     [["street", "Street map (Google style)"], ["hybrid", "Satellite + street names"], ["satellite", "Satellite"],
      ["topo", "Topographic"], ["osm", "Classic map"]].forEach(function (o) {
       var op = h("option", { value: o[0], text: o[1] }); if (o[0] === (cfg.mapStyle || "street")) op.selected = true; styleSel.appendChild(op);
     });
     styleSel.onchange = redraw;
-    slotsCard.appendChild(fld("Base map", styleSel));
+    slotsCard.appendChild(fld(window.SignageLanguage.t("Base map"), styleSel));
     A.view.appendChild(slotsCard);
 
     // ---- size
     var sizeRange = h("input", { type: "range", min: "0.6", max: "1.6", step: "0.1", value: String(cfg.sizeScale || 1) });
     var sizeNote = h("span", { text: " " + Math.round((cfg.sizeScale || 1) * 100) + "%" });
     sizeRange.oninput = function () { sizeNote.textContent = " " + Math.round(Number(sizeRange.value) * 100) + "%"; };
-    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Stamp size" }),
-      h("label", { class: "fld" }, h("span", { text: "Size (60% - 160%)" }), sizeRange, sizeNote)));
+    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Stamp size") }),
+      h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t("Size (60% - 160%)") }), sizeRange, sizeNote)));
 
     // ---- uploaded logos (as many as needed; each can go in any slot)
     var logoFile = h("input", { type: "file", accept: "image/*", style: "display:none" });
@@ -136,12 +136,12 @@
     var logoList = h("div");
     function drawLogos() {
       logoList.replaceChildren();
-      if (!customLogos.length) { logoList.appendChild(h("p", { class: "note", text: "No uploaded logos yet." })); return; }
+      if (!customLogos.length) { logoList.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("No uploaded logos yet.") })); return; }
       customLogos.forEach(function (l) {
         logoList.appendChild(h("div", { class: "row" },
           h("img", { src: l.data, style: "max-height:44px;background:#fff;padding:2px;border:1px solid #ccc" }),
-          h("span", { text: " " + l.name + " (" + Math.round(l.data.length / 1024) + " KB)" }),
-          A.btn("Remove", function () {
+          h("span", { text: window.SignageLanguage.t(" {1} ({2} KB)",(l.name),(Math.round(l.data.length / 1024))) }),
+          A.btn(window.SignageLanguage.t("Remove"), function () {
             customLogos = customLogos.filter(function (x) { return x.id !== l.id; });
             Stamp.SLOTS.forEach(function (s) {
               if (slotSels[s].value === "logo:custom:" + l.id) { slotSels[s].value = "none"; slotSels[s]._prev = "none"; }
@@ -159,28 +159,28 @@
         cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
         URL.revokeObjectURL(img.src);
         var data = cv.toDataURL("image/png");
-        if (data.length > 400000) { logoMsg.className = "msg bad"; logoMsg.textContent = "That image is too big after shrinking (" + Math.round(data.length / 1024) + " KB). Use a smaller or simpler logo image."; return; }
-        if (customLogos.length >= 4) { logoMsg.className = "msg bad"; logoMsg.textContent = "Four uploaded logos is the most for now. Remove one first."; return; }
+        if (data.length > 400000) { logoMsg.className = "msg bad"; logoMsg.textContent = window.SignageLanguage.t("That image is too big after shrinking ({1} KB). Use a smaller or simpler logo image.",(Math.round(data.length / 1024))); return; }
+        if (customLogos.length >= 4) { logoMsg.className = "msg bad"; logoMsg.textContent = window.SignageLanguage.t("Four uploaded logos is the most for now. Remove one first."); return; }
         customLogos.push({ id: "u" + Date.now(), name: file.name || "logo", data: data });
         Stamp.SLOTS.forEach(function (sl) { elementOptions(slotSels[sl]); slotSels[sl].value = slotSels[sl]._prev; });
         drawLogos();
-        logoMsg.className = "msg ok"; logoMsg.textContent = "Logo added. Pick it in any slot above, then Save.";
+        logoMsg.className = "msg ok"; logoMsg.textContent = window.SignageLanguage.t("Logo added. Pick it in any slot above, then Save.");
         redraw();
       };
-      img.onerror = function () { logoMsg.className = "msg bad"; logoMsg.textContent = "That file is not a readable image."; };
+      img.onerror = function () { logoMsg.className = "msg bad"; logoMsg.textContent = window.SignageLanguage.t("That file is not a readable image."); };
       img.src = URL.createObjectURL(file);
     }
     logoFile.onchange = function () { var f = logoFile.files[0]; logoFile.value = ""; if (f) readLogo(f); };
-    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Uploaded logos" }),
-      h("p", { class: "note", text: "Upload as many logos as you need (up to 4; PNG with a transparent background looks best). Each one is shrunk, saved with the stamp settings, and can go in any slot." }),
+    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Uploaded logos") }),
+      h("p", { class: "note", text: window.SignageLanguage.t("Upload as many logos as you need (up to 4; PNG with a transparent background looks best). Each one is shrunk, saved with the stamp settings, and can go in any slot.") }),
       logoFile, logoList,
-      A.btn("Upload logo", function () { logoFile.click(); }, "small"), logoMsg));
+      A.btn(window.SignageLanguage.t("Upload logo"), function () { logoFile.click(); }, "small"), logoMsg));
     drawLogos();
 
     // ---- which photo types
     var catBoxes = {};
-    var catCard = h("div", { class: "card2" }, h("b", { text: "Which photo types get the stamp" }));
-    if (!rules.length) catCard.appendChild(h("p", { class: "note", text: "Photo types could not be loaded (offline?). The stamp follows the last saved choices on each phone." }));
+    var catCard = h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Which photo types get the stamp") }));
+    if (!rules.length) catCard.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Photo types could not be loaded (offline?). The stamp follows the last saved choices on each phone.") }));
     OWNERS.forEach(function (ow) {
       var list = rules.filter(function (x) { return x.owner_type === ow[0]; });
       if (!list.length) return;
@@ -193,7 +193,7 @@
     A.view.appendChild(catCard);
 
     // ---- live preview
-    A.view.appendChild(h("h3", { text: "Preview" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Preview") }));
     var pv = h("canvas", { style: "width:100%;max-width:640px;border:1px solid #ccc" });
     pv.width = 1280; pv.height = 960;
     A.view.appendChild(pv);
@@ -228,14 +228,14 @@
     sizeRange.onchange = redraw;
     Object.keys(catBoxes).forEach(function (k) { catBoxes[k].onchange = redraw; });
 
-    A.view.appendChild(h("div", { class: "card2" }, A.btn("Save", async function () {
+    A.view.appendChild(h("div", { class: "card2" }, A.btn(window.SignageLanguage.t("Save"), async function () {
       try {
         await Stamp.save(db, collect());
-        msg.className = "msg ok"; msg.textContent = "Saved. Photos taken from now on use this stamp.";
+        msg.className = "msg ok"; msg.textContent = window.SignageLanguage.t("Saved. Photos taken from now on use this stamp.");
       } catch (e) {
         var m = (e && e.message) || String(e);
         msg.className = "msg bad";
-        msg.textContent = /row-level security|permission denied/i.test(m) ? "The database refused the change." : m;
+        msg.textContent = /row-level security|permission denied/i.test(m) ? window.SignageLanguage.t("The database refused the change.") : m;
       }
     })));
     A.view.appendChild(A.backBtn());

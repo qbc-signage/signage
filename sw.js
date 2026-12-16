@@ -2,11 +2,59 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "survey-return-office-review-1-signage-v59-team-home-1";
-var CORE = ["route-order.js?v=team-home-1", "team-shifts.js?v=team-home-1", "asset-proximity.js?v=group-scale-1", "import_logic.js?v=flex-asset-intake-1", "app.js?v=team-home-1", "survey.js?v=return-form-size-1", "pages.js?v=team-home-1", "unassigned-assets.js?v=hm-survey-return-1", "app.js?v=proposals-workspace-1", "proposals.js?v=proposals-workspace-1", "install-action-bar.js?v=proposals-workspace-1", "form-cues.js?v=interface-review-2", "survey.js?v=interface-review-2", "proposals.js?v=interface-review-2", "factory.js?v=interface-review-2", "review.js?v=interface-review-2", "app.js?v=interface-review-1", "work-list.js?v=interface-review-1", "survey.js?v=interface-review-1", "proposals.js?v=interface-review-1", "factory.js?v=interface-review-1", "review.js?v=interface-review-1", "tracker.js?v=interface-review-1", "install-action-bar.js?v=interface-review-1", "./", "index.html", "config.js", "import_logic.js", "export_logic.js", "export_logic.js?v=34", "photos.js", "store.js", "store-save-revision.js", "photoqueue.js", "photoqueue.js?v=survey-office-review-1", "app.js", "pages.js", "pages.js?v=export-1", "workflow-excel-pilot.js?v=1",  "signs.js", "signs.js?v=group-filter-1", "survey.js", "survey.js?v=36",
-  "object-export.js?v=1", "object-export-page.js?v=search-1", "proposals.js", "proposals.js?v=40", "surveyview.js", "surveyview.js?v=36", "exportproposal.js", "exportproposal.js?v=34", "factory.js", "factory.js?v=41", "tracker.js", "users.js?v=unused-users-1", "install.js", "install-save-revision.js", "install-action-bar.js", "review.js", "lists.js", "photorules.js", "hoursettings.js", "settings_logic.js", "audit.js", "cleanup.js", "pack_logic.js", "closingpack.js", "report_logic.js", "reports.js", "cover_bg.js", "stamp.js", "photostamp.js", "photoviewer.js",
-  "pages.js?v=work-maps-1", "survey.js?v=work-maps-1", "proposals.js?v=plate-sizes-1", "surveyview.js?v=work-maps-1", "factory.js?v=plate-sizes-1", "tracker.js?v=work-maps-1", "install-action-bar.js?v=work-maps-1", "review.js?v=work-maps-1", "closingpack.js?v=work-maps-1",
-  "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+var VERSION = "signage-ui-bilingual-38e5f15cc799";
+var CORE = [
+  "./",
+  "index.html",
+  "config.js?v=bilingual-38e5f15cc799",
+  "i18n.js?v=bilingual-38e5f15cc799",
+  "i18n-ar.js?v=bilingual-38e5f15cc799",
+  "i18n-catalogue.js?v=bilingual-38e5f15cc799",
+  "import_logic.js?v=bilingual-38e5f15cc799",
+  "export_logic.js?v=bilingual-38e5f15cc799",
+  "pack_logic.js?v=bilingual-38e5f15cc799",
+  "settings_logic.js?v=bilingual-38e5f15cc799",
+  "report_logic.js?v=bilingual-38e5f15cc799",
+  "cover_bg.js?v=bilingual-38e5f15cc799",
+  "stamp.js?v=bilingual-38e5f15cc799",
+  "photos.js?v=bilingual-38e5f15cc799",
+  "photoviewer.js?v=bilingual-38e5f15cc799",
+  "store-save-revision.js?v=bilingual-38e5f15cc799",
+  "photoqueue.js?v=bilingual-38e5f15cc799",
+  "app.js?v=bilingual-38e5f15cc799",
+  "work-list.js?v=bilingual-38e5f15cc799",
+  "form-cues.js?v=bilingual-38e5f15cc799",
+  "pages.js?v=bilingual-38e5f15cc799",
+  "wording.js?v=bilingual-38e5f15cc799",
+  "route-order.js?v=bilingual-38e5f15cc799",
+  "team-shifts.js?v=bilingual-38e5f15cc799",
+  "signs.js?v=bilingual-38e5f15cc799",
+  "survey.js?v=bilingual-38e5f15cc799",
+  "asset-proximity.js?v=bilingual-38e5f15cc799",
+  "unassigned-assets.js?v=bilingual-38e5f15cc799",
+  "proposals.js?v=bilingual-38e5f15cc799",
+  "surveyview.js?v=bilingual-38e5f15cc799",
+  "exportproposal.js?v=bilingual-38e5f15cc799",
+  "factory.js?v=bilingual-38e5f15cc799",
+  "tracker.js?v=bilingual-38e5f15cc799",
+  "users.js?v=bilingual-38e5f15cc799",
+  "install-action-bar.js?v=bilingual-38e5f15cc799",
+  "review.js?v=bilingual-38e5f15cc799",
+  "lists.js?v=bilingual-38e5f15cc799",
+  "photorules.js?v=bilingual-38e5f15cc799",
+  "photostamp.js?v=bilingual-38e5f15cc799",
+  "hoursettings.js?v=bilingual-38e5f15cc799",
+  "audit.js?v=bilingual-38e5f15cc799",
+  "cleanup.js?v=bilingual-38e5f15cc799",
+  "closingpack.js?v=bilingual-38e5f15cc799",
+  "reports.js?v=bilingual-38e5f15cc799",
+  "object-export.js?v=bilingual-38e5f15cc799",
+  "object-export-page.js?v=bilingual-38e5f15cc799",
+  "workflow-excel-pilot.js?v=bilingual-38e5f15cc799",
+  "manifest.webmanifest",
+  "icon-192.png",
+  "icon-512.png"
+];
 var LIBS = ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.7/dist/umd/supabase.min.js", "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js",
   "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js", "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css",
   "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js", "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",
@@ -14,8 +62,10 @@ var LIBS = ["https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.7/dist/umd/
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) {
-    // one by one, so a single failed file does not stop the others
-    return Promise.all(CORE.map(function (u) { return new Request(u, { cache: "reload" }); }).concat(LIBS).map(function (u) { return c.add(u).catch(function () { /* ignore */ }); }));
+    var requests=CORE.map(function(u){return new Request(u,{cache:"reload"});});
+    return Promise.all(requests.map(function(u){return c.add(u);})).then(function(){
+      return Promise.all(LIBS.map(function(u){return caches.match(u).then(function(old){return old?c.put(u,old):c.add(u);});}));
+    });
   }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener("activate", function (e) {

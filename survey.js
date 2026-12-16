@@ -1,7 +1,7 @@
 /* Survey screens: team list + map, survey form with required photos and automatic location. */
 (function (root) {
   "use strict";
-  var A = root.App, h = A.h, db = A.db;
+  var A = root.App, h = A.h, db = A.db,T=root.SignageLanguage.t,S=root.SignageLanguage.status;
 
 
   var lastFix = null; // { lat, lng, acc }
@@ -72,19 +72,19 @@
       if (!snapshot || !snapshot.revision) throw new Error("Could not verify this object. Nothing was deleted.");
       ensureReady();
     } catch (e) {
-      if(stillHere()){notice.className="note bad";notice.textContent=e.message||"Could not check progress.";}
+      if(stillHere()){notice.className="note bad";notice.textContent=T(e.message)||window.SignageLanguage.t("Could not check progress.");}
       return;
     }
     if (!stillHere() || document.getElementById("survey-return-title")) return;
     notice.textContent="";
     var dialog = h("dialog", { "aria-labelledby": "survey-return-title", class: "survey-photo-dialog" });
-    var reason = h("textarea", { maxlength: "500", rows: "3", class: "full", "aria-label": "Reason for return" });
+    var reason = h("textarea", { maxlength: "500", rows: "3", class: "full", "aria-label": window.SignageLanguage.t("Reason for return") });
     var msg = h("p", { class: "bad", role: "status" });
-    var cancel = A.btn("Cancel", function () { dialog.close(); dialog.remove(); }, "grey");
+    var cancel = A.btn(window.SignageLanguage.t("Cancel"), function () { dialog.close(); dialog.remove(); }, "grey");
     function preventDuringSend(e) { if (send.disabled) e.preventDefault(); }
-    var send = A.btn("Send request for review", async function () {
+    var send = A.btn(window.SignageLanguage.t("Send request for review"), async function () {
       var why = reason.value.trim();
-      if (!why || why.length > 500) { msg.textContent = "Enter a reason, up to 500 characters."; reason.focus(); return; }
+      if (!why || why.length > 500) { msg.textContent = window.SignageLanguage.t("Enter a reason, up to 500 characters."); reason.focus(); return; }
       send.disabled = true; cancel.disabled = true;
       try {
         if (navigator.onLine === false) throw new Error("Connect to the internet to send the request.");
@@ -98,15 +98,15 @@
           if (r.error) throw r.error;
           if (!r.data) throw new Error("Request not confirmed. Refresh the survey list to check before retrying.");
         });
-      } catch (e) { msg.textContent = e.message || "Request could not be confirmed."; send.disabled = false; cancel.disabled = false; return; }
+      } catch (e) { msg.textContent = T(e.message) || window.SignageLanguage.t("Request could not be confirmed."); send.disabled = false; cancel.disabled = false; return; }
       dialog.close(); dialog.remove();
       if (stillHere()) await showForm(formHash);
     });
-    dialog.append(h("h3", { id: "survey-return-title", text: "Request return for " + objectid + "?" }),
-      h("p", { text: "Office or a Head Manager reviews this request. Nothing is deleted now. The object stays assigned to its survey team, and survey edits are paused until the request is approved or declined." }),
-      actorRole==="head_manager" ? h("p", { class: "note", text: "Check with the survey team that any photos on their phone have synced. After sending, open Returns awaiting review to verify the saved progress and photos before you approve." }) : null,
-      h("p", { class: "note", text: "If approved, the survey progress and photos will be permanently deleted from the app and Drive before the object is unassigned." }),
-      h("label", { class: "fld" }, h("span", { text: "Why are you returning this object?" }), reason), msg, send, cancel);
+    dialog.append(h("h3", { id: "survey-return-title", text: window.SignageLanguage.t("Request return for {1}?",(objectid)) }),
+      h("p", { text: window.SignageLanguage.t("Office or a Head Manager reviews this request. Nothing is deleted now. The object stays assigned to its survey team, and survey edits are paused until the request is approved or declined.") }),
+      actorRole==="head_manager" ? h("p", { class: "note", text: window.SignageLanguage.t("Check with the survey team that any photos on their phone have synced. After sending, open Returns awaiting review to verify the saved progress and photos before you approve.") }) : null,
+      h("p", { class: "note", text: window.SignageLanguage.t("If approved, the survey progress and photos will be permanently deleted from the app and Drive before the object is unassigned.") }),
+      h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t("Why are you returning this object?") }), reason), msg, send, cancel);
     dialog.addEventListener("cancel", preventDuringSend);
     function leave(){if(!stillHere())dialog.close();}
     root.addEventListener("hashchange",leave);
@@ -119,16 +119,16 @@
     if (unsubForm) { unsubForm(); unsubForm = null; }
     A.clear();
     var me = A.getMe();
-    if (me.role !== "survey" && !A.isOffice()) { A.view.appendChild(h("p", { text: "Survey teams only.", class: "bad" })); A.view.appendChild(A.backBtn()); return; }
-    var status = h("div", { class: "msg", text: "Loading..." });
+    if (me.role !== "survey" && !A.isOffice()) { A.view.appendChild(h("p", { text: window.SignageLanguage.t("Survey teams only."), class: "bad" })); A.view.appendChild(A.backBtn()); return; }
+    var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
     var mapDiv = h("div", { class: "map" });
-    var search = h("input", { type: "search", placeholder: "Search OBJECTID, zone, type", class: "full" });
+    var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search OBJECTID, zone, type"), class: "full" });
     var list = h("div");
-    A.view.appendChild(h("h2", { text: "To survey" }));
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("To survey") }));
     A.unassignedAssets?.addLink(A.view);
     A.view.appendChild(status);
-    var locateBtn = A.btn("Find my location", function () { locate(); }, "small grey");
-    var ui = A.workList({search:search,list:list,trailing:locateBtn,mapLabel:"Survey map",map:function(parent) {
+    var locateBtn = A.btn(window.SignageLanguage.t("Find my location"), function () { locate(); }, "small grey");
+    var ui = A.workList({search:search,list:list,trailing:locateBtn,mapLabel:window.SignageLanguage.t("Survey map"),map:function(parent) {
       parent.appendChild(mapDiv); return drawSurveyMap;
     }});
     A.view.appendChild(A.backBtn());
@@ -146,7 +146,7 @@
       assets = res[0];
       (res[1].data || []).forEach(function (s) { inProgress[s.objectid] = true; });
       (res[2].data || []).forEach(function (t) { colours[t.code] = t.colour; });
-    } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); return; }
+    } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); return; }
     if (!list.isConnected) return;
     status.textContent = "";
 
@@ -156,7 +156,7 @@
     function drawSurveyMap(rows) {
       if (!root.L) {
         mapDiv.className = "note";
-        mapDiv.textContent = "Map not available. You can still use the survey list.";
+        mapDiv.textContent = window.SignageLanguage.t("Map not available. You can still use the survey list.");
         return;
       }
       if (!map) {
@@ -177,7 +177,7 @@
         var colour = colours[a.team] || "#1a73e8";
         var m = L.circleMarker([a.lat, a.lng], { radius: 9, color: "#fff", weight: 2, fillColor: colour, fillOpacity: inProgress[a.objectid] ? 0.5 : 0.95 }).addTo(pins);
         var pop = h("div", null, h("b", { text: a.objectid }), h("div", { text: [a.zone, a.sub_category].filter(Boolean).join(" - ") }),
-          pending[a.objectid] ? h("p", {text:"Return pending"}) : h("button", { text: inProgress[a.objectid] ? "Continue survey" : "Start survey", onclick: function () { open(a.objectid); } }));
+          pending[a.objectid] ? h("p", {text:window.SignageLanguage.t("Return pending")}) : h("button", { text: inProgress[a.objectid] ? window.SignageLanguage.t("Continue survey") : window.SignageLanguage.t("Start survey"), onclick: function () { open(a.objectid); } }));
         var street=A.workMaps?.streetViewLink(a.lat,a.lng,true); if(street)pop.appendChild(street);
         m.bindPopup(pop);
         pts.push([a.lat, a.lng]);
@@ -187,10 +187,10 @@
 
     async function locate() {
       ui.openMap();
-      status.textContent = "Finding your location...";
+      status.textContent = window.SignageLanguage.t("Finding your location...");
       var fix = await getPosition();
       status.textContent = "";
-      if (!fix) { status.className = "msg bad"; status.textContent = "Location not available. Check that location is on for Chrome."; return; }
+      if (!fix) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Location not available. Check that location is on for Chrome."); return; }
       status.className = "msg";
       if (map) {
         if (meMarker) meMarker.remove();
@@ -210,21 +210,21 @@
       ui.count(rows.length,assets.length,"object to survey","objects to survey");
       ui.map(rows.map(function(x){return x.a;}));
       list.replaceChildren();
-      if (!rows.length) list.appendChild(h("p",{class:"note",text:assets.length ? "No objects match this search." : "No objects to survey."}));
+      if (!rows.length) list.appendChild(h("p",{class:"note",text:assets.length ? window.SignageLanguage.t("No objects match this search.") : window.SignageLanguage.t("No objects to survey.")}));
       rows.slice(0, shown).forEach(function (x) {
         var a = x.a;
         var item = h("div", { class: "pick" }, h("div", null,
-          h("b", { text: a.objectid }), inProgress[a.objectid] && !pending[a.objectid] ? h("span", { class: "badge", text: "in progress" }) : null,
+          h("b", { text: a.objectid }), inProgress[a.objectid] && !pending[a.objectid] ? h("span", { class: "badge", text: window.SignageLanguage.t("in progress") }) : null,
           h("div", { text: [a.zone, a.sub_category, a.defect_type].filter(Boolean).join(" - ") }),
-          x.d != null && x.d < 1e12 ? h("div", { class: "note", text: fmtDist(x.d) + " away" }) : null));
+          x.d != null && x.d < 1e12 ? h("div", { class: "note", text: window.SignageLanguage.t("{1} away",(fmtDist(x.d))) }) : null));
         item.onclick = function () { open(a.objectid); };
         if (pending[a.objectid]) {
           item.classList.add("return-held");
-          item.appendChild(h("p", {class:"return-pending",text: pending[a.objectid].phase === "review" ? "Return pending · Waiting for review. Nothing has been deleted." : "Return pending · Approved. Photo deletion is not complete."}));
+          item.appendChild(h("p", {class:"return-pending",text: pending[a.objectid].phase === "review" ? window.SignageLanguage.t("Return pending · Waiting for review. Nothing has been deleted.") : window.SignageLanguage.t("Return pending · Approved. Photo deletion is not complete.")}));
         }
         list.appendChild(item);
       });
-      if (rows.length > shown) list.appendChild(A.btn("Show more (" + (rows.length - shown) + " left)", function () { shown += 100; renderList(); }, "grey"));
+      if (rows.length > shown) list.appendChild(A.btn(window.SignageLanguage.t("Show more ({1} left)",(rows.length - shown)), function () { shown += 100; renderList(); }, "grey"));
     }
     search.oninput = function () { shown = 100; renderList(); };
     renderList();
@@ -236,9 +236,9 @@
     if (unsubForm) { unsubForm(); unsubForm = null; }
     A.clear();
     var objectid = decodeURIComponent(hash.slice("#survey/".length));
-    var status = h("div", { class: "msg", text: "Loading..." });
+    var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
     function currentForm(){return status.isConnected&&location.hash===hash;}
-    A.view.appendChild(h("h2", { text: "Survey " + objectid }));
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Survey {1}",(objectid)) }));
     A.view.appendChild(status);
 
     var asset, survey, signsRows, counts = {}, rules = {}, options, catalogue, catById;
@@ -246,7 +246,7 @@
       var a = await db.from("assets").select("*").eq("objectid", objectid).maybeSingle();
       if (!currentForm())return;
       if (a.error) throw a.error;
-      if (!a.data) { status.className = "msg bad"; status.textContent = "Not found, or not assigned to your team."; A.view.appendChild(backToList()); return; }
+      if (!a.data) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Not found, or not assigned to your team."); A.view.appendChild(backToList()); return; }
       asset = a.data;
       var holds=await db.rpc("list_survey_returns");
       if (!currentForm())return;
@@ -254,10 +254,10 @@
       var held=(holds.data || []).find(function(x){return x.objectid===objectid;});
       if (held) {
         status.className="return-pending";
-        status.textContent=held.phase==="drive"?"Return approved. Waiting for verified Drive photo deletion. This object has not been unassigned.":"Return pending. Waiting for review. Survey edits are paused and nothing has been deleted.";
+        status.textContent=held.phase==="drive"?window.SignageLanguage.t("Return approved. Waiting for verified Drive photo deletion. This object has not been unassigned."):window.SignageLanguage.t("Return pending. Waiting for review. Survey edits are paused and nothing has been deleted.");
         A.view.appendChild(backToList()); return;
       }
-      if (asset.team == null) { status.className = "msg bad"; status.textContent = "Assign a survey team before starting the survey."; A.unassignedAssets?.addLink(A.view); A.view.appendChild(backToList()); return; }
+      if (asset.team == null) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Assign a survey team before starting the survey."); A.unassignedAssets?.addLink(A.view); A.view.appendChild(backToList()); return; }
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
       if (!currentForm())return;
       if (s.error) throw s.error;
@@ -280,49 +280,49 @@
       var photoRows = rest[1].data || [];
       (rest[2].data || []).forEach(function (r) { rules[r.category] = r; });
       options = rest[3]; catalogue = rest[4]; catById = Signs.byId(catalogue);
-    } catch (e) { if(currentForm()){status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backToList());} return; }
+    } catch (e) { if(currentForm()){status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(backToList());} return; }
     if(!currentForm())return;
 
     status.textContent = "";
     var readOnly = survey.status !== "in_progress";
-    if (readOnly) A.view.appendChild(h("p", { class: "bad", text: "This survey is already submitted. It cannot be changed." }));
+    if (readOnly) A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("This survey is already submitted. It cannot be changed.") }));
     A.view.appendChild(h("div", { class: "card2" },
-      A.row("Zone", asset.zone || "-"), A.row("Sub category", asset.sub_category || "-"),
-      A.row("Defect type", asset.defect_type || "-"), A.row("PWA Eng. App.", asset.pwa_eng_app || "-")));
+      A.row(window.SignageLanguage.t("Zone"), asset.zone || "-"), A.row(window.SignageLanguage.t("Sub category"), asset.sub_category || "-"),
+      A.row(window.SignageLanguage.t("Defect type"), asset.defect_type || "-"), A.row(window.SignageLanguage.t("PWA Eng. App."), asset.pwa_eng_app || "-")));
 
     var me=A.getMe(), canReturn=!readOnly&&asset.stage==="registered"&&(me?.role==="head_manager"||(me?.role==="survey"&&me.team===asset.team));
     if(canReturn){
       var returnNotice=h("p",{class:"note",role:"status","aria-live":"polite"});
-      var returnBtn=A.btn("Request return",async function(){
-        returnBtn.disabled=true;returnNotice.className="note";returnNotice.textContent="Checking saved survey progress…";
+      var returnBtn=A.btn(window.SignageLanguage.t("Request return"),async function(){
+        returnBtn.disabled=true;returnNotice.className="note";returnNotice.textContent=window.SignageLanguage.t("Checking saved survey progress…");
         try{await requestSurveyReturn(objectid,hash,returnNotice,assertReturnReady);}
         finally{if(returnBtn.isConnected)returnBtn.disabled=false;}
       },"small grey");
-      A.view.appendChild(h("section",{class:"card2","aria-label":"Survey return"},returnBtn,returnNotice));
+      A.view.appendChild(h("section",{class:"card2","aria-label":window.SignageLanguage.t("Survey return")},returnBtn,returnNotice));
     }
 
     // ---- location
     // survey teams (phone) must give a location; Office entering a survey on a PC does not
     var needLoc = A.getMe().role === "survey";
-    var locLine = h("div", { class: "note", text: needLoc ? "Location: finding..." : "Location is not required for Office." });
-    function showFix(fix) { fixState=fix?"found":"unavailable"; showChecks(); locLine.className = fix ? "note ok" : "note bad"; locLine.textContent = fix ? "Location OK (accuracy " + Math.round(fix.acc) + " m)" : "Location not found. Turn on location, then tap Try again."; }
-    var cues = !readOnly && A.formCues({title:"Survey progress",state:"No unsaved field changes",detail:"Fields save automatically. Photos upload separately."});
+    var locLine = h("div", { class: "note", text: needLoc ? window.SignageLanguage.t("Location: finding...") : window.SignageLanguage.t("Location is not required for Office.") });
+    function showFix(fix) { fixState=fix?"found":"unavailable"; showChecks(); locLine.className = fix ? "note ok" : "note bad"; locLine.textContent = fix ? window.SignageLanguage.t("Location OK (accuracy {1} m)",(Math.round(fix.acc))) : window.SignageLanguage.t("Location not found. Turn on location, then tap Try again."); }
+    var cues = !readOnly && A.formCues({title:window.SignageLanguage.t("Survey progress"),state:"No unsaved field changes",detail:"Fields save automatically. Photos upload separately."});
     var photoChecks = null, fixState = needLoc ? "checking" : "not needed";
     function showChecks() {
       if (!cues || !photoChecks) return;
       var missing=missingList(photoChecks), list=missing.slice();
-      if(photoChecks.stuck) list.push(photoChecks.stuck+" photo upload(s) failed. Open Home to retry.");
-      if(photoChecks.total) list.push(photoChecks.total+(photoChecks.total===1?" photo still waiting to upload.":" photos still waiting to upload."));
-      if(fixState==="checking") list.push("Checking the phone location.");
-      if(fixState==="unavailable") list.push("Location unavailable. Turn on location and retry.");
-      var summary=missing.length?missing.length+(missing.length===1?" item missing before submit":" items missing before submit")+(photoChecks.total?" · "+photoChecks.total+" waiting to upload":""):photoChecks.total?"Photos still waiting to upload":fixState==="unavailable"?"Location still needed":"Survey photo check complete";
+      if(photoChecks.stuck) list.push(window.SignageLanguage.t("{1} photo upload(s) failed. Open Home to retry.",(photoChecks.stuck)));
+      if(photoChecks.total) list.push(T("Photos waiting to upload: {1}",photoChecks.total));
+      if(fixState==="checking") list.push(window.SignageLanguage.t("Checking the phone location."));
+      if(fixState==="unavailable") list.push(window.SignageLanguage.t("Location unavailable. Turn on location and retry."));
+      var summary=missing.length?T(missing.length===1?"{1} item missing before submit":"{1} items missing before submit",missing.length)+(photoChecks.total?" · "+T("Photos waiting to upload: {1}",photoChecks.total):""):photoChecks.total?"Photos still waiting to upload":fixState==="unavailable"?"Location still needed":"Survey photo check complete";
       // Always show the relevant result, even when no details are needed.
       cues.checks(list.length?list:[needLoc?"The app checks your location again before it submits.":"No missing signs or required photos were found."],summary);
     }
     A.workMaps?.detail(asset, objectid, "Survey location");
     A.view.appendChild(locLine);
     if (needLoc) {
-      A.view.appendChild(A.btn("Try location again", function () { locLine.textContent = "Location: finding..."; getPosition().then(showFix); }, "grey"));
+      A.view.appendChild(A.btn(window.SignageLanguage.t("Try location again"), function () { locLine.textContent = window.SignageLanguage.t("Location: finding..."); getPosition().then(showFix); }, "grey"));
       getPosition().then(showFix);
     }
 
@@ -347,7 +347,7 @@
     function inputFor(listName, value, onChange) {
       var opts = options[listName], input;
       if (opts && opts.length) {
-        input = h("select"); input.appendChild(h("option", { value: "", text: "-- choose --" }));
+        input = h("select"); input.appendChild(h("option", { value: "", text: window.SignageLanguage.t("-- choose --") }));
         var vals = opts.slice(); if (value && vals.indexOf(value) < 0) vals.push(value);
         vals.forEach(function (v) { var o = h("option", { value: v, text: v }); if (v === value) o.selected = true; input.appendChild(o); });
       } else { input = h("input", { type: "text" }); input.value = value || ""; }
@@ -355,7 +355,7 @@
       input.onchange = input.oninput = function () { onChange(input.value.trim() === "" ? null : input.value.trim()); };
       return input;
     }
-    function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
+    function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: T(label) }), input); }
     function surveyField(key, label, listName) {
       var cur = survey[key] || null;
       fields[key] = function () { return cur; };
@@ -368,7 +368,7 @@
     function forgetSizeDraft(n){var wasInvalid=invalidSizes.delete(n);delete sizeDrafts[n];delete customSizes[n];return wasInvalid;}
     function signSizeField(n,sign) {
       var vals=signVals[n]=signVals[n]||{}, saved=vals.sign_size==null?"":String(vals.sign_size), mode=Signs.sizeMode(sign), choices=Signs.sizeChoices(sign);
-      var section=h("div",{"aria-label":"Sign size"}), dims=/^([1-9][0-9]{0,5})\s*[x×]\s*([1-9][0-9]{0,5})$/i;
+      var section=h("div",{"aria-label":window.SignageLanguage.t("Sign size")}), dims=/^([1-9][0-9]{0,5})\s*[x×]\s*([1-9][0-9]{0,5})$/i;
       function remember(value){invalidSizes.delete(n);vals.sign_size=value;queueSave();}
       function prior(text){section.appendChild(h("p",{class:"note",text:text}));}
       if(mode==="none"){
@@ -376,22 +376,22 @@
         return section;
       }
       if(mode==="standard"){
-        var select=h("select",{"aria-label":"Size (mm)"},h("option",{value:"",text:"-- size (mm) --"}));
+        var select=h("select",{"aria-label":window.SignageLanguage.t("Size (mm)")},h("option",{value:"",text:window.SignageLanguage.t("-- size (mm) --")}));
         choices.forEach(function(v){select.appendChild(h("option",{value:String(v),text:String(v)}));});
-        if(saved&&choices.map(String).indexOf(saved)<0)select.appendChild(h("option",{value:saved,text:saved+" (saved size)"}));
+        if(saved&&choices.map(String).indexOf(saved)<0)select.appendChild(h("option",{value:saved,text:window.SignageLanguage.t("{1} (saved size)",(saved))}));
         select.value=saved;select.disabled=readOnly;
         select.onchange=function(){remember(select.value||null);};
-        section.appendChild(fld("Size (mm)",select));
+        section.appendChild(fld(window.SignageLanguage.t("Size (mm)"),select));
         if(sign.size_options_mm==null)prior("Proposal defaults. No sizes are set for this sign in the catalogue.");
         return section;
       }
       var pair=saved.match(dims), normalized=pair?pair[1]+"x"+pair[2]:"", pairs=choices.map(function(v){return v.join("x");});
       var showCustom=!pairs.length||customSizes[n]===true;
       if(pairs.length){
-        var picker=h("select",{"aria-label":"Standard size (width × height)"},h("option",{value:"",text:"-- select width × height --"}));
-        pairs.forEach(function(v){picker.appendChild(h("option",{value:v,text:v.replace("x"," × ")+" mm"}));});
-        if(normalized&&pairs.indexOf(normalized)<0)picker.appendChild(h("option",{value:normalized,text:normalized.replace("x"," × ")+" mm (saved size)"}));
-        picker.appendChild(h("option",{value:"custom",text:"Enter custom size"}));
+        var picker=h("select",{"aria-label":window.SignageLanguage.t("Standard size (width × height)")},h("option",{value:"",text:window.SignageLanguage.t("-- select width × height --")}));
+        pairs.forEach(function(v){picker.appendChild(h("option",{value:v,text:window.SignageLanguage.t("{1} mm",(v.replace("x"," × ")))}));});
+        if(normalized&&pairs.indexOf(normalized)<0)picker.appendChild(h("option",{value:normalized,text:window.SignageLanguage.t("{1} mm (saved size)",(normalized.replace("x"," × ")))}));
+        picker.appendChild(h("option",{value:"custom",text:window.SignageLanguage.t("Enter custom size")}));
         picker.value=showCustom?"custom":normalized;picker.disabled=readOnly;
         picker.onchange=function(){
           customSizes[n]=picker.value==="custom";
@@ -399,35 +399,35 @@
           if(!customSizes[n])remember(picker.value||null);
           section.replaceWith(signSizeField(n,sign));
         };
-        section.appendChild(fld("Standard size (width × height)",picker));
+        section.appendChild(fld(window.SignageLanguage.t("Standard size (width × height)"),picker));
       }
       if(showCustom){
         if(!pairs.length)prior("No standard sizes are set for this sign. Enter width and height, like in the proposal.");
         var v=sizeDrafts[n]||(pair?[pair[1],pair[2]]:["", ""]);
-        var w=h("input",{type:"text",inputmode:"numeric",maxlength:"6","aria-label":"Width (mm)"});w.value=v[0];w.disabled=readOnly;
-        var l=h("input",{type:"text",inputmode:"numeric",maxlength:"6","aria-label":"Length / height (mm)"});l.value=v[1];l.disabled=readOnly;
-        var warning=h("p",{class:"note bad",role:"status",text:invalidSizes.has(n)?"Enter both measurements in whole millimetres.":""});
+        var w=h("input",{type:"text",inputmode:"numeric",maxlength:"6","aria-label":window.SignageLanguage.t("Width (mm)")});w.value=v[0];w.disabled=readOnly;
+        var l=h("input",{type:"text",inputmode:"numeric",maxlength:"6","aria-label":window.SignageLanguage.t("Length / height (mm)")});l.value=v[1];l.disabled=readOnly;
+        var warning=h("p",{class:"note bad",role:"status",text:invalidSizes.has(n)?window.SignageLanguage.t("Enter both measurements in whole millimetres."):""});
         function customInput(){
           var a=w.value.trim(),b=l.value.trim();sizeDrafts[n]=[a,b];
           if(!a&&!b){warning.textContent="";remember(null);return;}
           if(dims.test(a+"x"+b)){warning.textContent="";remember(a+"x"+b);return;}
           invalidSizes.add(n);fieldEdit++;clearTimeout(timer);
-          warning.textContent="Enter both measurements in whole millimetres.";
+          warning.textContent=window.SignageLanguage.t("Enter both measurements in whole millimetres.");
           cues.status("warn","Sign size not saved","Enter both measurements in whole millimetres.");
         }
         w.oninput=customInput;l.oninput=customInput;
-        section.append(fld("Length / height (mm)",l),fld("Width (mm)",w),warning);
+        section.append(fld(window.SignageLanguage.t("Length / height (mm)"),l),fld(window.SignageLanguage.t("Width (mm)"),w),warning);
       }
       if(saved&&!normalized)prior("Previously saved size: "+saved);
       return section;
     }
     function collect() { var o = {}; Object.keys(fields).forEach(function (k) { o[k] = fields[k](); }); return o; }
-    function queueSave() { if (readOnly) return; fieldEdit++; cues.status("warn","Changes not saved yet","Automatic save is waiting."); saveStatus.className = "note"; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
+    function queueSave() { if (readOnly) return; fieldEdit++; cues.status("warn","Changes not saved yet","Automatic save is waiting."); saveStatus.className = "note"; saveStatus.textContent = window.SignageLanguage.t("Not saved yet..."); clearTimeout(timer); timer = setTimeout(save, 1200); }
     async function save() {
-      if(invalidSizes.size){saveStatus.className="note bad";saveStatus.textContent="Finish the width and height before saving.";return false;}
+      if(invalidSizes.size){saveStatus.className="note bad";saveStatus.textContent=window.SignageLanguage.t("Finish the width and height before saving.");return false;}
       if(changingMainSign){timer=setTimeout(save,800);return false;}
       if (saving) { timer = setTimeout(save, 800); return true; }
-      var started=fieldEdit; saving = true; cues.status("neutral","Saving fields…","Photos upload separately."); saveStatus.className = "note"; saveStatus.textContent = "Saving...";
+      var started=fieldEdit; saving = true; cues.status("neutral","Saving fields…","Photos upload separately."); saveStatus.className = "note"; saveStatus.textContent = window.SignageLanguage.t("Saving...");
       var r = await db.from("surveys").update(collect()).eq("id", survey.id).select("id").maybeSingle();
       if (!r.error && !r.data) r.error = { message: "This survey is no longer editable. It may have been returned to Office. Reopen the survey list." };
       if (!r.error) {
@@ -439,11 +439,11 @@
         }
       }
       saving = false;
-      if (r.error) { cues.status("bad","Could not save all fields",r.error.message); saveStatus.className = "note bad"; saveStatus.textContent = "Not saved: " + r.error.message; return false; }
+      if (r.error) { cues.status("bad","Could not save all fields",r.error.message); saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Not saved: {1}",(r.error.message)); return false; }
       fieldSaved=started;
       if(started===fieldEdit)cues.status("ok","Fields saved","Photos upload separately.");
       else cues.status("warn","Newer changes not saved yet","Automatic save is waiting.");
-      saveStatus.className = "note ok"; saveStatus.textContent = "Saved"; return true;
+      saveStatus.className = "note ok"; saveStatus.textContent = window.SignageLanguage.t("Saved"); return true;
     }
 
     // ---- photos (saved on the phone first, uploaded in the background)
@@ -485,9 +485,9 @@
         var parts = k.split("|"), cat = parts[0], n = parts[1], done = counts[k] || 0, wait = p[k] || 0;
         var min = minFor(cat, n), ui = photoUi[k], waiver = waiverFor(cat, n);
         ui.className = (done + wait >= min) ? "note ok" : "note bad";
-        ui.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + (waiver ? " (not required: " + waiver + ")" : " (need " + min + ")");
+        ui.textContent = window.SignageLanguage.t("{1} saved{2}{3}",(done),(wait ? ", " + wait + " waiting to upload" : ""),(waiver ? " (not required: " + waiver + ")" : " (need " + min + ")"));
       });
-      queueNote.textContent = p.total ? p.total + " photo(s) waiting to upload" + (p.stuck ? " - " + p.stuck + " failed, open Home to retry" : "") + ". Keep this app open until it reaches 0." : "";
+      queueNote.textContent = p.total ? window.SignageLanguage.t("{1} photo(s) waiting to upload{2}. Keep this app open until it reaches 0.",(p.total),(p.stuck ? " - " + p.stuck + " failed, open Home to retry" : "")) : "";
       Object.keys(savedDraw).forEach(function (k2) { savedDraw[k2](); });
       photoChecks=p; showChecks();
       return p;
@@ -543,47 +543,47 @@
           var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push({ u: u, qid: qid });
           drawQueued();
           refreshPhotoUi();
-        } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = "Photo failed: " + (e.message || e); }
+        } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Photo failed: {1}",(e.message || e)); }
         finally{preparingPhotos--;}
       };
       photoUi[k] = text;
-      var cam = h("button", { text: "Take photo: " + label, class: "small", onclick: function () { file.click(); } });
+      var cam = h("button", { text: window.SignageLanguage.t("Take photo: {1}",(label)), class: "small", onclick: function () { file.click(); } });
       if (readOnly) cam.disabled = true;
       return h("div", null, cam, file, text, thumbs, savedWrap);
     }
 
     // ---- 1. FULL SIGN photo comes first (it becomes the defect photo in the proposal)
-    A.view.appendChild(h("h3", { text: "1. Full sign photo" }));
-    A.view.appendChild(h("div", { class: "card2" }, h("p", { class: "note", text: "Take one photo that shows the whole sign. It is used as the defect photo in the proposal." }),
-      photoControl("survey_full_sign", 0, "Full sign")));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("1. Full sign photo") }));
+    A.view.appendChild(h("div", { class: "card2" }, h("p", { class: "note", text: window.SignageLanguage.t("Take one photo that shows the whole sign. It is used as the defect photo in the proposal.") }),
+      photoControl("survey_full_sign", 0, window.SignageLanguage.t("Full sign"))));
 
     // ---- 2. one main sign; extra refs on the same post are plates (up to 4)
-    A.view.appendChild(h("h3", { text: "2. Sign at this location" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("2. Sign at this location") }));
     var slotBox = h("div"), signSections = h("div"), plateBox = h("div");
     function renderSlots() {
       slotBox.replaceChildren();
       var sg = slots[1] ? catById[slots[1]] : null;
       var line = h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-        h("div", null, h("b", { text: "Main sign" }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" })));
+        h("div", null, h("b", { text: window.SignageLanguage.t("Main sign") }), h("div", { text: sg ? sg.code + " - " + sg.name : window.SignageLanguage.t("not picked") })));
       if (!readOnly) {
-        line.appendChild(h("button", { text: sg ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
+        line.appendChild(h("button", { text: sg ? window.SignageLanguage.t("Change") : window.SignageLanguage.t("Pick sign"), class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
           if(slots[1]===sign.id)return;
-          if(saving||changingMainSign){saveStatus.className="note bad";saveStatus.textContent="Wait for the current save before changing the sign.";return;}
+          if(saving||changingMainSign){saveStatus.className="note bad";saveStatus.textContent=window.SignageLanguage.t("Wait for the current save before changing the sign.");return;}
           changingMainSign=true;
           try{
             var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: 1, sign_id: sign.id, sign_size:null }, { onConflict: "survey_id,slot_no" }).select("id").single();
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
+            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Sign not saved: {1}",(r.error.message)); return; }
             var needsSave=forgetSizeDraft(1);
             (signVals[1]=signVals[1]||{}).sign_size=null;
             slots[1] = sign.id; rowIds[1] = r.data.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
             if(needsSave)queueSave();
           }finally{changingMainSign=false;}
         }); } }));
-        if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
-          if (!confirm("Remove the sign and its plates, with their details? Photos already taken stay saved.")) return;
+        if (sg) line.appendChild(h("button", { text: window.SignageLanguage.t("Remove"), class: "small grey", onclick: async function () {
+          if (!confirm(window.SignageLanguage.t("Remove the sign and its plates, with their details? Photos already taken stay saved."))) return;
           var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", 1);
           if (!r.error && plateRows.length) r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("is_plate", true);
-          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
+          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Not removed: {1}",(r.error.message)); return; }
           var needsSave=forgetSizeDraft(1);
           plateRows.forEach(function (pr) { needsSave=forgetSizeDraft(pr.slot_no)||needsSave;delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; });
           plateRows = []; delete slots[1]; delete signVals[1]; delete rowIds[1]; renderSlots(); renderSignSections(); renderPlates(); recount(); refreshPhotoUi();if(needsSave)queueSave(); } }));
@@ -593,23 +593,23 @@
     function renderPlates() {
       plateBox.replaceChildren();
       if (!slots[1]) return;
-      plateBox.appendChild(h("div", { class: "note", text: "Plates (extra refs on the same post, up to 4). Each plate gets its own details and photos below." }));
+      plateBox.appendChild(h("div", { class: "note", text: window.SignageLanguage.t("Plates (extra refs on the same post, up to 4). Each plate gets its own details and photos below.") }));
       plateRows.forEach(function (pr) {
         var pc = catById[pr.sign_id];
         plateBox.appendChild(h("div", { class: "pick", style: "cursor:default" }, pc ? Signs.thumb(pc, 40) : h("div", { class: "thumb none", text: "-", style: "width:40px" }),
           h("div", { style: "flex:1" }, h("b", { text: pc ? pc.code + " - " + pc.name : "?" })),
           readOnly ? null : h("button", { text: "x", class: "small grey", onclick: async function () {
             var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("id", pr.id);
-            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
+            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Not removed: {1}",(r.error.message)); return; }
             plateRows = plateRows.filter(function (x) { return x.slot_no !== pr.slot_no; });
             var needsSave=forgetSizeDraft(pr.slot_no);
             delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; renderPlates(); renderSignSections(); recount(); refreshPhotoUi();if(needsSave)queueSave(); } })));
       });
       if (!readOnly) {
-        var add = h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN" && item.id !== slots[1] && !plateRows.some(function (x) { return x.sign_id === item.id; }); }), async function (picked) {
+        var add = h("button", { text: window.SignageLanguage.t("Add plate"), class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN" && item.id !== slots[1] && !plateRows.some(function (x) { return x.sign_id === item.id; }); }), async function (picked) {
           var slot = nextPlateSlot(); if (slot == null) return;
           var r = await db.from("survey_signs").insert({ survey_id: survey.id, slot_no: slot, sign_id: picked.id, is_plate: true }).select("id").single();
-          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Plate not saved: " + r.error.message; return; }
+          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Plate not saved: {1}",(r.error.message)); return; }
           var row = { id: r.data.id, slot_no: slot, sign_id: picked.id, is_plate: true }; rowIds[slot] = row.id; plateRows.push(row); slots[slot] = picked.id;
           renderPlates(); renderSignSections(); recount(); refreshPhotoUi();
         }); } });
@@ -624,30 +624,30 @@
         if (!slots[n]) return;
         var sg = catById[slots[n]], isPlate = n !== 1;
         signSections.appendChild(h("div", { class: "card2" },
-          h("b", { text: (isPlate ? "Plate" : "Sign " + n) + (sg ? ": " + sg.code : "") + " - sign face" }),
-          signField(n, "face_condition", "Sign face condition"),
+          h("b", { text: window.SignageLanguage.t("{1} - sign face",((isPlate ? "Plate" : "Sign " + n) + (sg ? ": " + sg.code : ""))) }),
+          signField(n, "face_condition", window.SignageLanguage.t("Sign face condition")),
           signSizeField(n,sg),
-          signField(n, "back_condition", "Back of sign condition"),
-          signField(n, "back_clip", "Back clip"),
-          photoControl("survey_face", n, "sign face"),
-          photoControl("survey_back", n, "back of sign")));
+          signField(n, "back_condition", window.SignageLanguage.t("Back of sign condition")),
+          signField(n, "back_clip", window.SignageLanguage.t("Back clip")),
+          photoControl("survey_face", n, window.SignageLanguage.t("sign face")),
+          photoControl("survey_back", n, window.SignageLanguage.t("back of sign"))));
       });
-      if (!slots[1]) signSections.appendChild(h("p", { class: "note", text: "Pick a sign above. It then gets its own condition, size and photos." }));
+      if (!slots[1]) signSections.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Pick a sign above. It then gets its own condition, size and photos.") }));
     }
     A.view.appendChild(slotBox); A.view.appendChild(plateBox); A.view.appendChild(signSections);
     renderSlots(); renderPlates(); renderSignSections();
 
     // ---- 3. one shared set for the whole OBJECTID
-    A.view.appendChild(h("h3", { text: "3. Post, base plate, anchor bolts, foundation (one set for all signs)" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("3. Post, base plate, anchor bolts, foundation (one set for all signs)") }));
     var SHARED = [
-      { title: "Post", cond: "post_condition", cat: "survey_post", size: ["post_height", "Post height"] },
-      { title: "Base plate", cond: "base_plate_condition", cat: "survey_base_plate", size: ["base_plate_size", "Base plate size"] },
-      { title: "Anchor bolts", cond: "anchor_bolt_condition", cat: "survey_anchor_bolts", size: ["anchor_bolt_size", "Anchor bolt size"] },
-      { title: "Foundation", cond: "foundation_condition", cat: "survey_foundation", size: ["foundation_size", "Foundation size"] }
+      { title: window.SignageLanguage.t("Post"), cond: "post_condition", cat: "survey_post", size: ["post_height", "Post height"] },
+      { title: window.SignageLanguage.t("Base plate"), cond: "base_plate_condition", cat: "survey_base_plate", size: ["base_plate_size", "Base plate size"] },
+      { title: window.SignageLanguage.t("Anchor bolts"), cond: "anchor_bolt_condition", cat: "survey_anchor_bolts", size: ["anchor_bolt_size", "Anchor bolt size"] },
+      { title: window.SignageLanguage.t("Foundation"), cond: "foundation_condition", cat: "survey_foundation", size: ["foundation_size", "Foundation size"] }
     ];
     SHARED.forEach(function (part) {
       A.view.appendChild(h("div", { class: "card2" }, h("b", { text: part.title }),
-        surveyField(part.cond, "Condition", "survey." + part.cond),
+        surveyField(part.cond, window.SignageLanguage.t("Condition"), "survey." + part.cond),
         surveyField(part.size[0], part.size[1], "survey." + part.size[0]),
         photoControl(part.cat, 0, part.title.toLowerCase())));
     });
@@ -661,46 +661,46 @@
     refreshPhotoUi();
 
     // ---- 4. other details
-    A.view.appendChild(h("h3", { text: "4. Other details" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("4. Other details") }));
     [["fixing_type", "Fixing type"], ["cap", "Cap"], ["grouting", "Grouting"]].forEach(function (x) { A.view.appendChild(surveyField(x[0], x[1], "survey." + x[0])); });
     var rem = h("textarea", { rows: "3", class: "full" }); rem.value = survey.remarks || ""; if (readOnly) rem.disabled = true;
     rem.oninput = queueSave; fields.remarks = function () { return rem.value.trim() === "" ? null : rem.value.trim(); };
-    A.view.appendChild(fld("Remarks", rem));
+    A.view.appendChild(fld(window.SignageLanguage.t("Remarks"), rem));
     var dateIn = h("input", { type: "date" }); dateIn.value = survey.inspection_date || ""; if (readOnly) dateIn.disabled = true;
     dateIn.onchange = queueSave; fields.inspection_date = function () { return dateIn.value || null; };
-    A.view.appendChild(fld("Inspection date", dateIn));
+    A.view.appendChild(fld(window.SignageLanguage.t("Inspection date"), dateIn));
 
-    var actions=h("section",{"aria-label":"Survey save and submit"});
+    var actions=h("section",{"aria-label":window.SignageLanguage.t("Survey save and submit")});
     actions.appendChild(saveStatus);
     var msg = h("div", { class: "msg" });
     // what is still missing (counts photos already saved + waiting on the phone)
     function missingList(p) {
       var miss = [];
-      if (!Object.keys(slots).length) miss.push("Pick at least one sign.");
+      if (!Object.keys(slots).length) miss.push(window.SignageLanguage.t("Pick at least one sign."));
       Object.keys(rules).forEach(function (cat) {
         var r = rules[cat];
-        if (r.per === "job") { if ((counts[key(cat, 0)] || 0) + (p[key(cat, 0)] || 0) < minFor(cat, 0)) miss.push("Photo: " + r.label + "."); }
-        else Object.keys(slots).forEach(function (n) { if ((counts[key(cat, n)] || 0) + (p[key(cat, n)] || 0) < minFor(cat, n)) miss.push("Sign " + n + " photo: " + r.label + "."); });
+        if (r.per === "job") { if ((counts[key(cat, 0)] || 0) + (p[key(cat, 0)] || 0) < minFor(cat, 0)) miss.push(window.SignageLanguage.t("Photo: {1}.",(r.label))); }
+        else Object.keys(slots).forEach(function (n) { if ((counts[key(cat, n)] || 0) + (p[key(cat, n)] || 0) < minFor(cat, n)) miss.push(window.SignageLanguage.t("Sign {1} photo: {2}.",(n),(r.label))); });
       });
       return miss;
     }
     if (!readOnly) {
-      actions.appendChild(A.btn("Save", function () { clearTimeout(timer); save(); }, "grey"));
-      actions.appendChild(A.btn("Submit survey", async function () {
-        msg.className = "msg"; msg.textContent = "Checking...";
+      actions.appendChild(A.btn(window.SignageLanguage.t("Save"), function () { clearTimeout(timer); save(); }, "grey"));
+      actions.appendChild(A.btn(window.SignageLanguage.t("Submit survey"), async function () {
+        msg.className = "msg"; msg.textContent = window.SignageLanguage.t("Checking...");
         var p = await refreshPhotoUi(), miss = missingList(p);
-        if (miss.length) { msg.className = "msg bad"; msg.textContent = "Not ready: " + miss.join(" "); return; }
-        if (p.total) { msg.className = "msg bad"; msg.textContent = "Wait: " + p.total + " photo(s) are still uploading."; return; }
+        if (miss.length) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Not ready: {1}",(miss.join(" "))); return; }
+        if (p.total) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Wait: {1} photo(s) are still uploading.",(p.total)); return; }
         var fix = null;
         if (needLoc) {
-          msg.textContent = "Getting your location...";
+          msg.textContent = window.SignageLanguage.t("Getting your location...");
           fix = await getPosition() || lastFix;
-          if (!fix) { msg.className = "msg bad"; msg.textContent = "Location not found. Turn on location and try again."; return; }
+          if (!fix) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Location not found. Turn on location and try again."); return; }
         }
         clearTimeout(timer);
-        if (!(await save())) { msg.className = "msg bad"; msg.textContent = "Could not save your entries. " + saveStatus.textContent; return; }
+        if (!(await save())) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Could not save your entries. {1}",(saveStatus.textContent)); return; }
         var r = await db.from("surveys").update({ status: "submitted", submit_lat: fix ? fix.lat : null, submit_lng: fix ? fix.lng : null }).eq("id", survey.id).select("id").maybeSingle();
-        if (r.error || !r.data) { msg.className = "msg bad"; msg.textContent = r.error?.message || "Submission was not saved. This survey may have been returned to Office. Reopen the survey list."; return; }
+        if (r.error || !r.data) { msg.className = "msg bad"; msg.textContent = r.error?.message || window.SignageLanguage.t("Submission was not saved. This survey may have been returned to Office. Reopen the survey list."); return; }
         location.hash = "#survey";
       }));
       actions.appendChild(msg);
@@ -710,7 +710,7 @@
     A.view.appendChild(backToList());
   }
 
-  function backToList() { return A.btn("Back to list", function () { location.hash = "#survey"; }, "grey"); }
+  function backToList() { return A.btn(window.SignageLanguage.t("Back to list"), function () { location.hash = "#survey"; }, "grey"); }
 
   A.routes.push({ hash: "#survey", page: "survey", fn: showList });
   A.routes.push({ prefix: "#survey/", page: "survey", fn: showForm });

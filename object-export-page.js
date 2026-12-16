@@ -31,31 +31,31 @@ const api={filter,selection,workbookZip,photoPlans,photoVolume,MAX};if(typeof mo
 (function(root){'use strict';
 root.attachWorkflowExportPanel=function(A,container,openObject){
  const h=A.h,W=root.WorkflowReadExport,make=(tag,text)=>h(tag,{text}), label=(text,input)=>h('label',{class:'fld'},make('span',text),input);
- const input=h('input',{type:'search',placeholder:'Search Object ID or CM number'}),zone=h('select'),cm=h('select'), shared=h('input',{type:'checkbox'}), photos=h('input',{type:'checkbox'}), out=h('div'), list=h('div'), status=h('p',{role:'status',class:'note'}), buttons=h('div');
+ const input=h('input',{type:'search',placeholder:window.SignageLanguage.t("Search Object ID or CM number")}),zone=h('select'),cm=h('select'), shared=h('input',{type:'checkbox'}), photos=h('input',{type:'checkbox'}), out=h('div'), list=h('div'), status=h('p',{role:'status',class:'note'}), buttons=h('div');
  let items=[],rev=0,review=null,snaps=[],blocks=[],busy=false,block=0,offset=0;
  function showOptions(el,opts){el.replaceChildren(...opts.map(([v,t])=>h('option',{value:v,text:t})));}
  async function rpc(name,args){const r=await A.db.rpc(name,args);if(r.error)throw r.error;return r.data;}
  function redraw(){rev++;review=null;snaps=[];out.replaceChildren();status.textContent='';list.replaceChildren();const matched=W.filter(items,input.value,zone.value), prev=cm.value;showOptions(cm,[['','Choose exact CM'],...matched.flatMap(r=>r.cms.map(c=>[c,c+' · '+r.id]))]);if([...cm.options].some(o=>o.value===prev))cm.value=prev;
  list.append(make('p',matched.length+' matching object(s)'));
  if(matched.length>50)list.append(make('p','Showing the first 50 results. Narrow your search to review a download.'));
- for(const r of matched.slice(0,50)){const row=h('div',{class:'card2'},make('p',r.id+' · '+(r.zone||'Unassigned')+' · '+(r.cms.join(', ')||'No CM')));if(openObject)row.append(h('button',{type:'button',text:'Review object backup: '+r.id,onclick:()=>openObject(r.id)}));list.append(row);}
+ for(const r of matched.slice(0,50)){const row=h('div',{class:'card2'},make('p',r.id+' · '+(r.zone||'Unassigned')+' · '+(r.cms.join(', ')||'No CM')));if(openObject)row.append(h('button',{type:'button',text:window.SignageLanguage.t("Review object backup: {1}",(r.id)),onclick:()=>openObject(r.id)}));list.append(row);}
  }
  const download=(name,raw)=>{const u=URL.createObjectURL(new Blob([raw],{type:'application/zip'})),a=h('a',{href:u,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);};
- async function run(scope){if(busy)return;busy=true;const version=++rev;review=null;out.replaceChildren();status.textContent='Checking selection…';try{
+ async function run(scope){if(busy)return;busy=true;const version=++rev;review=null;out.replaceChildren();status.textContent=window.SignageLanguage.t("Checking selection…");try{
   const plan=W.selection(items,{scope,q:input.value,zone:zone.value,cm:cm.value,survey:shared.checked});if(!plan.ids.length||plan.ids.length>W.MAX.objects)throw Error('Choose 1 to '+W.MAX.objects+' objects using filters.');
   const fresh=await rpc('export_workflow_directory');const now=W.selection(fresh,{scope,q:input.value,zone:zone.value,cm:cm.value,survey:shared.checked});if(JSON.stringify(now.ids)!==JSON.stringify(plan.ids))throw Error('Matching objects changed. Reopen this page and check filters.');
-  if(version!==rev)return;review=plan;status.textContent='Selection ready.';const includes=photos.checked;const info=make('p',plan.ids.length+' object(s): '+plan.ids.join(', '));info.style.overflowWrap='anywhere';out.append(make('h3',plan.description),info,make('p',includes?'Excel ZIP contains data and a photo register. Photo files are separate, optional volumes below.':'Excel ZIP contains data and a photo register, without photo files.'));
+  if(version!==rev)return;review=plan;status.textContent=window.SignageLanguage.t("Selection ready.");const includes=photos.checked;const info=make('p',plan.ids.length+' object(s): '+plan.ids.join(', '));info.style.overflowWrap='anywhere';out.append(make('h3',plan.description),info,make('p',includes?'Excel ZIP contains data and a photo register. Photo files are separate, optional volumes below.':'Excel ZIP contains data and a photo register, without photo files.'));
   if(scope==='cm')out.append(make('p','Other CMs are excluded. Proposal version summaries are included; historical snapshot bodies are omitted.'));
-  const excel=h('button',{type:'button',text:'Download Excel ZIP'}), next=h('button',{type:'button',text:'Download next photo volume',disabled:'disabled'});out.append(excel);if(includes)out.append(next,make('p','Download each volume separately; a current photo that cannot be opened stops its volume.'));
+  const excel=h('button',{type:'button',text:window.SignageLanguage.t("Download Excel ZIP")}), next=h('button',{type:'button',text:window.SignageLanguage.t("Download next photo volume"),disabled:'disabled'});out.append(excel);if(includes)out.append(next,make('p','Download each volume separately; a current photo that cannot be opened stops its volume.'));
   async function sameSelection(){const f=await rpc('export_workflow_directory');const p=W.selection(f,{scope,q:plan.q||'',zone:plan.zone||'',cm:plan.cm||'',survey:plan.survey});if(JSON.stringify(p.ids)!==JSON.stringify(plan.ids))throw Error('Matching objects changed. Review again.');}
   const readSnapshot=id=>plan.scope==='cm'?rpc('export_exact_cm',{p_cm:plan.cm,p_include_shared_survey:plan.survey}):rpc('export_object_snapshot',{p_objectid:id});
-  excel.onclick=async()=>{if(busy||review!==plan)return;busy=true;next.disabled=true;snaps=[];blocks=[];status.textContent='Preparing Excel files…';try{await sameSelection();const packet=[];let size=0;for(const id of plan.ids){const s=await readSnapshot(id);size+=new TextEncoder().encode(JSON.stringify(s)).length;if(size>W.MAX.raw)throw Error('Data exceeds the download size limit. Choose a smaller filter.');packet.push(s);}const bin=await W.workbookZip({ExcelJS:root.ExcelJS,JSZip:root.JSZip},packet,plan);if(review!==plan)return;download('signage-workflow-data.zip',bin);snaps=packet;status.textContent='Excel download started.';if(includes){blocks=W.photoPlans(snaps);block=0;offset=0;next.disabled=!blocks.length;if(!blocks.length)status.textContent+=' No photo files in this selection.';}}catch(e){status.textContent=(snaps.length?'Excel download started; photo volumes not available: ':'No Excel ZIP downloaded. ')+e.message;}finally{busy=false;}};
-  next.onclick=async()=>{if(busy||review!==plan||!blocks[block])return;busy=true;next.disabled=true;status.textContent='Reading photo files…';try{await sameSelection();for(const id of new Set(blocks[block].map(p=>p.object))){if(JSON.stringify(await readSnapshot(id))!==JSON.stringify(snaps.find(s=>s.objectid===id)))throw Error('Photo records changed. Review and download a fresh selection.');}const v=await W.photoVolume(root.JSZip,blocks[block],async id=>{const u=await root.Photos.dataUrl(A.db,id);if(!u.startsWith('data:image/jpeg;base64,'))throw Error('Invalid photo');const data=u.split(',')[1];if(data.length>Math.ceil(W.MAX.photo/3)*4)throw Error('Photo too large');return Uint8Array.from(atob(data),c=>c.charCodeAt(0));},offset,plan);if(review!==plan)return;download('signage-photos-'+(block+1)+'-'+(offset+1)+'.zip',v.zip);offset=v.next;if(offset>=blocks[block].length){block++;offset=0;}status.textContent='Photo volume download started.'+(blocks[block]?' Select next to continue.':' All requested volumes finished.');}catch(e){status.textContent='Photo export incomplete. This volume was not downloaded. '+e.message;}finally{busy=false;next.disabled=!blocks[block];}};
+  excel.onclick=async()=>{if(busy||review!==plan)return;busy=true;next.disabled=true;snaps=[];blocks=[];status.textContent=window.SignageLanguage.t("Preparing Excel files…");try{await sameSelection();const packet=[];let size=0;for(const id of plan.ids){const s=await readSnapshot(id);size+=new TextEncoder().encode(JSON.stringify(s)).length;if(size>W.MAX.raw)throw Error('Data exceeds the download size limit. Choose a smaller filter.');packet.push(s);}const bin=await W.workbookZip({ExcelJS:root.ExcelJS,JSZip:root.JSZip},packet,plan);if(review!==plan)return;download('signage-workflow-data.zip',bin);snaps=packet;status.textContent=window.SignageLanguage.t("Excel download started.");if(includes){blocks=W.photoPlans(snaps);block=0;offset=0;next.disabled=!blocks.length;if(!blocks.length)status.textContent+=' No photo files in this selection.';}}catch(e){status.textContent=(snaps.length?'Excel download started; photo volumes not available: ':'No Excel ZIP downloaded. ')+e.message;}finally{busy=false;}};
+  next.onclick=async()=>{if(busy||review!==plan||!blocks[block])return;busy=true;next.disabled=true;status.textContent=window.SignageLanguage.t("Reading photo files…");try{await sameSelection();for(const id of new Set(blocks[block].map(p=>p.object))){if(JSON.stringify(await readSnapshot(id))!==JSON.stringify(snaps.find(s=>s.objectid===id)))throw Error('Photo records changed. Review and download a fresh selection.');}const v=await W.photoVolume(root.JSZip,blocks[block],async id=>{const u=await root.Photos.dataUrl(A.db,id);if(!u.startsWith('data:image/jpeg;base64,'))throw Error('Invalid photo');const data=u.split(',')[1];if(data.length>Math.ceil(W.MAX.photo/3)*4)throw Error('Photo too large');return Uint8Array.from(atob(data),c=>c.charCodeAt(0));},offset,plan);if(review!==plan)return;download('signage-photos-'+(block+1)+'-'+(offset+1)+'.zip',v.zip);offset=v.next;if(offset>=blocks[block].length){block++;offset=0;}status.textContent=window.SignageLanguage.t("Photo volume download started.{1}",(blocks[block]?' Select next to continue.':' All requested volumes finished.'));}catch(e){status.textContent=window.SignageLanguage.t("Photo export incomplete. This volume was not downloaded. {1}",(e.message));}finally{busy=false;next.disabled=!blocks[block];}};
  }catch(e){status.textContent=e.message;}finally{busy=false;}}
- input.oninput=redraw;zone.onchange=redraw;[cm,shared,photos].forEach(e=>e.onchange=()=>{rev++;review=null;out.replaceChildren();status.textContent='Selection changed. Review again.';});
+ input.oninput=redraw;zone.onchange=redraw;[cm,shared,photos].forEach(e=>e.onchange=()=>{rev++;review=null;out.replaceChildren();status.textContent=window.SignageLanguage.t("Selection changed. Review again.");});
  buttons.append(...[['Review all data (ignores filters)','all'],['Review filtered objects','filtered'],['Review exact CM only','cm']].map(([text,key])=>h('button',{type:'button',text,onclick:()=>run(key)})));
  const section=h('section',{class:'card2'});section.append(make('h2','Search and download workflow data'),make('p','Search by Object ID or CM number, or filter by the object’s current Zone. Filtered object exports include all their CMs. Use exact CM to exclude siblings.'),label('Search',input),label('Zone',zone),list,label('Exact CM',cm),h('label',null,shared,make('span',' Include shared object survey in exact CM export')),h('br'),h('label',null,photos,make('span',' Offer separate photo volumes')),buttons,out,status);container.append(section);
- if(A.getMe()?.role!=='head_manager'){section.remove();return;}status.textContent='Loading export directory…';rpc('export_workflow_directory').then(data=>{items=data;showOptions(zone,[['','All zones'],...Array.from(new Set(data.map(r=>r.zone))).sort().map(z=>[z||'<unassigned>',z||'Unassigned'])]);redraw();}).catch(e=>status.textContent=e.message);
+ if(A.getMe()?.role!=='head_manager'){section.remove();return;}status.textContent=window.SignageLanguage.t("Loading export directory…");rpc('export_workflow_directory').then(data=>{items=data;showOptions(zone,[['','All zones'],...Array.from(new Set(data.map(r=>r.zone))).sort().map(z=>[z||'<unassigned>',z||'Unassigned'])]);redraw();}).catch(e=>status.textContent=e.message);
 };
 })(window);
 /* Read-only one-object export. The RPC checks the user's current active role. */
@@ -71,15 +71,15 @@ root.attachWorkflowExportPanel=function(A,container,openObject){
   function show(){
     A.clear();
     if(A.getMe()?.role!=='head_manager') return;
-    var input=h('input',{type:'text',autocomplete:'off',required:'required'}), button=h('button',{type:'submit',text:'Review object'}),
-      form=h('form',null,h('label',{class:'fld'},h('span',{text:'Object ID'}),input),button), summary=h('div'), status=h('p',{class:'note',role:'status'});
-    A.view.appendChild(h('h2',{text:'Object backup export'}));
-    A.view.appendChild(h('p',{text:'Download a ZIP with separate Excel files and the available photo evidence for one object. Export does not change any records or Drive files.'}));
+    var input=h('input',{type:'text',autocomplete:'off',required:'required'}), button=h('button',{type:'submit',text:window.SignageLanguage.t("Review object")}),
+      form=h('form',null,h('label',{class:'fld'},h('span',{text:window.SignageLanguage.t("Object ID")}),input),button), summary=h('div'), status=h('p',{class:'note',role:'status'});
+    A.view.appendChild(h('h2',{text:window.SignageLanguage.t("Object backup export")}));
+    A.view.appendChild(h('p',{text:window.SignageLanguage.t("Download a ZIP with separate Excel files and the available photo evidence for one object. Export does not change any records or Drive files.")}));
     A.view.appendChild(form); A.view.appendChild(summary); A.view.appendChild(status);
     input.addEventListener('input',function(){summary.replaceChildren();status.textContent='';});
     form.onsubmit=async function(e){
       e.preventDefault(); var id=input.value.trim(); if(!id)return;
-      button.disabled=true; input.disabled=true; summary.replaceChildren();status.textContent='Checking object…';
+      button.disabled=true; input.disabled=true; summary.replaceChildren();status.textContent=window.SignageLanguage.t("Checking object…");
       try{
         var s=await preview(id), t=s.tables, card=h('div',{class:'card2'},h('h3',{text:id})),
           list=h('dl'), removed=t.photos.filter(function(p){return !!p.removed_at;}).length;
@@ -88,11 +88,11 @@ root.attachWorkflowExportPanel=function(A,container,openObject){
           list.appendChild(A.row(g[0],n+' '+(n===1?'row':'rows')));
         });
         card.appendChild(list);
-        if(removed) card.appendChild(h('p',{class:'note',text:removed+' previously removed photo record(s) are listed in Excel. A removed photo may no longer have a file.'}));
-        var exportBtn=h('button',{type:'button',text:'Download Excel and photos ZIP'});
+        if(removed) card.appendChild(h('p',{class:'note',text:window.SignageLanguage.t("{1} previously removed photo record(s) are listed in Excel. A removed photo may no longer have a file.",(removed))}));
+        var exportBtn=h('button',{type:'button',text:window.SignageLanguage.t("Download Excel and photos ZIP")});
         card.appendChild(exportBtn);summary.appendChild(card);status.textContent='';
         exportBtn.onclick=async function(){
-          exportBtn.disabled=true;button.disabled=true;input.disabled=true;status.textContent='Checking for changes…';
+          exportBtn.disabled=true;button.disabled=true;input.disabled=true;status.textContent=window.SignageLanguage.t("Checking for changes…");
           try{
             var fresh=await preview(id);
             if(JSON.stringify(s)!==JSON.stringify(fresh)) throw new Error('Records changed since the preview. Review the object again.');
@@ -100,7 +100,7 @@ root.attachWorkflowExportPanel=function(A,container,openObject){
             for(var p of t.photos){
               try{
                 if(!p.drive_file_id)throw new Error('No Drive file');
-                status.textContent='Reading photo evidence ('+(files.length+unavailable+1)+' of '+t.photos.length+')…';
+                status.textContent=window.SignageLanguage.t("Reading photo evidence ({1} of {2})…",(files.length+unavailable+1),(t.photos.length));
                 var url=await root.Photos.dataUrl(A.db,p.drive_file_id);
                 if(!/^data:image\/jpeg;base64,/.test(url)) throw new Error('Not a JPEG');
                 var data=Uint8Array.from(atob(url.split(',')[1]),function(c){return c.charCodeAt(0);});
@@ -113,11 +113,11 @@ root.attachWorkflowExportPanel=function(A,container,openObject){
             var blobUrl=URL.createObjectURL(new Blob([archive.zip],{type:'application/zip'}));
             var link=h('a',{href:blobUrl,download:'object-'+id.replace(/[^a-zA-Z0-9_-]/g,'_')+'.zip'});
             document.body.appendChild(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(blobUrl);},30000);
-            status.textContent='Download started.'+(unavailable?' '+unavailable+' removed photo file(s) were unavailable; their records are in the ZIP.':'');
-          }catch(err){status.textContent=err.message||'Export failed.';}
+            status.textContent=window.SignageLanguage.t("Download started.{1}",(unavailable?' '+unavailable+' removed photo file(s) were unavailable; their records are in the ZIP.':''));
+          }catch(err){status.textContent=err.message||window.SignageLanguage.t("Export failed.");}
           finally{exportBtn.disabled=false;button.disabled=false;input.disabled=false;}
         };
-      }catch(err){status.textContent=err.message||'Could not read this object.';}
+      }catch(err){status.textContent=err.message||window.SignageLanguage.t("Could not read this object.");}
       finally{button.disabled=false;input.disabled=false;}
     };
     if(root.attachWorkflowExportPanel) root.attachWorkflowExportPanel(A,A.view,function(id){

@@ -5,10 +5,10 @@
   var A = root.App, h = A.h, db = A.db;
 
   var SHARED = [
-    { title: "Post", cond: "post_condition", cat: "survey_post", size: ["post_height", "Post height"] },
-    { title: "Base plate", cond: "base_plate_condition", cat: "survey_base_plate", size: ["base_plate_size", "Base plate size"] },
-    { title: "Anchor bolts", cond: "anchor_bolt_condition", cat: "survey_anchor_bolts", size: ["anchor_bolt_size", "Anchor bolt size"] },
-    { title: "Foundation", cond: "foundation_condition", cat: "survey_foundation", size: ["foundation_size", "Foundation size"] }
+    { title: window.SignageLanguage.t("Post"), cond: "post_condition", cat: "survey_post", size: ["post_height", "Post height"] },
+    { title: window.SignageLanguage.t("Base plate"), cond: "base_plate_condition", cat: "survey_base_plate", size: ["base_plate_size", "Base plate size"] },
+    { title: window.SignageLanguage.t("Anchor bolts"), cond: "anchor_bolt_condition", cat: "survey_anchor_bolts", size: ["anchor_bolt_size", "Anchor bolt size"] },
+    { title: window.SignageLanguage.t("Foundation"), cond: "foundation_condition", cat: "survey_foundation", size: ["foundation_size", "Foundation size"] }
   ];
   var OTHER = [["fixing_type", "Fixing type"], ["cap", "Cap"], ["grouting", "Grouting"]];
   var urlCache = {};
@@ -24,11 +24,11 @@
     return h("a", { href: "https://www.google.com/maps?q=" + lat + "," + lng, target: "_blank", rel: "noopener", text: Number(lat).toFixed(6) + ", " + Number(lng).toFixed(6) });
   }
   function rowNode(label, value) {
-    var r = h("div", { class: "row" }, h("span", { text: label }));
+    var r = h("div", { class: "row" }, h("span", { text: window.SignageLanguage.t(label) }));
     r.appendChild(value && value.nodeType ? value : h("b", { text: value == null || value === "" ? "-" : String(value) }));
     return r;
   }
-  function backBtn() { return A.btn("Back", function () { if (history.length > 1) history.back(); else location.hash = "#awaiting"; }, "grey"); }
+  function backBtn() { return A.btn(window.SignageLanguage.t("Back"), function () { if (history.length > 1) history.back(); else location.hash = "#awaiting"; }, "grey"); }
 
   // load photos with at most 3 downloads at a time
   function loader() {
@@ -49,16 +49,16 @@
   function zoom(src) {
     if (root.Viewer) { Viewer.open({ url: src }); return; }
     var box = h("div", { class: "modal" }, h("div", { class: "modal-in" },
-      h("img", { src: src, style: "width:100%" }), A.btn("Close", function () { box.remove(); }, "grey")));
+      h("img", { src: src, style: "width:100%" }), A.btn(window.SignageLanguage.t("Close"), function () { box.remove(); }, "grey")));
     document.body.appendChild(box);
   }
 
   async function show(hash) {
     A.clear();
-    if (!A.isOffice()) { A.view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); A.view.appendChild(backBtn()); return; }
+    if (!A.isOffice()) { A.view.appendChild(h("p", { text: window.SignageLanguage.t("Office and Head Manager only."), class: "bad" })); A.view.appendChild(backBtn()); return; }
     var objectid = decodeURIComponent(hash.slice("#surveydetail/".length));
-    var status = h("div", { class: "msg", text: "Loading..." });
-    A.view.appendChild(h("h2", { text: "Survey details " + objectid })); A.view.appendChild(status);
+    var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Survey details {1}",(objectid)) })); A.view.appendChild(status);
 
     var asset, survey, sRows, photos, proposals, catById, team = null;
     try {
@@ -74,7 +74,7 @@
         Signs.load(db, false)]);
       sRows = rest[0].data || []; photos = rest[1].data || []; proposals = rest[2].data || [];
       catById = Signs.byId(rest[3]);
-    } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backBtn()); return; }
+    } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(backBtn()); return; }
     status.textContent = "";
     var slots = {}, signVals = {};
     sRows.forEach(function (r) { slots[r.slot_no] = catById[r.sign_id]; signVals[r.slot_no] = r; });
@@ -82,16 +82,16 @@
     A.workMaps?.detail(asset,objectid,"Survey location");
     // ---- object + survey facts
     var card = h("div", { class: "card2" });
-    card.appendChild(rowNode("Zone", asset.zone || "-")); card.appendChild(rowNode("Sub category", asset.sub_category || "-"));
-    card.appendChild(rowNode("Defect type", asset.defect_type || "-")); card.appendChild(rowNode("PWA Eng. App.", asset.pwa_eng_app || "-"));
-    card.appendChild(rowNode("Survey team", asset.team));
-    card.appendChild(rowNode("Planned location", mapLink(asset.lat, asset.lng)));
+    card.appendChild(rowNode(window.SignageLanguage.t("Zone"), asset.zone || "-")); card.appendChild(rowNode(window.SignageLanguage.t("Sub category"), asset.sub_category || "-"));
+    card.appendChild(rowNode(window.SignageLanguage.t("Defect type"), asset.defect_type || "-")); card.appendChild(rowNode(window.SignageLanguage.t("PWA Eng. App."), asset.pwa_eng_app || "-"));
+    card.appendChild(rowNode(window.SignageLanguage.t("Survey team"), asset.team));
+    card.appendChild(rowNode(window.SignageLanguage.t("Planned location"), mapLink(asset.lat, asset.lng)));
     if (survey) {
-      card.appendChild(rowNode("Survey status", survey.status)); card.appendChild(rowNode("Inspector", survey.inspector_email || "-"));
-      card.appendChild(rowNode("Inspection date", survey.inspection_date || "-")); card.appendChild(rowNode("Submitted at", when(survey.completed_at)));
-      card.appendChild(rowNode("Submit location", mapLink(survey.submit_lat, survey.submit_lng)));
-      if (survey.submit_lat != null && asset.lat != null) card.appendChild(rowNode("Distance from planned pin", Math.round(dist({ lat: asset.lat, lng: asset.lng }, { lat: survey.submit_lat, lng: survey.submit_lng })) + " m"));
-    } else card.appendChild(h("p", { class: "bad", text: "No survey was found for this object." }));
+      card.appendChild(rowNode(window.SignageLanguage.t("Survey status"), survey.status)); card.appendChild(rowNode(window.SignageLanguage.t("Inspector"), survey.inspector_email || "-"));
+      card.appendChild(rowNode(window.SignageLanguage.t("Inspection date"), survey.inspection_date || "-")); card.appendChild(rowNode(window.SignageLanguage.t("Submitted at"), when(survey.completed_at)));
+      card.appendChild(rowNode(window.SignageLanguage.t("Submit location"), mapLink(survey.submit_lat, survey.submit_lng)));
+      if (survey.submit_lat != null && asset.lat != null) card.appendChild(rowNode(window.SignageLanguage.t("Distance from planned pin"), Math.round(dist({ lat: asset.lat, lng: asset.lng }, { lat: survey.submit_lat, lng: survey.submit_lng })) + " m"));
+    } else card.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("No survey was found for this object.") }));
     A.view.appendChild(card);
     if (!survey) { A.view.appendChild(backBtn()); return; }
 
@@ -116,28 +116,28 @@
       return cell;
     }
     function photoBlock(label, list) {
-      var wrap = h("div", null, h("div", { class: "note", text: label + " (" + list.length + ")" }));
-      if (!list.length) { wrap.appendChild(h("p", { class: "bad", text: "No photo" })); return wrap; }
+      var wrap = h("div", null, h("div", { class: "note", text: window.SignageLanguage.t(label) + " (" + list.length + ")" }));
+      if (!list.length) { wrap.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("No photo") })); return wrap; }
       var th = h("div", { class: "thumbs" }); list.forEach(function (p) { th.appendChild(photoCell(p)); }); wrap.appendChild(th); return wrap;
     }
 
     // ---- 1. full sign photo (= defect photo in the proposal)
-    A.view.appendChild(h("h3", { text: "Full sign photo (defect photo)" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Full sign photo (defect photo)") }));
     A.view.appendChild(h("div", { class: "card2" }, photoBlock("Full sign", byKey[k("survey_full_sign", 0)] || [])));
 
     // ---- 2. every sign has its own sign-face section
-    A.view.appendChild(h("h3", { text: "Signs" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Signs") }));
     var slotNos = Object.keys(slots).map(Number).sort();
-    if (!slotNos.length) A.view.appendChild(h("p", { class: "bad", text: "No sign was picked." }));
+    if (!slotNos.length) A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("No sign was picked.") }));
     slotNos.forEach(function (n) {
       var sg = slots[n], v = signVals[n] || {};
       var legacy = n === slotNos[0];   // older surveys kept these on the survey itself
       var card = h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-        h("div", null, h("b", { text: v.is_plate ? "Plate (on the main sign)" : "Sign " + n }), h("div", { text: sg ? sg.code + " - " + sg.name : "unknown sign" }))));
-      card.appendChild(rowNode("Sign face condition", v.face_condition || (legacy && survey.face_condition) || "-"));
-      card.appendChild(rowNode("Sign size", v.sign_size || (legacy && survey.sign_size) || "-"));
-      card.appendChild(rowNode("Back of sign condition", v.back_condition || (legacy && survey.back_condition) || "-"));
-      card.appendChild(rowNode("Back clip", v.back_clip || (legacy && survey.back_clip) || "-"));
+        h("div", null, h("b", { text: v.is_plate ? window.SignageLanguage.t("Plate (on the main sign)") : window.SignageLanguage.t("Sign {1}",(n)) }), h("div", { text: sg ? sg.code + " - " + sg.name : window.SignageLanguage.t("unknown sign") }))));
+      card.appendChild(rowNode(window.SignageLanguage.t("Sign face condition"), v.face_condition || (legacy && survey.face_condition) || "-"));
+      card.appendChild(rowNode(window.SignageLanguage.t("Sign size"), v.sign_size || (legacy && survey.sign_size) || "-"));
+      card.appendChild(rowNode(window.SignageLanguage.t("Back of sign condition"), v.back_condition || (legacy && survey.back_condition) || "-"));
+      card.appendChild(rowNode(window.SignageLanguage.t("Back clip"), v.back_clip || (legacy && survey.back_clip) || "-"));
 
       card.appendChild(photoBlock("Sign face photos", byKey[k("survey_face", n)] || []));
       card.appendChild(photoBlock("Back of sign photos", byKey[k("survey_back", n)] || []));
@@ -145,9 +145,9 @@
     });
 
     // ---- 3. the shared set for the whole OBJECTID
-    A.view.appendChild(h("h3", { text: "Post, base plate, anchor bolts, foundation (shared by all signs)" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Post, base plate, anchor bolts, foundation (shared by all signs)") }));
     SHARED.forEach(function (part) {
-      var c = h("div", { class: "card2" }, h("b", { text: part.title }), rowNode("Condition", survey[part.cond] || "-"), rowNode(part.size[1], survey[part.size[0]] || "-"));
+      var c = h("div", { class: "card2" }, h("b", { text: part.title }), rowNode(window.SignageLanguage.t("Condition"), survey[part.cond] || "-"), rowNode(part.size[1], survey[part.size[0]] || "-"));
       c.appendChild(photoBlock(part.title + " photos", byKey[k(part.cat, 0)] || []));
       A.view.appendChild(c);
     });
@@ -155,39 +155,39 @@
     if (unassigned.length) A.view.appendChild(h("div", { class: "card2" }, photoBlock("Unassigned sign or plate photos (not counted)", unassigned)));
     var others = photos.filter(function (p) { return !known[p.category]; });
     if (others.length) A.view.appendChild(h("div", { class: "card2" }, photoBlock("Other photos", others)));
-    A.view.appendChild(h("p", { class: "note", text: photos.length + " photo(s) in total. Tap a picture to enlarge." }));
+    A.view.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("{1} photo(s) in total. Tap a picture to enlarge.",(photos.length)) }));
 
     // ---- 4. other details
-    A.view.appendChild(h("h3", { text: "Other details" }));
+    A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Other details") }));
     var dc = h("div", { class: "card2" });
     OTHER.forEach(function (f) { dc.appendChild(rowNode(f[1], survey[f[0]] || "-")); });
-    dc.appendChild(rowNode("Remarks", h("div", { text: survey.remarks || "-", style: "white-space:pre-wrap;text-align:right" })));
+    dc.appendChild(rowNode(window.SignageLanguage.t("Remarks"), h("div", { text: survey.remarks || "-", style: "white-space:pre-wrap;text-align:end" })));
     A.view.appendChild(dc);
 
     // ---- this object's own proposal(s)
-    var box = h("div", { class: "card2" }, h("b", { text: "Proposal for " + objectid }));
+    var box = h("div", { class: "card2" }, h("b", { text: window.SignageLanguage.t("Proposal for {1}",(objectid)) }));
     A.view.appendChild(box);
     var msg = h("div", { class: "msg" });
     if (proposals.length) {
       proposals.forEach(function (p) {
-        box.appendChild(h("div", { class: "pick" }, h("div", null, h("b", { text: "CM " + (p.cm_no || "-") }), h("div", { class: "note", text: "Batch " + p.batch + " | " + p.status }))));
+        box.appendChild(h("div", { class: "pick" }, h("div", null, h("b", { text: window.SignageLanguage.t("CM {1}",(p.cm_no || "-")) }), h("div", { class: "note", text: window.SignageLanguage.t("Batch {1} | {2}",(p.batch),(p.status)) }))));
         box.lastChild.onclick = function () { location.hash = "#proposal/" + p.id; };
       });
-      box.appendChild(h("p", { class: "note", text: "To add another CM for this object, open one of these proposals and use Add another CM." }));
+      box.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("To add another CM for this object, open one of these proposals and use Add another CM.") }));
     } else {
-      var batch = h("input", { type: "text", placeholder: "Batch / Patch #", class: "full" });
+      var batch = h("input", { type: "text", placeholder: window.SignageLanguage.t("Batch / Patch #"), class: "full" });
       box.appendChild(batch);
-      box.appendChild(A.btn("Create this object's proposal", async function () {
-        if (!batch.value.trim()) { msg.className = "msg bad"; msg.textContent = "Enter the batch (Patch #)."; return; }
-        msg.className = "msg"; msg.textContent = "Creating...";
+      box.appendChild(A.btn(window.SignageLanguage.t("Create this object's proposal"), async function () {
+        if (!batch.value.trim()) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Enter the batch (Patch #)."); return; }
+        msg.className = "msg"; msg.textContent = window.SignageLanguage.t("Creating...");
         var fsp = (byKey[k("survey_full_sign", 0)] || [])[0];
         var ins = await db.from("proposals").insert({ objectid: objectid, zone: asset.zone || "-", batch: batch.value.trim(), shared_supports: true, inspection_date: survey.inspection_date || null, defect_photo_id: fsp ? fsp.id : null }).select("id");
-        if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = (ins.error && ins.error.message) || "Not created."; return; }
+        if (ins.error || !ins.data || !ins.data[0]) { msg.className = "msg bad"; msg.textContent = (ins.error && ins.error.message) || window.SignageLanguage.t("Not created."); return; }
         var mains = sRows.filter(function (r) { return !r.is_plate; });
         var plateIds = sRows.filter(function (r) { return r.is_plate; }).sort(function (a, b) { return a.slot_no - b.slot_no; }).map(function (r) { return r.sign_id; });
         var firstSlot = mains.reduce(function (n, r) { return Math.min(n, r.slot_no); }, 6);
         var rows = mains.map(function (r) { return { proposal_id: ins.data[0].id, slot_no: r.slot_no, sign_id: r.sign_id, qty: 1, post_qty: r.slot_no === firstSlot ? 1 : 0, foundation_qty: r.slot_no === firstSlot ? 1 : 0, plate_sign_ids: (r.slot_no === firstSlot && plateIds.length) ? plateIds : null }; });
-        if (rows.length) { var sr = await db.from("proposal_signs").insert(rows); if (sr.error) { msg.className = "msg bad"; msg.textContent = "Created, but signs were not copied: " + sr.error.message; return; } }
+        if (rows.length) { var sr = await db.from("proposal_signs").insert(rows); if (sr.error) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Created, but signs were not copied: {1}",(sr.error.message)); return; } }
         location.hash = "#proposal/" + ins.data[0].id;
       }));
     }

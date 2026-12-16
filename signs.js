@@ -77,20 +77,20 @@
 
     thumb: function (s, size) {
       if (s && s.photo_data) return h("img", { src: s.photo_data, loading: "lazy", class: "thumb", style: "width:" + (size || 64) + "px" });
-      return h("div", { class: "thumb none", text: "no picture", style: "width:" + (size || 64) + "px" });
+      return h("div", { class: "thumb none", text: window.SignageLanguage.t("no picture"), style: "width:" + (size || 64) + "px" });
     },
 
     // Searchable list in a full-screen box. onPick(sign) is called when one is tapped.
     pick: function (rows, onPick) {
       var box = h("div", { class: "modal" });
       var inner = h("div", { class: "modal-in" });
-      var search = h("input", { type: "search", placeholder: "Search code or name", "aria-label":"Search code or name", class: "full" });
+      var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search code or name"), "aria-label":window.SignageLanguage.t("Search code or name"), class: "full" });
       var offered=rows.filter(function(s){return !hidden(s);});
       var groups=Array.from(new Set(offered.map(s=>s.category_name).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
-      var group=h("select",{class:"full"},h("option",{value:"",text:"All groups"}));
+      var group=h("select",{class:"full"},h("option",{value:"",text:window.SignageLanguage.t("All groups")}));
       groups.forEach((g,i)=>group.appendChild(h("option",{value:"g"+i,text:g})));
-      if(offered.some(s=>!s.category_name)) group.appendChild(h("option",{value:"none",text:"Uncategorized"}));
-      var groupField=h("label",{style:"display:block;margin:10px 0 2px"},h("span",{class:"note",text:"Group"}),group);
+      if(offered.some(s=>!s.category_name)) group.appendChild(h("option",{value:"none",text:window.SignageLanguage.t("Uncategorized")}));
+      var groupField=h("label",{style:"display:block;margin:10px 0 2px"},h("span",{class:"note",text:window.SignageLanguage.t("Group")}),group);
       var list = h("div");
       var LIMIT = 60;
       function render() {
@@ -104,12 +104,12 @@
           item.onclick = function () { box.remove(); onPick(s); };
           list.appendChild(item);
         });
-        if (res.length > LIMIT) list.appendChild(h("p", { class: "note", text: "Showing " + LIMIT + " of " + res.length + ". Type more to narrow." }));
-        if (!res.length) list.appendChild(h("p", { class: "note", text: "No signs match this group and search." }));
+        if (res.length > LIMIT) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Showing {1} of {2}. Type more to narrow.",(LIMIT),(res.length)) }));
+        if (!res.length) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("No signs match this group and search.") }));
       }
       search.oninput = group.onchange = render;
       inner.appendChild(search); inner.appendChild(groupField); inner.appendChild(list);
-      inner.appendChild(A.btn("Close", function () { box.remove(); }, "grey"));
+      inner.appendChild(A.btn(window.SignageLanguage.t("Close"), function () { box.remove(); }, "grey"));
       box.appendChild(inner); document.body.appendChild(box);
       render(); search.focus();
     },
@@ -133,13 +133,13 @@
   // ---------- Office page: add or change sign pictures ----------
   A.routes.push({ hash: "#signpics", page: "sign_pics", fn: function () {
     var db = A.db; A.clear();
-    if (!A.isOffice()) { A.view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); A.view.appendChild(A.backBtn()); return; }
+    if (!A.isOffice()) { A.view.appendChild(h("p", { text: window.SignageLanguage.t("Office and Head Manager only."), class: "bad" })); A.view.appendChild(A.backBtn()); return; }
     var status = h("div", { class: "msg" });
     var onlyMissing = h("input", { type: "checkbox", checked: "checked" });
-    var search = h("input", { type: "search", placeholder: "Search code or name", class: "full" });
+    var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search code or name"), class: "full" });
     var list = h("div"), rows = [];
-    A.view.appendChild(h("p", { text: "Add or change a sign picture. Choose a picture file; it is shrunk automatically." }));
-    A.view.appendChild(h("label", null, onlyMissing, h("span", { text: " Show only signs without a picture" })));
+    A.view.appendChild(h("p", { text: window.SignageLanguage.t("Add or change a sign picture. Choose a picture file; it is shrunk automatically.") }));
+    A.view.appendChild(h("label", null, onlyMissing, h("span", { text: window.SignageLanguage.t(" Show only signs without a picture") })));
     A.view.appendChild(search); A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(A.backBtn());
 
     function render() {
@@ -151,74 +151,74 @@
         file.onchange = async function () {
           if (!file.files[0]) return;
           try {
-            status.className = "msg"; status.textContent = "Saving picture for " + s.code + "...";
+            status.className = "msg"; status.textContent = window.SignageLanguage.t("Saving picture for {1}...",(s.code));
             var url = await Signs.shrinkToDataUrl(file.files[0]);
             var r = await db.from("sign_catalogue").update({ photo_data: url }).eq("id", s.id);
             if (r.error) throw r.error;
             s.photo_data = url; await Signs.invalidate();
-            status.className = "msg ok"; status.textContent = "Saved picture for " + s.code + ".";
+            status.className = "msg ok"; status.textContent = window.SignageLanguage.t("Saved picture for {1}.",(s.code));
             render();
-          } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
+          } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); }
         };
         list.appendChild(h("div", { class: "pick" }, Signs.thumb(s, 56), h("div", null, h("b", { text: s.code }), h("div", { text: s.name }), file)));
       });
-      if (res.length > 40) list.appendChild(h("p", { class: "note", text: "Showing 40 of " + res.length + ". Search to narrow." }));
-      if (!res.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
+      if (res.length > 40) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Showing 40 of {1}. Search to narrow.",(res.length)) }));
+      if (!res.length) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Nothing to show.") }));
     }
     search.oninput = render; onlyMissing.onchange = render;
-    status.textContent = "Loading signs...";
+    status.textContent = window.SignageLanguage.t("Loading signs...");
     Signs.load(db, true).then(function (r) { rows = r; status.textContent = ""; render(); })
-      .catch(function (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); });
+      .catch(function (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); });
   } });
 
   // ---------- Office page: add / edit / remove signs ----------
   var SHAPES = ["rectangle/square", "triangle", "circle", "octagon", "diamond", "pictogram"];
   A.routes.push({ hash: "#signs", page: "sign_admin", fn: function () {
     var db = A.db; A.clear();
-    if (!A.isOffice()) { A.view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); A.view.appendChild(A.backBtn()); return; }
+    if (!A.isOffice()) { A.view.appendChild(h("p", { text: window.SignageLanguage.t("Office and Head Manager only."), class: "bad" })); A.view.appendChild(A.backBtn()); return; }
     var status = h("div", { class: "msg" });
-    var search = h("input", { type: "search", placeholder: "Search code or name", class: "full" });
+    var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search code or name"), class: "full" });
     var list = h("div"), rows = [];
     function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: label }), input); }
     function shapeSel(cur) {
-      var s = h("select"); s.appendChild(h("option", { value: "", text: "-- shape --" }));
+      var s = h("select"); s.appendChild(h("option", { value: "", text: window.SignageLanguage.t("-- shape --") }));
       SHAPES.forEach(function (v) { var o = h("option", { value: v, text: v }); if (v === cur) o.selected = true; s.appendChild(o); });
       return s;
     }
-    var visibility = h("select", { "aria-label": "Show signs" },
-      h("option", { value: "all", text: "All signs" }),
-      h("option", { value: "visible", text: "Visible only" }),
-      h("option", { value: "hidden", text: "Hidden only" }));
+    var visibility = h("select", { "aria-label": window.SignageLanguage.t("Show signs") },
+      h("option", { value: "all", text: window.SignageLanguage.t("All signs") }),
+      h("option", { value: "visible", text: window.SignageLanguage.t("Visible only") }),
+      h("option", { value: "hidden", text: window.SignageLanguage.t("Hidden only") }));
     var categories = [];
-    var categoryFilter = h("select", { "aria-label": "Filter by category", class: "full" });
+    var categoryFilter = h("select", { "aria-label": window.SignageLanguage.t("Filter by category"), class: "full" });
     var categoryPanel = h("div", { class: "card2" });
     function categoryOptions(select, all, value) {
       select.replaceChildren();
-      if (all) select.appendChild(h("option", { value: "", text: "All categories" }));
-      select.appendChild(h("option", { value: all ? "__none__" : "", text: "Uncategorized" }));
+      if (all) select.appendChild(h("option", { value: "", text: window.SignageLanguage.t("All categories") }));
+      select.appendChild(h("option", { value: all ? "__none__" : "", text: window.SignageLanguage.t("Uncategorized") }));
       categories.forEach(function(c) { select.appendChild(h("option", { value: c.name, text: c.name })); });
       select.value = value || "";
     }
     function renderCategory() {
       var c = categories.find(function(x) { return x.name === categoryFilter.value; });
-      categoryPanel.replaceChildren(h("b", { text: "Category visibility" }), fld("Category", categoryFilter));
-      if (!c) return categoryPanel.appendChild(h("div", { class: "note", text: "Select a category to hide or unhide all its signs from new selections." }));
+      categoryPanel.replaceChildren(h("b", { text: window.SignageLanguage.t("Category visibility") }), fld(window.SignageLanguage.t("Category"), categoryFilter));
+      if (!c) return categoryPanel.appendChild(h("div", { class: "note", text: window.SignageLanguage.t("Select a category to hide or unhide all its signs from new selections.") }));
       var members = rows.filter(function(x) { return x.category_name === c.name && x.code !== "UNKNOWN"; });
       var individual = members.filter(function(x) { return x.is_hidden; }).length;
-      categoryPanel.appendChild(h("p", { class: "note", text: (c.is_hidden ? "Hidden from new selections" : "Visible for new selections") + " • " + members.length + " signs, " + individual + " individually hidden" }));
+      categoryPanel.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("{1} • {2} signs, {3} individually hidden",(c.is_hidden ? "Hidden from new selections" : "Visible for new selections"),(members.length),(individual)) }));
       var next = !c.is_hidden;
       var action = next ? "Hide category" : "Unhide category";
       var confirmation = h("div", { class: "note" });
       var start = A.btn(action, function () {
         confirmation.replaceChildren(h("p", { text: next
-          ? "Hide this category from new sign and plate selections? Existing records stay unchanged."
-          : "Unhide this category? Individually hidden signs stay hidden." }), toggle,
-          A.btn("Cancel", function () { confirmation.replaceChildren(); start.hidden = false; start.focus(); }, "small grey"));
+          ? window.SignageLanguage.t("Hide this category from new sign and plate selections? Existing records stay unchanged.")
+          : window.SignageLanguage.t("Unhide this category? Individually hidden signs stay hidden.") }), toggle,
+          A.btn(window.SignageLanguage.t("Cancel"), function () { confirmation.replaceChildren(); start.hidden = false; start.focus(); }, "small grey"));
         start.hidden = true;
         toggle.focus();
       }, "small grey");
-      var toggle = A.btn(next ? "Confirm hide" : "Confirm unhide", async function () {
-        toggle.disabled = true; status.className = "msg"; status.textContent = "Saving category visibility…";
+      var toggle = A.btn(next ? window.SignageLanguage.t("Confirm hide") : window.SignageLanguage.t("Confirm unhide"), async function () {
+        toggle.disabled = true; status.className = "msg"; status.textContent = window.SignageLanguage.t("Saving category visibility…");
         try {
           var res = await db.from("sign_categories").update({ is_hidden: next }).eq("name", c.name).eq("is_hidden", !!c.is_hidden).select("name,is_hidden").single();
           if (res.error || !res.data || res.data.is_hidden !== next) throw new Error("Category visibility was not confirmed. Reopen Signs and check.");
@@ -240,22 +240,22 @@
       var category = h("select", { class: "full" });
       categoryOptions(category, false, sign && sign.category_name);
       var file = h("input", { type: "file", accept: "image/*" });
-      var options = h("textarea", { rows: "3", class: "full", placeholder: "Size options in mm" });
+      var options = h("textarea", { rows: "3", class: "full", placeholder: window.SignageLanguage.t("Size options in mm") });
       var hint = h("div", { class: "note" });
       function describeSizes() {
         var rectangular = sh.value === "rectangle/square";
         hint.textContent = rectangular
-          ? "Enter Width × Height pairs in whole mm (e.g. 375 × 815, 565 × 1225). Leave blank for custom sizes only."
-          : "Enter whole mm values separated by commas (e.g. 600, 750, 900). Leave blank for the current defaults: 1200, 900, 750, 600, 450.";
+          ? window.SignageLanguage.t("Enter Width × Height pairs in whole mm (e.g. 375 × 815, 565 × 1225). Leave blank for custom sizes only.")
+          : window.SignageLanguage.t("Enter whole mm values separated by commas (e.g. 600, 750, 900). Leave blank for the current defaults: 1200, 900, 750, 600, 450.");
       }
       options.value = sign && sign.size_options_mm ? sign.size_options_mm.join(", ").replace(/x/g, " × ") : "";
       sh.onchange = describeSizes; describeSizes();
       var msg = h("div", { class: "msg" });
-      var box = h("div", { class: "card2" }, h("b", { text: sign ? "Edit " + sign.code : "Add a sign" }),
-        fld("Code", codeIn), fld("Name", nameIn), fld("Shape", sh), fld("Category", category), fld("Size options (mm)", options), hint, fld("Picture (optional)", file), msg,
-        A.btn(sign ? "Save changes" : "Add sign", async function (event) {
+      var box = h("div", { class: "card2" }, h("b", { text: sign ? window.SignageLanguage.t("Edit {1}",(sign.code)) : window.SignageLanguage.t("Add a sign") }),
+        fld(window.SignageLanguage.t("Code"), codeIn), fld(window.SignageLanguage.t("Name"), nameIn), fld(window.SignageLanguage.t("Shape"), sh), fld(window.SignageLanguage.t("Category"), category), fld(window.SignageLanguage.t("Size options (mm)"), options), hint, fld(window.SignageLanguage.t("Picture (optional)"), file), msg,
+        A.btn(sign ? window.SignageLanguage.t("Save changes") : window.SignageLanguage.t("Add sign"), async function (event) {
           var button = event && event.currentTarget; if (button) button.disabled = true;
-          msg.className = "msg"; msg.textContent = "Saving...";
+          msg.className = "msg"; msg.textContent = window.SignageLanguage.t("Saving...");
           try {
             var code = codeIn.value.trim(), name = nameIn.value.trim();
             if (!code) throw new Error("Code is required.");
@@ -267,9 +267,9 @@
             var r = await query.select(SIGN_FIELDS).single();
             if (r.error || !r.data) throw r.error || new Error("Save was not confirmed.");
             await Signs.invalidate().catch(function () {});
-            msg.className = "msg ok"; msg.textContent = "Saved.";
+            msg.className = "msg ok"; msg.textContent = window.SignageLanguage.t("Saved.");
             onSaved(r.data);
-          } catch (e) { msg.className = "msg bad"; msg.textContent = /duplicate key/.test((e && e.message) || "") ? "This code is already used." : "Error: " + (e.message || e); } finally { if (button) button.disabled = false; }
+          } catch (e) { msg.className = "msg bad"; msg.textContent = /duplicate key/.test((e && e.message) || "") ? window.SignageLanguage.t("This code is already used.") : window.SignageLanguage.t("Error: {1}",(e.message || e)); } finally { if (button) button.disabled = false; }
         }, "small"));
       return box;
     }
@@ -282,15 +282,15 @@
       return counts.reduce(function (n, r) { return n + r.count; }, 0);
     }
     async function removeSign(s) {
-      status.className = "msg"; status.textContent = "Checking where " + s.code + " is used...";
+      status.className = "msg"; status.textContent = window.SignageLanguage.t("Checking where {1} is used...",(s.code));
       try {
         var used = await useCount(s);
         function showUsed(n) {
           status.className = "msg bad";
-          status.textContent = s.code + " is used in " + n + " record(s), including uses as a plate, and cannot be removed.";
+          status.textContent = window.SignageLanguage.t("{1} is used in {2} record(s), including uses as a plate, and cannot be removed.",(s.code),(n));
         }
         if (used > 0) { showUsed(used); return; }
-        if (!confirm("Remove " + s.code + " - " + s.name + " from the catalogue?")) { status.textContent = ""; return; }
+        if (!confirm(window.SignageLanguage.t("Remove {1} - {2} from the catalogue?",(s.code),(s.name)))) { status.textContent = ""; return; }
         var r = await db.from("sign_catalogue").delete().eq("id", s.id).select("id");
         if (r.error && r.error.code === "23503") {
           var currentUses = await useCount(s);
@@ -299,14 +299,14 @@
         }
         if (r.error) throw r.error;
         if (!r.data || !r.data.length) throw new Error("Removal was not confirmed. Reload the catalogue and check.");
-        await Signs.invalidate(); status.className = "msg ok"; status.textContent = "Removed " + s.code + ".";
+        await Signs.invalidate(); status.className = "msg ok"; status.textContent = window.SignageLanguage.t("Removed {1}.",(s.code));
         rows = rows.filter(function (x) { return x.id !== s.id; }); render();
-      } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
+      } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); }
     }
     async function toggleHidden(s, button) {
       var next = !s.is_hidden;
       button.disabled = true;
-      status.className = "msg"; status.textContent = "Saving visibility…";
+      status.className = "msg"; status.textContent = window.SignageLanguage.t("Saving visibility…");
       try {
         var res = await db.from("sign_catalogue").update({ is_hidden: next }).eq("id", s.id).eq("is_hidden", !!s.is_hidden).select("id,is_hidden").single();
         if (res.error || !res.data || res.data.is_hidden !== next) throw new Error("Visibility was not confirmed. Reopen Signs and try again.");
@@ -320,7 +320,7 @@
       var at = rows.findIndex(function (r) { return r.id === row.id; });
       if (at < 0) rows.push(row); else rows[at] = row;
       rows.sort(function (a, b) { return a.code.localeCompare(b.code) || a.name.localeCompare(b.name); });
-      status.className = "msg ok"; status.textContent = "Saved " + row.code + ".";
+      status.className = "msg ok"; status.textContent = window.SignageLanguage.t("Saved {1}.",(row.code));
       render();
     }
     function render() {
@@ -338,32 +338,32 @@
         card.appendChild(h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(s, 56),
           h("div", { style: "flex:1" }, h("b", { text: s.code }), h("div", { text: s.name }), h("div", { class: "note", text: (s.shape || "no shape recorded") + " • " + (s.category_name || "Uncategorized") +
             (s.is_hidden ? " • Individually hidden" : "") + (categoryHidden(s) ? " • Category hidden" : "") }),
-          h("div", { class: "note", text: s.code === "UNKNOWN" ? "" : (s.size_options_mm ? s.size_options_mm.join(", ").replace(/x/g, " × ") + " mm" : (s.shape === "rectangle/square" ? "Custom size" : "Default sizes")) }))));
-        var editBtn = h("button", { text: "Edit", class: "small", onclick: function () {
+          h("div", { class: "note", text: s.code === "UNKNOWN" ? "" : (s.size_options_mm ? window.SignageLanguage.t("{1} mm",(s.size_options_mm.join(", ").replace(/x/g, " × "))) : (s.shape === "rectangle/square" ? window.SignageLanguage.t("Custom size") : window.SignageLanguage.t("Default sizes"))) }))));
+        var editBtn = h("button", { text: window.SignageLanguage.t("Edit"), class: "small", onclick: function () {
           if (card.querySelector(".editform")) { card.querySelector(".editform").remove(); return; }
           var f = h("div", { class: "editform" }, signForm(s, storeSign));
           card.appendChild(f);
         } });
-        var delBtn = h("button", { text: "Remove", class: "small grey", onclick: function () { removeSign(s); } });
-        var hideBtn = h("button", { text: s.is_hidden ? "Unhide" : "Hide", class: "small grey", onclick: function () { toggleHidden(s, hideBtn); } });
+        var delBtn = h("button", { text: window.SignageLanguage.t("Remove"), class: "small grey", onclick: function () { removeSign(s); } });
+        var hideBtn = h("button", { text: s.is_hidden ? window.SignageLanguage.t("Unhide") : window.SignageLanguage.t("Hide"), class: "small grey", onclick: function () { toggleHidden(s, hideBtn); } });
         if (s.code !== "UNKNOWN") card.appendChild(h("div", null, editBtn, hideBtn, delBtn));
         list.appendChild(card);
       });
-      if (res.length > 40) list.appendChild(h("p", { class: "note", text: "Showing 40 of " + res.length + ". Search to narrow." }));
-      if (!res.length) list.appendChild(h("p", { class: "note", text: "Nothing to show." }));
+      if (res.length > 40) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Showing 40 of {1}. Search to narrow.",(res.length)) }));
+      if (!res.length) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Nothing to show.") }));
     }
     search.oninput = render;
-    A.view.appendChild(h("p", { text: "Hide signs from new picks without removing them from existing records. Use Edit to set size options. Only unused signs can be removed." }));
-    function addBtn() { return A.btn("Add a new sign", function () { addBox.replaceChildren(signForm(null, function (row) { storeSign(row); addBox.replaceChildren(); addBox.appendChild(addBtn()); })); }, "grey"); }
+    A.view.appendChild(h("p", { text: window.SignageLanguage.t("Hide signs from new picks without removing them from existing records. Use Edit to set size options. Only unused signs can be removed.") }));
+    function addBtn() { return A.btn(window.SignageLanguage.t("Add a new sign"), function () { addBox.replaceChildren(signForm(null, function (row) { storeSign(row); addBox.replaceChildren(); addBox.appendChild(addBtn()); })); }, "grey"); }
     var addBox = h("div"); A.view.appendChild(addBox);
     visibility.onchange = render;
     A.view.appendChild(categoryPanel);
     A.view.appendChild(search); A.view.appendChild(visibility); A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(A.backBtn());
-    status.textContent = "Loading signs...";
+    status.textContent = window.SignageLanguage.t("Loading signs...");
     Promise.all([Signs.load(db, true, true), loadCategories(db)]).then(function (r) {
       rows = r[0]; categories = r[1]; categoryOptions(categoryFilter, true, "");
       addBox.appendChild(addBtn()); status.textContent = ""; render();
     })
-      .catch(function (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); });
+      .catch(function (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); });
   } });
 })(window);
