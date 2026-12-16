@@ -117,8 +117,8 @@
 
   var IMPORTS = {
     assets: {
-      help: "Choose an Excel file (.xlsx) with OBJECTID, Asset Sub Category, Zone, Latitude, and Longitude filled in. Leave Team blank or omit the column to import objects without a survey team. Existing OBJECTIDs, unknown teams and later copies of a repeated OBJECTID are skipped. Nothing is overwritten.",
-      noun: "objects", idLabel: "OBJECTID", table: "assets",
+      help: "Choose an Excel file (.xlsx), then match the worksheet columns to the required fields. Leave Team unmapped or blank to add unassigned objects. Existing Object IDs are never overwritten.",
+      noun: "objects", singular: "object", idLabel: "OBJECTID", table: "assets",
       parse: function (buf) { return ImportLogic.parseWorkbook(ExcelJS, buf); },
       load: async function () {
         var res = await Promise.all([fetchAllRows("assets", "objectid", "objectid"), db.from("teams").select("code,name,type,active")]);
@@ -132,7 +132,7 @@
     },
     catalogue: {
       help: "Choose the sign catalogue Excel file (.xlsx) with columns Ref ID, Name and Photo. Ref ID + Name together must be unique. Existing signs are skipped, never overwritten. A bad picture does not stop a sign: it is added without a picture and listed.",
-      noun: "signs", idLabel: "Ref ID / Name", table: "sign_catalogue",
+      noun: "signs", singular: "sign", idLabel: "Ref ID / Name", table: "sign_catalogue",
       parse: function (buf) { return ImportLogic.parseCatalogue(ExcelJS, buf); },
       load: async function () {
         var rows = await fetchAllRows("sign_catalogue", "code,name", "code");
@@ -145,32 +145,83 @@
     }
   };
 
+  function addAssetAssignmentLink(target) {
+    // This shortcut is optional. It must not stop the import or its receipt.
+    try { window.App.unassignedAssets?.addLink?.(target); }
+    catch (e) { console.warn("Assign survey teams shortcut unavailable."); }
+  }
+
   function showImport(kind) {
     var cfg = IMPORTS[kind];
     clear();
     if (!isOffice()) { view.appendChild(h("p", { text: "Office and Head Manager only.", class: "bad" })); view.appendChild(backBtn()); return; }
-    var status = h("div", { class: "msg" });
-    var out = h("div");
-    var file = h("input", { type: "file", accept: ".xlsx" });
+    var assetsImport=kind==="assets", inspection=null, revision=0, importing=false;
+    var status = h("div", { class: "msg", role:"status" });
+    var mapper = h("div"), out = h("div");
+    var file = h("input", { type: "file", accept: ".xlsx", class: "import-file", "aria-label": "Choose an Excel file" });
+    view.appendChild(h("h2",{text:assetsImport?"Import assets (Excel)":"Import sign catalogue (Excel)"}));
     view.appendChild(h("p", { text: cfg.help }));
-    if (kind === "assets") A.unassignedAssets?.addLink(view);
     view.appendChild(file);
-    view.appendChild(btn("Check file", function () { check(); }));
-    view.appendChild(status);
-    view.appendChild(out);
+    var read=btn(assetsImport?"Map columns":"Check file", function () { if(assetsImport) inspect(); else check(); });
+    view.append(read,status,mapper,out);
+    if (assetsImport) {
+      view.appendChild(btn("Add object manually",function(){location.hash="#add-asset";},"grey"));
+      addAssetAssignmentLink(view);
+    }
     view.appendChild(backBtn());
+    file.onchange=function(){revision++;inspection=null;mapper.replaceChildren();out.replaceChildren();status.textContent="";if(assetsImport&&file.files?.length)inspect();};
 
-    async function check() {
+    async function inspect(){
+      if(importing)return;
+      var current=++revision, chosen=file.files[0];
+      inspection=null; out.replaceChildren(); mapper.replaceChildren();
+      if(!chosen){status.className="msg bad";status.textContent="Choose an Excel file first.";return;}
+      status.className="msg";status.textContent="Reading worksheet…";
+      try{
+        var result=await ImportLogic.inspectAssetWorkbook(ExcelJS,await chosen.arrayBuffer());
+        if(current!==revision||!status.isConnected)return;
+        if(result.error)throw new Error(result.error);
+        inspection=result;status.textContent=""; renderMapping(result);
+      }catch(e){if(current===revision&&status.isConnected){status.className="msg bad";status.textContent=e.message||"Could not read this workbook.";}}
+    }
+
+    function renderMapping(info){
+      var area=h("section",{class:"card2 import-mapping","aria-label":"Map workbook columns"},
+        h("h3",{text:"Match the columns"}),h("p",{class:"note",text:"Worksheet: "+info.sheetName+". The first row is treated as headings. Review the suggested matches."}));
+      var optional=h("details",null,h("summary",{text:"Other optional fields"}));
+      var mapping=Object.create(null);
+      ImportLogic.assetFields.forEach(function(f,i){
+        var dest=i<6?area:optional;
+        var select=h("select",{"aria-label":f[1]});
+        select.appendChild(h("option",{value:"",text:i<5?"Choose a column":"Not mapped"}));
+        info.columns.forEach(function(col){select.appendChild(h("option",{value:String(col.index),text:col.letter+" · "+(col.header||"No header")}));});
+        select.value=String(info.guesses[f[0]]||""); mapping[f[0]]=select;
+        var sample=h("p",{class:"note import-map-sample"});
+        function update(){var c=info.columns.find(function(x){return x.index===Number(select.value);});sample.textContent=c&&c.samples.length?"Examples: "+c.samples.join(" | "):c?"No sample values.":"";}
+        update();
+        select.onchange=function(){revision++; out.replaceChildren();status.textContent="";update();};
+        dest.append(h("label",{class:"fld"},h("span",{text:f[1]+(i<5?" (required)":" (optional)")}),select), sample);
+      });
+      area.append(optional,h("p",{class:"note",text:"Confirm latitude and longitude using the sample values. Blank Team means unassigned."}),
+        btn("Check file",function(){var selected={};Object.keys(mapping).forEach(function(k){selected[k]=mapping[k].value;});check(selected);}));
+      mapper.appendChild(area);
+    }
+
+    async function check(mapping) {
+      if(importing)return;
       out.replaceChildren(); status.textContent = "";
-      if (!file.files[0]) { status.textContent = "Choose a file first."; status.className = "msg bad"; return; }
+      var chosen=file.files[0], current=++revision;
+      if (!chosen) { status.textContent = "Choose a file first."; status.className = "msg bad"; return; }
       try {
-        status.className = "msg"; status.textContent = "Reading file...";
-        var parsed = await cfg.parse(await file.files[0].arrayBuffer());
+        status.className = "msg"; status.textContent = "Reading file…";
+        var parsed = assetsImport ? (inspection?inspection.read(mapping):{error:"Map the workbook columns first."}) : await cfg.parse(await chosen.arrayBuffer());
+        if(current!==revision||!status.isConnected)return;
         if (parsed.error) { status.className = "msg bad"; status.textContent = parsed.error; return; }
-        status.textContent = "Checking against the database...";
+        status.textContent = "Checking against the database…";
         var c = cfg.classify(parsed.rows, await cfg.load());
-        showPreview(file.files[0].name, parsed, c);
-      } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); }
+        if(current!==revision||!status.isConnected)return;
+        showPreview(chosen.name, parsed, c);
+      } catch (e) { if(current===revision&&status.isConnected){status.className = "msg bad"; status.textContent = "Error: " + (e.message || e);} }
     }
 
     function showPreview(fileName, parsed, c) {
@@ -179,6 +230,13 @@
       out.appendChild(row("Will be added", String(c.toAdd.length)));
       out.appendChild(row("Will be skipped", String(c.skipped.length)));
       if (kind === "assets") out.appendChild(row("Will be added without a survey team", String(c.toAdd.filter(function (r) { return r.team === null; }).length)));
+      if (kind === "assets" && c.toAdd.length) {
+        var examples=h("section",{class:"card2 import-examples"},h("h3",{text:"Check mapped values"}),h("p",{class:"note",text:"First "+Math.min(c.toAdd.length,3)+" of "+c.toAdd.length+" objects ready to add."}));
+        c.toAdd.slice(0,3).forEach(function(r){examples.appendChild(h("div",{class:"import-example"},
+          h("strong",{text:r.objectid}),h("p",{class:"note",text:"Row "+r.rowNo+" · "+r.sub_category+" · Zone "+r.zone}),
+          h("p",{class:"note",text:"Lat "+r.lat+" · Long "+r.lng+" · "+(r.team||"Unassigned")})));});
+        out.appendChild(examples);
+      }
       var n = cfg.note(parsed);
       if (n) out.appendChild(h("p", { text: n, class: "note" }));
       if (c.warnings && c.warnings.length) {
@@ -189,11 +247,13 @@
         out.appendChild(skippedTable(c.skipped, cfg.idLabel));
         out.appendChild(btn("Download skipped rows (CSV)", function () { downloadSkipped(fileName, c.skipped, cfg.idLabel); }, "grey"));
       }
-      if (c.toAdd.length) out.appendChild(btn("Import " + c.toAdd.length + " " + cfg.noun, function () { runImport(fileName, c); }));
+      if (c.toAdd.length) out.appendChild(btn("Import " + c.toAdd.length + " " + (c.toAdd.length === 1 ? cfg.singular : cfg.noun), function () { runImport(fileName, c); }));
       else out.appendChild(h("p", { text: "Nothing to import.", class: "bad" }));
     }
 
     async function runImport(fileName, c) {
+      if(importing)return; importing=true; file.disabled=true; read.disabled=true;
+      mapper.querySelectorAll("select,button").forEach(function(x){x.disabled=true;});
       out.replaceChildren(); status.className = "msg";
       var added = [], failed = [];
       try {
@@ -223,7 +283,7 @@
         out.appendChild(row("Skipped", String(skipped.length)));
         if (kind === "assets") {
           out.appendChild(row("Added without a survey team", String(added.filter(function (r) { return r.team === null; }).length)));
-          A.unassignedAssets?.addLink(out);
+          addAssetAssignmentLink(out);
         }
         var warned = added.filter(function (r) { return r.warning; });
         if (warned.length) {
@@ -237,8 +297,46 @@
       } catch (e) {
         status.className = "msg bad";
         status.textContent = "Stopped: " + (e.message || e) + " (" + added.length + " items were added before this error. Run Check file again to see what is left.)";
-      }
+      } finally { importing=false; file.disabled=false; read.disabled=false; mapper.querySelectorAll("select,button").forEach(function(x){x.disabled=false;}); }
     }
+  }
+
+  async function showAddAsset(){
+    clear();
+    if(!isOffice()||!window.App.pages.canSee("import_assets")){notAllowed();return;}
+    var status=h("p",{class:"note",role:"status",text:"Loading survey teams…"});
+    var form=h("form",{class:"manual-asset-form"});
+    var fields={};
+    [["objectid","Object ID"],["sub_category","Asset Sub Category"],["zone","Zone"],["lat","Latitude"],["lng","Longitude"]].forEach(function(f,i){
+      var input=h("input",i>=3?{type:"number",step:"any",inputmode:"decimal",required:"",min:i===3?"-90":"-180",max:i===3?"90":"180","aria-label":f[1]}:{type:"text",required:"",autocomplete:"off","aria-label":f[1]});
+      fields[f[0]]=input;form.appendChild(h("label",{class:"fld"},h("span",{text:f[1]+" (required)"}),input));
+    });
+    var team=h("select",{"aria-label":"Survey team"},h("option",{value:"",text:"Leave unassigned"}));
+    form.append(h("label",{class:"fld"},h("span",{text:"Survey team (optional)"}),team));
+    var save=h("button",{type:"submit",text:"Add object"}); save.disabled=true;
+    form.append(status,save);
+    view.append(h("h2",{text:"Add object manually"}),h("p",{class:"note",text:"Adds one Registered object. An existing Object ID is never overwritten."}),form,
+      btn("Back to Excel import",function(){location.hash="#import";},"grey"));
+    try{
+      var r=await db.from("teams").select("code,name,type,active").eq("type","survey").eq("active",true).order("code");
+      if(r.error)throw r.error;if(!form.isConnected)return;
+      (r.data||[]).forEach(function(t){team.appendChild(h("option",{value:t.code,text:t.name+" ("+t.code+")"}));});
+      save.disabled=false;status.textContent="";
+    }catch(e){if(form.isConnected){status.className="bad";status.textContent="Could not load survey teams. Reopen this page and try again.";}return;}
+    form.onsubmit=async function(event){
+      event.preventDefault();if(save.disabled)return;
+      var args={p_objectid:fields.objectid.value.trim(),p_sub_category:fields.sub_category.value.trim(),p_zone:fields.zone.value.trim(),p_lat:fields.lat.valueAsNumber,p_lng:fields.lng.valueAsNumber,p_team:team.value||null};
+      if(!args.p_objectid||!args.p_sub_category||!args.p_zone||!Number.isFinite(args.p_lat)||!Number.isFinite(args.p_lng)||args.p_lat< -90||args.p_lat>90||args.p_lng< -180||args.p_lng>180){status.className="bad";status.textContent="Fill all five required fields with valid coordinates.";return;}
+      save.disabled=true;status.className="note";status.textContent="Adding object…";
+      try{
+        var q=await db.rpc("add_manual_asset",args);
+        if(q.error)throw q.error;
+        if(q.data?.objectid!==args.p_objectid||q.data?.team!==args.p_team||q.data?.stage!=="registered")throw new Error("Save not confirmed. Check the object list before retrying.");
+        if(!form.isConnected)return;
+        form.reset();status.className="ok";status.textContent=args.p_objectid+" added as Registered. "+(q.data.team?"Assigned to "+q.data.team+".":"Unassigned.");
+      }catch(e){if(form.isConnected){status.className="bad";status.textContent=e.message||"Save not confirmed. Check the object list before retrying.";}}
+      finally{if(form.isConnected)save.disabled=false;}
+    };
   }
 
   function skippedTable(list, idLabel) {
@@ -300,6 +398,7 @@
         rt.fn(hash); return;
       }
     }
+    if (hash === "#add-asset") { showAddAsset(); return; }
     if (hash === "#import" || hash === "#importsigns" || hash === "#phototest") {
       var key = hash === "#import" ? "import_assets" : hash === "#importsigns" ? "import_signs" : "photo_test";
       if (!window.App.pages.canSee(key)) { notAllowed(); return; }

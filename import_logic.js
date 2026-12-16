@@ -35,23 +35,33 @@
     return Number.isFinite(n) ? n : NaN;
   }
 
-  // Read the first sheet of an .xlsx (ExcelJS library passed in).
-  async function parseWorkbook(ExcelJS, arrayBuffer) {
+  var ASSET_FIELDS = REQUIRED.concat([["team", "Team"], ["defect_type", "Defect Type"], ["pwa_eng_app", "PWA Eng App"]]);
+  var MAP_FIELDS = {
+    objectid: ["objectid", "objectnumber", "objectno", "assetid", "assetnumber", "assetno"],
+    sub_category: ["assetsubcategory", "subcategory", "assetsubtype", "assetsubcategoryname"],
+    zone: ["zone", "zoneno", "zonenumber", "zoneid"],
+    lat: ["latitude", "lat", "gpslatitude", "gpslat"],
+    lng: ["longitude", "long", "lon", "lng", "gpslongitude", "gpslon", "gpslng"],
+    team: ["team", "surveyteam", "teamcode", "crew"],
+    defect_type: ["defecttype"], pwa_eng_app: ["pwaengapp"]
+  };
+
+  function columnLetter(n) {
+    var out = "";
+    while(n>0){ n--; out=String.fromCharCode(65+n%26)+out; n=Math.floor(n/26); }
+    return out;
+  }
+
+  async function assetSheet(ExcelJS, arrayBuffer) {
     var wb = new ExcelJS.Workbook();
     await wb.xlsx.load(arrayBuffer);
     var ws = wb.worksheets[0];
     if (!ws) return { error: "The file has no sheet." };
     if (ws.rowCount > MAX_ROWS + 1) return { error: "Too many rows (max " + MAX_ROWS + "). Split the file." };
+    return { sheet: ws };
+  }
 
-    var colOf = {};
-    ws.getRow(1).eachCell({ includeEmpty: false }, function (cell, colNumber) {
-      var f = FIELD_BY_HEADER[norm(cellValue(cell.value))];
-      if (f && !(f in colOf)) colOf[f] = colNumber;
-    });
-    var missing = REQUIRED.filter(function (r) { return !(r[0] in colOf); })
-                          .map(function (r) { return r[1]; });
-    if (missing.length) return { error: "Missing column(s) in row 1: " + missing.join(", ") };
-
+  function mappedRows(ws, colOf) {
     var rows = [];
     for (var r = 2; r <= ws.rowCount; r++) {
       var row = ws.getRow(r), rec = { rowNo: r }, any = false;
@@ -65,13 +75,65 @@
     return { rows: rows, sheetName: ws.name, hasStatus: "status" in colOf };
   }
 
+  // Retained for callers that explicitly want exact-header compatibility.
+  async function parseWorkbook(ExcelJS, arrayBuffer) {
+    var loaded=await assetSheet(ExcelJS,arrayBuffer);
+    if(loaded.error)return loaded;
+    var ws=loaded.sheet,colOf={};
+    ws.getRow(1).eachCell({ includeEmpty: false }, function (cell, colNumber) {
+      var f = FIELD_BY_HEADER[norm(cellValue(cell.value))];
+      if (f && !(f in colOf)) colOf[f] = colNumber;
+    });
+    var missing = REQUIRED.filter(function (r) { return !(r[0] in colOf); }).map(function (r) { return r[1]; });
+    if (missing.length) return { error: "Missing column(s) in row 1: " + missing.join(", ") };
+    return mappedRows(ws,colOf);
+  }
+
+  // Read data once. Identify columns by position even when headers repeat or are blank.
+  async function inspectAssetWorkbook(ExcelJS,arrayBuffer) {
+    var loaded=await assetSheet(ExcelJS,arrayBuffer);
+    if(loaded.error)return loaded;
+    var ws=loaded.sheet, active=new Map();
+    ws.eachRow({includeEmpty:false},function(row,rowNo){
+      row.eachCell({includeEmpty:false},function(cell,i){
+        var value=text(cell.value); if (!value) return;
+        if(!active.has(i))active.set(i,{index:i,letter:columnLetter(i),header:"",samples:[]});
+        var c=active.get(i);
+        if(rowNo===1)c.header=value;
+        else if(c.samples.length<3 && c.samples.indexOf(value)<0)c.samples.push(value);
+      });
+    });
+    if(!active.size)return {error:"No populated columns were found in the first worksheet."};
+    if(active.size>300)return {error:"The first worksheet has more than 300 populated columns. Save a copy with only the columns you need."};
+    var columns=Array.from(active.values()).sort(function(a,b){return a.index-b.index;}), guesses={};
+    ASSET_FIELDS.forEach(function(f){
+      var matches=columns.filter(function(c){return MAP_FIELDS[f[0]].indexOf(norm(c.header))>=0;});
+      if(matches.length===1)guesses[f[0]]=matches[0].index;
+    });
+    var ignoredStatus=columns.some(function(c){return norm(c.header)==="status";});
+    return {columns:columns,guesses:guesses,sheetName:ws.name,hasStatus:ignoredStatus,
+      read:function(selection){
+        var colOf={},seen=new Set(),problems=[];
+        ASSET_FIELDS.forEach(function(field,i){
+          var value=selection[field[0]];
+          if(value===undefined||value===null||value===""){if(i<REQUIRED.length)problems.push("Choose "+field[1]+".");return;}
+          var n=Number(value);
+          if(!Number.isInteger(n)||!active.has(n)){problems.push("Choose an available column for "+field[1]+".");return;}
+          if(seen.has(n)){problems.push("Column "+columnLetter(n)+" is mapped more than once.");return;}
+          seen.add(n);colOf[field[0]]=n;
+        });
+        if(problems.length)return {error:problems.join(" ")};
+        var out=mappedRows(ws,colOf);out.hasStatus=ignoredStatus;return out;
+      }};
+  }
+
   // Decide which rows can be added. NEVER overwrites. Every skipped row gets a reason.
   function classify(rows, existingIds, teams) {
     var existing = existingIds instanceof Set ? existingIds : new Set(existingIds);
     var teamBy = Object.create(null);
     teams.forEach(function (t) { teamBy[norm(t.code)] = t; teamBy[norm(t.name)] = t; });
 
-    var count = {}, firstRow = {};
+    var count = Object.create(null), firstRow = Object.create(null);
     rows.forEach(function (r) {
       if (!r.objectid) return;
       count[r.objectid] = (count[r.objectid] || 0) + 1;
@@ -187,7 +249,7 @@
     return { toAdd: toAdd, skipped: skipped, warnings: warnings };
   }
 
-  var api = { parseWorkbook: parseWorkbook, classify: classify, parseCatalogue: parseCatalogue,
+  var api = { parseWorkbook: parseWorkbook, inspectAssetWorkbook: inspectAssetWorkbook, assetFields: ASSET_FIELDS, classify: classify, parseCatalogue: parseCatalogue,
               classifyCatalogue: classifyCatalogue, norm: norm };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ImportLogic = api;

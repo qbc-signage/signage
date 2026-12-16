@@ -15,8 +15,16 @@
   button { width: 100%; padding: 14px; font-size: 16px; border: 0; border-radius: 8px; background: #1a73e8; color: #fff; cursor: pointer; margin-top: 12px; }
   button.grey { background: #6b7280; }
   input[type=file] { width: 100%; margin-top: 8px; }
+  input.import-file { min-height: 44px; font-size: 15px; }
+  input.import-file::file-selector-button { min-height: 44px; padding: 8px 12px; margin-right: 8px; background: #edf4ff; color: #173d70; border: 1px solid #abc2de; border-radius: 8px; font: inherit; cursor: pointer; }
   p { line-height: 1.5; }
   .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eee; }
+  .import-mapping select,.manual-asset-form input,.manual-asset-form select { min-height:44px; }
+  .import-map-sample { margin:4px 0 10px; overflow-wrap:anywhere; }
+  .import-mapping details { margin-top:12px; }
+  .import-examples { margin-top:12px; }
+  .import-example { border-top:1px solid #e2e8f0; padding-top:6px; margin-top:8px; overflow-wrap:anywhere; }
+  .import-example p { margin:2px 0; }
   .bad { color: #b00020; } .ok { color: #1b7f3b; } .note { color: #555; font-size: 14px; } .msg { margin-top: 12px; }
   .scroll { overflow-x: auto; margin-top: 12px; max-height: 300px; overflow-y: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
@@ -194,7 +202,7 @@ button.fc-jump { width:auto; min-height:42px; margin-top:8px; padding:6px 11px; 
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script src="config.js"></script>
-<script src="import_logic.js?v=unassigned-assets-1"></script>
+<script src="import_logic.js?v=flex-asset-intake-1"></script>
 <script src="export_logic.js?v=34"></script>
 <script src="pack_logic.js"></script>
 <script src="settings_logic.js"></script>
@@ -205,7 +213,7 @@ button.fc-jump { width:auto; min-height:42px; margin-top:8px; padding:6px 11px; 
 <script src="photoviewer.js"></script>
 <script src="store-save-revision.js"></script>
 <script src="photoqueue.js?v=survey-office-review-1"></script>
-<script src="app.js?v=unassigned-assets-1"></script>
+<script src="app.js?v=flex-asset-intake-1"></script>
 <script src="work-list.js?v=interface-review-1"></script>
 <script src="form-cues.js?v=interface-review-2"></script>
 <script src="pages.js?v=unassigned-assets-1"></script>
