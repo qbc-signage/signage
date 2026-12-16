@@ -108,6 +108,19 @@
       slotsCard.appendChild(fld(sl[1], sel));
       slotsCard.appendChild(fld(sl[1] + " size", slotSizes[sl[0]]));
     });
+    var zoomSel = h("select");
+    [["15", "15 - wide area"], ["16", "16 - closer"], ["17", "17 - street detail"]].forEach(function (o) {
+      var op = h("option", { value: o[0], text: o[1] }); if (Number(o[0]) === (cfg.mapZoom || 17)) op.selected = true; zoomSel.appendChild(op);
+    });
+    zoomSel.onchange = redraw;
+    slotsCard.appendChild(fld("Map zoom", zoomSel));
+    var styleSel = h("select");
+    [["street", "Street map (Google style)"], ["hybrid", "Satellite + street names"], ["satellite", "Satellite"],
+     ["topo", "Topographic"], ["osm", "Classic map"]].forEach(function (o) {
+      var op = h("option", { value: o[0], text: o[1] }); if (o[0] === (cfg.mapStyle || "street")) op.selected = true; styleSel.appendChild(op);
+    });
+    styleSel.onchange = redraw;
+    slotsCard.appendChild(fld("Base map", styleSel));
     A.view.appendChild(slotsCard);
 
     // ---- size
@@ -193,6 +206,8 @@
         showDateTime: dt.input.checked, showCoords: co.input.checked,
         categories: cats,
         sizeScale: Number(sizeRange.value),
+        mapZoom: Number(zoomSel.value),
+        mapStyle: styleSel.value,
         slots: slotValues(),
         slotSizes: (function () { var m = {}; Stamp.SLOTS.forEach(function (s) { m[s] = Number(slotSizes[s].value); }); return m; })(),
         customLogos: customLogos
