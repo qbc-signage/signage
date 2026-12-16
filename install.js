@@ -277,7 +277,7 @@
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
         try {
-          var blob = await Photos.compress(f);
+          var blob = await Photos.compress(f, { category: rule.category, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
           await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
           var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push(u); thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" }));
           refresh();
