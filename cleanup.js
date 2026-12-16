@@ -15,7 +15,8 @@
       if (r.error) throw r.error; jobs = r.data;
       for (var i = 0; i < jobs.length; i += 100) {
         var cms = jobs.slice(i, i + 100).map(function (j) { return j.cm_no; });
-        var p = await db.from("photos").select("cm_no").in("cm_no", cms).is("removed_at", null).in("owner_type", ["install", "scrap"]);
+        // soft-deleted photos (removed_at set) still hold Drive bytes, so they are counted and cleaned too
+        var p = await db.from("photos").select("cm_no").in("cm_no", cms).in("owner_type", ["install", "scrap"]);
         if (p.error) throw p.error; p.data.forEach(function (x) { photos[x.cm_no] = (photos[x.cm_no] || 0) + 1; });
       }
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(A.backBtn()); return; }
