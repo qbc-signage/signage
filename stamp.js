@@ -10,9 +10,26 @@
   "use strict";
   var KEY = "photo_stamp";
   var CACHE = "photo_stamp_cfg";
-  // Esri World Street Map: Google-Maps-like road style (Saleem's choice, Dec 16), free, no key, CORS-clean
-  var TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
-  var MAP_CREDIT = "Esri, HERE, Garmin, © OpenStreetMap contributors";
+  // Base map styles for the inset. All free, no key, CORS-clean (verified Dec 16).
+  // 'overlay' tiles (labels) are drawn on top of the base tiles for hybrid styles.
+  // Rejected for this area / terms: Carto (API key now required), Esri Topo + NatGeo + gray canvas
+  // (no tiles at z17 around Al Wakrah), OSM HOT (too close to osm), CyclOSM (bike-focused).
+  var ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  var MAP_STYLES = {
+    street: { url: ESRI + "World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      credit: "Esri, HERE, Garmin, © OpenStreetMap contributors" },
+    satellite: { url: ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      credit: "Esri, Maxar, Earthstar Geographics" },
+    hybrid: { url: ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      overlay: ESRI + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+      credit: "Esri, Maxar, Earthstar Geographics" },
+    topo: { url: "https://a.tile.opentopomap.org/{z}/{x}/{y}.png",
+      credit: "© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)" },
+    osm: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      credit: "© OpenStreetMap contributors" }
+  };
+  var TILE_URL = MAP_STYLES.street.url;
+  var MAP_CREDIT = MAP_STYLES.street.credit;
   var TILE_SIZE = 256, MAP_ZOOM = 17, MAP_TIMEOUT = 2500;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -83,6 +100,8 @@
       showCoords: c.showCoords !== false,
       categories: (c.categories && typeof c.categories === "object") ? c.categories : {},
       sizeScale: isFinite(scale) ? Math.min(1.6, Math.max(0.6, scale)) : 1,
+      mapZoom: (function () { var z = Math.round(Number(c.mapZoom)); return isFinite(z) ? Math.min(17, Math.max(15, z)) : 17; })(),
+      mapStyle: MAP_STYLES[c.mapStyle] ? c.mapStyle : "street",
       slotSizes: slotSizes,
       slots: slots,
       customLogos: logos
@@ -107,7 +126,7 @@
   }
 
   // Slippy-map tile plan for an inset of w x h canvas pixels centred on lat/lng.
-  function tilePlan(lat, lng, zoom, w, h) {
+  function tilePlan(lat, lng, zoom, w, h, tmpl) {
     var n = Math.pow(2, zoom), scale = TILE_SIZE * n;
     var px = (lng + 180) / 360 * scale;
     var siny = Math.max(-0.9999, Math.min(0.9999, Math.sin(lat * Math.PI / 180)));
@@ -118,7 +137,7 @@
       for (var ty = Math.floor(top / TILE_SIZE); ty <= Math.floor((top + h) / TILE_SIZE); ty++) {
         if (ty < 0 || ty >= n) continue;
         var wx = ((tx % n) + n) % n;
-        tiles.push({ url: TILE_URL.replace("{z}", zoom).replace("{x}", wx).replace("{y}", ty),
+        tiles.push({ url: (tmpl || TILE_URL).replace("{z}", zoom).replace("{x}", wx).replace("{y}", ty),
           dx: Math.round(tx * TILE_SIZE - left), dy: Math.round(ty * TILE_SIZE - top) });
       }
     }
@@ -193,22 +212,31 @@
   }
 
   // Map inset at (x, y) sized w x h. Returns false (and draws nothing) when tiles cannot load.
-  async function drawMap(ctx, x, y, w, h, lat, lng) {
-    var plan = tilePlan(lat, lng, MAP_ZOOM, w, h);
+  async function drawMap(ctx, x, y, w, h, lat, lng, zoom, styleKey) {
+    var style = MAP_STYLES[styleKey] || MAP_STYLES.street;
+    var plan = tilePlan(lat, lng, zoom || MAP_ZOOM, w, h, style.url);
     var imgs = await Promise.all(plan.tiles.map(function (t) { return loadImage(t.url, MAP_TIMEOUT); }));
     if (!imgs.some(function (im) { return !!im; })) return false;
+    var oplan = null, oimgs = [];
+    if (style.overlay) {
+      oplan = tilePlan(lat, lng, zoom || MAP_ZOOM, w, h, style.overlay);
+      oimgs = await Promise.all(oplan.tiles.map(function (t) { return loadImage(t.url, MAP_TIMEOUT); }));
+    }
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
     ctx.fillStyle = "#e8e8e8"; ctx.fillRect(x, y, w, h);
     for (var i = 0; i < plan.tiles.length; i++) {
       if (imgs[i]) ctx.drawImage(imgs[i], x + plan.tiles[i].dx, y + plan.tiles[i].dy);
     }
+    if (oplan) for (var j = 0; j < oplan.tiles.length; j++) {
+      if (oimgs[j]) ctx.drawImage(oimgs[j], x + oplan.tiles[j].dx, y + oplan.tiles[j].dy);
+    }
     // marker on the photo's position (the inset is centred on it)
     ctx.beginPath(); ctx.arc(x + plan.markerX, y + plan.markerY, Math.max(4, Math.round(w * 0.03)), 0, Math.PI * 2);
     ctx.fillStyle = "#d93025"; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
     // tile credit, bottom-right of the inset (shrinks to fit the inset width)
-    var label = MAP_CREDIT, fs = Math.max(7, Math.round(w * 0.05));
+    var label = style.credit, fs = Math.max(7, Math.round(w * 0.05));
     ctx.font = fs + "px Arial, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
     var tw = ctx.measureText(label).width;
     while (tw > w - 10 && fs > 7) { fs -= 1; ctx.font = fs + "px Arial, sans-serif"; tw = ctx.measureText(label).width; }
@@ -259,7 +287,7 @@
         if (!hasFix) continue; // no fix: the slot stays empty (time + logos still stamp)
         var mw = Math.round(W * 0.2 * sc * ss), mh = Math.round(mw * 0.75);
         var mr = rect(s, mw, mh);
-        await drawMap(ctx, mr.x, mr.y, mw, mh, lat, lng);
+        await drawMap(ctx, mr.x, mr.y, mw, mh, lat, lng, cfg.mapZoom, cfg.mapStyle);
       } else if (el === "text") {
         if (!lines.length) continue;
         var sfs = Math.max(12, Math.round(fs * ss)), slh = Math.round(sfs * 1.3);
@@ -292,7 +320,7 @@
   }
 
   var api = {
-    KEY: KEY, TILE_URL: TILE_URL, MAP_ZOOM: MAP_ZOOM, DEFAULTS: DEFAULTS, SLOTS: SLOTS,
+    KEY: KEY, TILE_URL: TILE_URL, MAP_STYLES: MAP_STYLES, MAP_ZOOM: MAP_ZOOM, DEFAULTS: DEFAULTS, SLOTS: SLOTS,
     mergeConfig: mergeConfig, fmtStampDate: fmtStampDate, fmtCoords: fmtCoords, tilePlan: tilePlan,
     get: get, load: load, save: save, forCategory: forCategory, apply: apply,
     _reset: function () { cfg = null; logoImgs = {}; }
