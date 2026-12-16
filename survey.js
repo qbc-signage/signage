@@ -52,9 +52,10 @@
     }
   }
 
-  async function requestSurveyReturn(objectid) {
+  async function requestSurveyReturn(objectid,formHash,notice,ensureReady) {
     var actorRole=A.getMe()?.role;
-    if ((actorRole!=="survey" && actorRole!=="head_manager") || document.getElementById("survey-return-title")) return;
+    function stillHere(){return notice.isConnected&&location.hash===formHash;}
+    if ((actorRole!=="survey" && actorRole!=="head_manager") || !stillHere() || document.getElementById("survey-return-title")) return;
     function checkQueue(items) {
       if (!Array.isArray(items)) throw new Error("Could not check this phone's photo queue.");
       if (items.some(function (item) { return item.meta?.ownerType === "survey" && item.meta.objectid === objectid; }))
@@ -63,16 +64,19 @@
     var snapshot;
     try {
       if (navigator.onLine === false) throw new Error("Connect to the internet before requesting a return.");
+      ensureReady();
       checkQueue(await PhotoQueue.all());
       var preview = await db.rpc("preview_survey_return", { p_objectid: objectid });
       if (preview.error) throw preview.error;
       snapshot = preview.data;
       if (!snapshot || !snapshot.revision) throw new Error("Could not verify this object. Nothing was deleted.");
+      ensureReady();
     } catch (e) {
-      A.view.prepend(h("p", { class: "msg bad", role: "status", text: e.message || "Could not check progress." }));
+      if(stillHere()){notice.className="note bad";notice.textContent=e.message||"Could not check progress.";}
       return;
     }
-    if (location.hash !== "#survey" || document.getElementById("survey-return-title")) return;
+    if (!stillHere() || document.getElementById("survey-return-title")) return;
+    notice.textContent="";
     var dialog = h("dialog", { "aria-labelledby": "survey-return-title", class: "survey-photo-dialog" });
     var reason = h("textarea", { maxlength: "500", rows: "3", class: "full", "aria-label": "Reason for return" });
     var msg = h("p", { class: "bad", role: "status" });
@@ -85,14 +89,18 @@
       try {
         if (navigator.onLine === false) throw new Error("Connect to the internet to send the request.");
         await PhotoQueue.withSurveyReturn(async function () {
+          if(!stillHere())throw new Error("Reopen this survey before sending the return request.");
+          ensureReady();
           checkQueue(await PhotoQueue.all());
+          if(!stillHere())throw new Error("Reopen this survey before sending the return request.");
+          ensureReady();
           var r = await db.rpc("request_survey_return", { p_objectid: objectid, p_reason: why, p_revision: snapshot.revision });
           if (r.error) throw r.error;
           if (!r.data) throw new Error("Request not confirmed. Refresh the survey list to check before retrying.");
         });
       } catch (e) { msg.textContent = e.message || "Request could not be confirmed."; send.disabled = false; cancel.disabled = false; return; }
       dialog.close(); dialog.remove();
-      if (location.hash === "#survey") await showList();
+      if (stillHere()) await showForm(formHash);
     });
     dialog.append(h("h3", { id: "survey-return-title", text: "Request return for " + objectid + "?" }),
       h("p", { text: "Office or a Head Manager reviews this request. Nothing is deleted now. The object stays assigned to its survey team, and survey edits are paused until the request is approved or declined." }),
@@ -100,7 +108,9 @@
       h("p", { class: "note", text: "If approved, the survey progress and photos will be permanently deleted from the app and Drive before the object is unassigned." }),
       h("label", { class: "fld" }, h("span", { text: "Why are you returning this object?" }), reason), msg, send, cancel);
     dialog.addEventListener("cancel", preventDuringSend);
-    dialog.addEventListener("close", function () { dialog.remove(); });
+    function leave(){if(!stillHere())dialog.close();}
+    root.addEventListener("hashchange",leave);
+    dialog.addEventListener("close", function () { root.removeEventListener("hashchange",leave);dialog.remove(); });
     document.body.appendChild(dialog); dialog.showModal(); reason.focus();
   }
 
@@ -211,13 +221,6 @@
         if (pending[a.objectid]) {
           item.classList.add("return-held");
           item.appendChild(h("p", {class:"return-pending",text: pending[a.objectid].phase === "review" ? "Return pending · Waiting for review. Nothing has been deleted." : "Return pending · Approved. Photo deletion is not complete."}));
-        } else if (me.role === "survey" || me.role === "head_manager") {
-          var sendBack=A.btn("Request return", function (e) {
-            if(e) e.stopPropagation();
-            requestSurveyReturn(a.objectid);
-          },"small grey");
-          sendBack.addEventListener("click",function(e){e.stopPropagation();});
-          item.appendChild(sendBack);
         }
         list.appendChild(item);
       });
@@ -234,23 +237,29 @@
     A.clear();
     var objectid = decodeURIComponent(hash.slice("#survey/".length));
     var status = h("div", { class: "msg", text: "Loading..." });
+    function currentForm(){return status.isConnected&&location.hash===hash;}
     A.view.appendChild(h("h2", { text: "Survey " + objectid }));
     A.view.appendChild(status);
 
     var asset, survey, signsRows, counts = {}, rules = {}, options, catalogue, catById;
     try {
       var a = await db.from("assets").select("*").eq("objectid", objectid).maybeSingle();
+      if (!currentForm())return;
       if (a.error) throw a.error;
       if (!a.data) { status.className = "msg bad"; status.textContent = "Not found, or not assigned to your team."; A.view.appendChild(backToList()); return; }
       asset = a.data;
       var holds=await db.rpc("list_survey_returns");
+      if (!currentForm())return;
       if (holds.error) throw holds.error;
-      if ((holds.data || []).some(function(x){return x.objectid===objectid;})) {
-        status.className="return-pending"; status.textContent="Return pending. Survey edits are paused while Office handles the request.";
+      var held=(holds.data || []).find(function(x){return x.objectid===objectid;});
+      if (held) {
+        status.className="return-pending";
+        status.textContent=held.phase==="drive"?"Return approved. Waiting for verified Drive photo deletion. This object has not been unassigned.":"Return pending. Waiting for review. Survey edits are paused and nothing has been deleted.";
         A.view.appendChild(backToList()); return;
       }
       if (asset.team == null) { status.className = "msg bad"; status.textContent = "Assign a survey team before starting the survey."; A.unassignedAssets?.addLink(A.view); A.view.appendChild(backToList()); return; }
       var s = await db.from("surveys").select("*").eq("objectid", objectid).maybeSingle();
+      if (!currentForm())return;
       if (s.error) throw s.error;
       survey = s.data;
       if (!survey) {
@@ -271,7 +280,8 @@
       var photoRows = rest[1].data || [];
       (rest[2].data || []).forEach(function (r) { rules[r.category] = r; });
       options = rest[3]; catalogue = rest[4]; catById = Signs.byId(catalogue);
-    } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backToList()); return; }
+    } catch (e) { if(currentForm()){status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(backToList());} return; }
+    if(!currentForm())return;
 
     status.textContent = "";
     var readOnly = survey.status !== "in_progress";
@@ -279,6 +289,17 @@
     A.view.appendChild(h("div", { class: "card2" },
       A.row("Zone", asset.zone || "-"), A.row("Sub category", asset.sub_category || "-"),
       A.row("Defect type", asset.defect_type || "-"), A.row("PWA Eng. App.", asset.pwa_eng_app || "-")));
+
+    var me=A.getMe(), canReturn=!readOnly&&asset.stage==="registered"&&(me?.role==="head_manager"||(me?.role==="survey"&&me.team===asset.team));
+    if(canReturn){
+      var returnNotice=h("p",{class:"note",role:"status","aria-live":"polite"});
+      var returnBtn=A.btn("Request return",async function(){
+        returnBtn.disabled=true;returnNotice.className="note";returnNotice.textContent="Checking saved survey progress…";
+        try{await requestSurveyReturn(objectid,hash,returnNotice,assertReturnReady);}
+        finally{if(returnBtn.isConnected)returnBtn.disabled=false;}
+      },"small grey");
+      A.view.appendChild(h("section",{class:"card2","aria-label":"Survey return"},returnBtn,returnNotice));
+    }
 
     // ---- location
     // survey teams (phone) must give a location; Office entering a survey on a PC does not
@@ -308,7 +329,14 @@
     // ---- saving (survey-level fields + per-sign fields)
     var fields = {};            // survey-level: key -> getter
     var signVals = {};          // per sign: slot -> { key: value }
-    var saveStatus = h("div", { class: "note" }), timer = null, saving = false, fieldEdit = 0;
+    var sizeDrafts = {}, customSizes = {}, invalidSizes = new Set();
+    var saveStatus = h("div", { class: "note" }), timer = null, saving = false, fieldEdit = 0, fieldSaved = 0, preparingPhotos = 0, changingMainSign = false;
+    function assertReturnReady(){
+      if(invalidSizes.size)throw new Error("Finish the width and height before requesting a return.");
+      if(changingMainSign)throw new Error("Wait for the sign change to save before requesting a return.");
+      if(saving||fieldSaved!==fieldEdit)throw new Error("Wait for your survey fields to save before requesting a return. If saving failed, tap Save and check again.");
+      if(preparingPhotos)throw new Error("This phone is still preparing a survey photo. Wait for it to upload before requesting a return.");
+    }
     var SIGN_KEYS = ["face_condition", "back_condition", "sign_size", "back_clip"];
     signsRows.forEach(function (r) { signVals[r.slot_no] = { face_condition: r.face_condition, back_condition: r.back_condition, sign_size: r.sign_size, back_clip: r.back_clip }; });
     var slots = {}; signsRows.forEach(function (r) { slots[r.slot_no] = r.sign_id; });
@@ -337,9 +365,67 @@
       var vals = signVals[n] = signVals[n] || {};
       return fld(label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); if (key === "face_condition" || key === "back_condition") refreshPhotoUi(); }));
     }
+    function forgetSizeDraft(n){var wasInvalid=invalidSizes.delete(n);delete sizeDrafts[n];delete customSizes[n];return wasInvalid;}
+    function signSizeField(n,sign) {
+      var vals=signVals[n]=signVals[n]||{}, saved=vals.sign_size==null?"":String(vals.sign_size), mode=Signs.sizeMode(sign), choices=Signs.sizeChoices(sign);
+      var section=h("div",{"aria-label":"Sign size"}), dims=/^([1-9][0-9]{0,5})\s*[x×]\s*([1-9][0-9]{0,5})$/i;
+      function remember(value){invalidSizes.delete(n);vals.sign_size=value;queueSave();}
+      function prior(text){section.appendChild(h("p",{class:"note",text:text}));}
+      if(mode==="none"){
+        if(saved)prior("Previously saved size: "+saved);
+        return section;
+      }
+      if(mode==="standard"){
+        var select=h("select",{"aria-label":"Size (mm)"},h("option",{value:"",text:"-- size (mm) --"}));
+        choices.forEach(function(v){select.appendChild(h("option",{value:String(v),text:String(v)}));});
+        if(saved&&choices.map(String).indexOf(saved)<0)select.appendChild(h("option",{value:saved,text:saved+" (saved size)"}));
+        select.value=saved;select.disabled=readOnly;
+        select.onchange=function(){remember(select.value||null);};
+        section.appendChild(fld("Size (mm)",select));
+        if(sign.size_options_mm==null)prior("Proposal defaults. No sizes are set for this sign in the catalogue.");
+        return section;
+      }
+      var pair=saved.match(dims), normalized=pair?pair[1]+"x"+pair[2]:"", pairs=choices.map(function(v){return v.join("x");});
+      var showCustom=!pairs.length||customSizes[n]===true;
+      if(pairs.length){
+        var picker=h("select",{"aria-label":"Standard size (width × height)"},h("option",{value:"",text:"-- select width × height --"}));
+        pairs.forEach(function(v){picker.appendChild(h("option",{value:v,text:v.replace("x"," × ")+" mm"}));});
+        if(normalized&&pairs.indexOf(normalized)<0)picker.appendChild(h("option",{value:normalized,text:normalized.replace("x"," × ")+" mm (saved size)"}));
+        picker.appendChild(h("option",{value:"custom",text:"Enter custom size"}));
+        picker.value=showCustom?"custom":normalized;picker.disabled=readOnly;
+        picker.onchange=function(){
+          customSizes[n]=picker.value==="custom";
+          delete sizeDrafts[n];
+          if(!customSizes[n])remember(picker.value||null);
+          section.replaceWith(signSizeField(n,sign));
+        };
+        section.appendChild(fld("Standard size (width × height)",picker));
+      }
+      if(showCustom){
+        if(!pairs.length)prior("No standard sizes are set for this sign. Enter width and height, like in the proposal.");
+        var v=sizeDrafts[n]||(pair?[pair[1],pair[2]]:["", ""]);
+        var w=h("input",{type:"text",inputmode:"numeric",maxlength:"6","aria-label":"Width (mm)"});w.value=v[0];w.disabled=readOnly;
+        var l=h("input",{type:"text",inputmode:"numeric",maxlength:"6","aria-label":"Length / height (mm)"});l.value=v[1];l.disabled=readOnly;
+        var warning=h("p",{class:"note bad",role:"status",text:invalidSizes.has(n)?"Enter both measurements in whole millimetres.":""});
+        function customInput(){
+          var a=w.value.trim(),b=l.value.trim();sizeDrafts[n]=[a,b];
+          if(!a&&!b){warning.textContent="";remember(null);return;}
+          if(dims.test(a+"x"+b)){warning.textContent="";remember(a+"x"+b);return;}
+          invalidSizes.add(n);fieldEdit++;clearTimeout(timer);
+          warning.textContent="Enter both measurements in whole millimetres.";
+          cues.status("warn","Sign size not saved","Enter both measurements in whole millimetres.");
+        }
+        w.oninput=customInput;l.oninput=customInput;
+        section.append(fld("Length / height (mm)",l),fld("Width (mm)",w),warning);
+      }
+      if(saved&&!normalized)prior("Previously saved size: "+saved);
+      return section;
+    }
     function collect() { var o = {}; Object.keys(fields).forEach(function (k) { o[k] = fields[k](); }); return o; }
     function queueSave() { if (readOnly) return; fieldEdit++; cues.status("warn","Changes not saved yet","Automatic save is waiting."); saveStatus.className = "note"; saveStatus.textContent = "Not saved yet..."; clearTimeout(timer); timer = setTimeout(save, 1200); }
     async function save() {
+      if(invalidSizes.size){saveStatus.className="note bad";saveStatus.textContent="Finish the width and height before saving.";return false;}
+      if(changingMainSign){timer=setTimeout(save,800);return false;}
       if (saving) { timer = setTimeout(save, 800); return true; }
       var started=fieldEdit; saving = true; cues.status("neutral","Saving fields…","Photos upload separately."); saveStatus.className = "note"; saveStatus.textContent = "Saving...";
       var r = await db.from("surveys").update(collect()).eq("id", survey.id).select("id").maybeSingle();
@@ -354,6 +440,7 @@
       }
       saving = false;
       if (r.error) { cues.status("bad","Could not save all fields",r.error.message); saveStatus.className = "note bad"; saveStatus.textContent = "Not saved: " + r.error.message; return false; }
+      fieldSaved=started;
       if(started===fieldEdit)cues.status("ok","Fields saved","Photos upload separately.");
       else cues.status("warn","Newer changes not saved yet","Automatic save is waiting.");
       saveStatus.className = "note ok"; saveStatus.textContent = "Saved"; return true;
@@ -447,6 +534,7 @@
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
+        preparingPhotos++;
         try {
           try { await getPosition(); } catch (e0) { /* stamp works without a fix too */ }
           var blob = await Photos.compress(f, { category: cat, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
@@ -456,6 +544,7 @@
           drawQueued();
           refreshPhotoUi();
         } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = "Photo failed: " + (e.message || e); }
+        finally{preparingPhotos--;}
       };
       photoUi[k] = text;
       var cam = h("button", { text: "Take photo: " + label, class: "small", onclick: function () { file.click(); } });
@@ -478,17 +567,26 @@
         h("div", null, h("b", { text: "Main sign" }), h("div", { text: sg ? sg.code + " - " + sg.name : "not picked" })));
       if (!readOnly) {
         line.appendChild(h("button", { text: sg ? "Change" : "Pick sign", class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
-          var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: 1, sign_id: sign.id }, { onConflict: "survey_id,slot_no" }).select("id").single();
-          if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
-          slots[1] = sign.id; rowIds[1] = r.data.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
+          if(slots[1]===sign.id)return;
+          if(saving||changingMainSign){saveStatus.className="note bad";saveStatus.textContent="Wait for the current save before changing the sign.";return;}
+          changingMainSign=true;
+          try{
+            var r = await db.from("survey_signs").upsert({ survey_id: survey.id, slot_no: 1, sign_id: sign.id, sign_size:null }, { onConflict: "survey_id,slot_no" }).select("id").single();
+            if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Sign not saved: " + r.error.message; return; }
+            var needsSave=forgetSizeDraft(1);
+            (signVals[1]=signVals[1]||{}).sign_size=null;
+            slots[1] = sign.id; rowIds[1] = r.data.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
+            if(needsSave)queueSave();
+          }finally{changingMainSign=false;}
         }); } }));
         if (sg) line.appendChild(h("button", { text: "Remove", class: "small grey", onclick: async function () {
           if (!confirm("Remove the sign and its plates, with their details? Photos already taken stay saved.")) return;
           var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", 1);
           if (!r.error && plateRows.length) r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("is_plate", true);
           if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
-          plateRows.forEach(function (pr) { delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; });
-          plateRows = []; delete slots[1]; delete signVals[1]; delete rowIds[1]; renderSlots(); renderSignSections(); renderPlates(); recount(); refreshPhotoUi(); } }));
+          var needsSave=forgetSizeDraft(1);
+          plateRows.forEach(function (pr) { needsSave=forgetSizeDraft(pr.slot_no)||needsSave;delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; });
+          plateRows = []; delete slots[1]; delete signVals[1]; delete rowIds[1]; renderSlots(); renderSignSections(); renderPlates(); recount(); refreshPhotoUi();if(needsSave)queueSave(); } }));
       }
       slotBox.appendChild(line);
     }
@@ -504,7 +602,8 @@
             var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("id", pr.id);
             if (r.error) { saveStatus.className = "note bad"; saveStatus.textContent = "Not removed: " + r.error.message; return; }
             plateRows = plateRows.filter(function (x) { return x.slot_no !== pr.slot_no; });
-            delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; renderPlates(); renderSignSections(); recount(); refreshPhotoUi(); } })));
+            var needsSave=forgetSizeDraft(pr.slot_no);
+            delete slots[pr.slot_no]; delete signVals[pr.slot_no]; delete rowIds[pr.slot_no]; renderPlates(); renderSignSections(); recount(); refreshPhotoUi();if(needsSave)queueSave(); } })));
       });
       if (!readOnly) {
         var add = h("button", { text: "Add plate", class: "small grey", onclick: function () { Signs.pick(catalogue.filter(function (item) { return item.code !== "UNKNOWN" && item.id !== slots[1] && !plateRows.some(function (x) { return x.sign_id === item.id; }); }), async function (picked) {
@@ -527,7 +626,7 @@
         signSections.appendChild(h("div", { class: "card2" },
           h("b", { text: (isPlate ? "Plate" : "Sign " + n) + (sg ? ": " + sg.code : "") + " - sign face" }),
           signField(n, "face_condition", "Sign face condition"),
-          signField(n, "sign_size", "Sign size"),
+          signSizeField(n,sg),
           signField(n, "back_condition", "Back of sign condition"),
           signField(n, "back_clip", "Back clip"),
           photoControl("survey_face", n, "sign face"),
