@@ -223,7 +223,7 @@
     return {forget:function(ids){if(layer)forget(ids);}};
   }
   function pendingReturnReview(parent,onDecision) {
-    var panel = h("section", {class:"return-review"}, h("h3", {text:"Returns awaiting Office"}));
+    var panel = h("section", {class:"return-review"}, h("h3", {text:"Returns awaiting review"}));
     var rows = h("div"), msg = h("p", {class:"note",role:"status"});
     panel.append(rows,msg); parent.appendChild(panel);
     load();
@@ -234,7 +234,7 @@
       if (r.error) { msg.textContent = "Could not load pending returns. Refresh to check."; return; }
       if (!r.data?.length) { msg.textContent = "No pending return requests."; return; }
       r.data.forEach(function (item) {
-        var c = h("div", {class:"return-review-card"}, h("strong",{text:item.objectid}), h("p",{class:"note",text:"Requested by "+item.team+": "+item.reason}));
+        var c = h("div", {class:"return-review-card"}, h("strong",{text:item.objectid}), h("p",{class:"note",text:(item.requester_role==="head_manager"?"Requested by Head Manager · assigned to ":"Requested by ")+item.team+": "+item.reason}));
         if (item.phase === "review") {
           var details = h("div");
           var open = A.btn("Review return", function(){open.disabled=true; review(item,details,open);},"small");

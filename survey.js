@@ -53,7 +53,8 @@
   }
 
   async function requestSurveyReturn(objectid) {
-    if (A.getMe()?.role !== "survey" || document.getElementById("survey-return-title")) return;
+    var actorRole=A.getMe()?.role;
+    if ((actorRole!=="survey" && actorRole!=="head_manager") || document.getElementById("survey-return-title")) return;
     function checkQueue(items) {
       if (!Array.isArray(items)) throw new Error("Could not check this phone's photo queue.");
       if (items.some(function (item) { return item.meta?.ownerType === "survey" && item.meta.objectid === objectid; }))
@@ -77,7 +78,7 @@
     var msg = h("p", { class: "bad", role: "status" });
     var cancel = A.btn("Cancel", function () { dialog.close(); dialog.remove(); }, "grey");
     function preventDuringSend(e) { if (send.disabled) e.preventDefault(); }
-    var send = A.btn("Send request to Office", async function () {
+    var send = A.btn("Send request for review", async function () {
       var why = reason.value.trim();
       if (!why || why.length > 500) { msg.textContent = "Enter a reason, up to 500 characters."; reason.focus(); return; }
       send.disabled = true; cancel.disabled = true;
@@ -94,8 +95,9 @@
       if (location.hash === "#survey") await showList();
     });
     dialog.append(h("h3", { id: "survey-return-title", text: "Request return for " + objectid + "?" }),
-      h("p", { text: "Office will review this request. Nothing is deleted now. The object stays with your team, and survey edits are paused until Office decides." }),
-      h("p", { class: "note", text: "If Office approves, the survey progress and photos will be permanently deleted from the app and Drive before the object is unassigned." }),
+      h("p", { text: "Office or a Head Manager reviews this request. Nothing is deleted now. The object stays assigned to its survey team, and survey edits are paused until the request is approved or declined." }),
+      actorRole==="head_manager" ? h("p", { class: "note", text: "Check with the survey team that any photos on their phone have synced. After sending, open Returns awaiting review to verify the saved progress and photos before you approve." }) : null,
+      h("p", { class: "note", text: "If approved, the survey progress and photos will be permanently deleted from the app and Drive before the object is unassigned." }),
       h("label", { class: "fld" }, h("span", { text: "Why are you returning this object?" }), reason), msg, send, cancel);
     dialog.addEventListener("cancel", preventDuringSend);
     dialog.addEventListener("close", function () { dialog.remove(); });
@@ -208,8 +210,8 @@
         item.onclick = function () { open(a.objectid); };
         if (pending[a.objectid]) {
           item.classList.add("return-held");
-          item.appendChild(h("p", {class:"return-pending",text: pending[a.objectid].phase === "review" ? "Return pending · Waiting for Office review. Nothing has been deleted." : "Return pending · Office approved. Photo deletion is not complete."}));
-        } else if (me.role === "survey") {
+          item.appendChild(h("p", {class:"return-pending",text: pending[a.objectid].phase === "review" ? "Return pending · Waiting for review. Nothing has been deleted." : "Return pending · Approved. Photo deletion is not complete."}));
+        } else if (me.role === "survey" || me.role === "head_manager") {
           var sendBack=A.btn("Request return", function (e) {
             if(e) e.stopPropagation();
             requestSurveyReturn(a.objectid);
