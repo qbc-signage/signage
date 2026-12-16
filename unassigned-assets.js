@@ -6,30 +6,31 @@
   function addLink(parent) {
     if (allowed()) parent.appendChild(A.btn("Assign survey teams", function () { location.hash = route; }, "small grey"));
   }
-  function addMapPicker(parent, onAssigned) {
+  function addMapPicker(parent, onAssigned, routeBack) {
     var details=h("details", {class:"card2"}, h("summary",{text:"Choose multiple objects on a map"}));
     parent.appendChild(details);
-    var map, layer, pins=new Map(), groups=new Map(), chosen=new Set(), busy=false, ready=false, missing=0, LIMIT=100;
+    var map, layer, pins=new Map(), groups=new Map(), chosen=new Set(), busy=false, ready=false, missing=0, LIMIT=1000, BATCH=100, unknownAssignment=false;
     var coords=new Map(), clusters=new Map(), groupOf=new Map();
     var palette=["#1565c0","#7034a1","#087f5b","#a61e4d","#306315","#91431b","#3a4a9f","#007b8c","#814281","#59694a","#b02c23","#374151"];
     var state=h("p",{class:"note",role:"status"}), selected=h("p",{class:"note",role:"status"}), outcome=h("div",{role:"status"});
     var area=h("div",{class:"map",style:"height:clamp(280px,39vh,430px)","aria-label":"Unassigned objects map"});
     var team=h("select",{"aria-label":"Survey team for the selected objects"},h("option",{text:"Choose a survey team",value:""}));
     var idsText=h("p",{class:"note",style:"overflow-wrap:anywhere;max-height:7em;overflow:auto"});
-    var size=h("input",{type:"number",min:"1",max:"100",step:"1",value:"50",inputmode:"numeric"});
+    var size=h("input",{type:"number",min:"1",max:"1000",step:"1",value:"50",inputmode:"numeric"});
     var clusterState=h("p",{class:"note",role:"status"});
     var pick=h("select",{"aria-label":"Group to select or move into"});
     var groupActions=h("div",{hidden:""}), legend=h("div",{class:"note",style:"display:flex;flex-wrap:wrap;gap:5px;margin:6px 0"});
     var autoBox=h("section",{class:"card2","aria-label":"Group nearby objects"}, h("b",{text:"Group nearby objects"}),
       h("p",{class:"note",text:"Preview groups by distance. Nothing is assigned until you choose a survey team and confirm."}),
-      h("label",{class:"fld"},h("span",{text:"Objects per group (1–100)"}),size));
+      h("label",{class:"fld"},h("span",{text:"Objects per group (1–1,000)"}),size));
+    function nfmt(n){return n.toLocaleString("en-US");}
     function groupColor(id){return palette[(id-1)%palette.length];}
     function refreshGroups(){
       var previous=+pick.value, shown=0;pick.replaceChildren(h("option",{text:"Choose a group",value:""}));legend.replaceChildren();
       clusters.forEach(function(ids,id){if(ids.size){
-        pick.appendChild(h("option",{text:"Group "+id+" ("+ids.size+")",value:String(id)}));
+        pick.appendChild(h("option",{text:"Group "+id+" ("+nfmt(ids.size)+")",value:String(id)}));
         if(shown++<12){var dot=h("span",{"aria-hidden":"true",style:"display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:4px;background:"+groupColor(id)});
-          legend.appendChild(h("span",{class:"badge",style:"background:#f1f5f9;padding:3px 7px;margin:0"},dot,h("span",{text:"Group "+id+" ("+ids.size+")"})));}
+          legend.appendChild(h("span",{class:"badge",style:"background:#f1f5f9;padding:3px 7px;margin:0"},dot,h("span",{text:"Group "+id+" ("+nfmt(ids.size)+")"})));}
       }});
       if(shown>12)legend.appendChild(h("span",{text:"All groups are in the picker below."}));
       if(clusters.get(previous)?.size)pick.value=String(previous);
@@ -39,16 +40,31 @@
       var id=+pick.value, valid=!!clusters.get(id)?.size;
       selectGroup.disabled=busy||!valid;moveGroup.disabled=busy||!valid||!chosen.size;
     }
-    var buildGroups=A.btn("Create groups",function(){
-      if(!ready||busy||!root.AssetProximity)return;
+    function backgroundGroups(points,n){
+      return new Promise(function(resolve,reject){
+        var worker=new Worker("asset-proximity.js?v=group-scale-1");
+        var timer=setTimeout(function(){finish(new Error("Grouping took too long. Reload the map and try again."));},30000);
+        function finish(error,groups){clearTimeout(timer);worker.terminate();if(error)reject(error);else resolve(groups);}
+        worker.onmessage=function(e){if(e.data.error)finish(new Error(e.data.error));else if(Array.isArray(e.data.groups))finish(null,e.data.groups);else finish(new Error("No verified grouping result."));};
+        worker.onerror=function(){finish(new Error("Could not start grouping. Reload the map and try again."));};
+        worker.postMessage({points:points,size:n});
+      });
+    }
+    var buildGroups=A.btn("Create groups",async function(){
+      if(!ready||busy||!details.isConnected)return;
+      var n=Number(size.value);
+      if(!Number.isInteger(n)||n<1||n>LIMIT){clusterState.textContent="Enter a whole number from 1 to 1,000.";return;}
+      busy=true;refresh();clusterState.textContent="Grouping "+coords.size.toLocaleString("en-US")+" objects…";
       try{
-        var n=Number(size.value), output=root.AssetProximity.group(Array.from(coords.values()),n);
+        var output=await backgroundGroups(Array.from(coords.values()),n);
+        if(!details.isConnected)return;
         clusters.clear();groupOf.clear();
         output.forEach(function(ids,i){clusters.set(i+1,new Set(ids));ids.forEach(function(id){groupOf.set(id,i+1);});});
         groups.forEach(paint); refreshGroups();refresh();
         var full=output.filter(function(g){return g.length===n;}).length, extra=output.length-full;
-        clusterState.textContent=(full?full+(full===1?" group of ":" groups of ")+n:"")+(extra?(full?" and one smaller group of ":"One group of ")+output[output.length-1].length:"")+". Nothing assigned.";
-      }catch(e){clusterState.textContent=e.message||"Could not create groups.";}
+        clusterState.textContent=(full?nfmt(full)+(full===1?" group of ":" groups of ")+nfmt(n):"")+(extra?(full?" and one smaller group of ":"One group of ")+nfmt(output[output.length-1].length):"")+". Nothing assigned.";
+      }catch(e){if(details.isConnected)clusterState.textContent=e.message||"Could not create groups.";}
+      finally{busy=false;if(details.isConnected)refresh();}
     },"small");
     var resetGroups=A.btn("Clear groups",function(){
       if(busy)return;clusters.clear();groupOf.clear();groups.forEach(paint);refreshGroups();refresh();clusterState.textContent="Groups cleared. No assignments changed.";
@@ -60,7 +76,7 @@
     var moveGroup=A.btn("Move selected into this group",function(){
       var target=+pick.value,set=clusters.get(target);if(busy||!set||!chosen.size)return;
       var incoming=Array.from(chosen).filter(function(id){return !set.has(id);});
-      if(set.size+incoming.length>LIMIT){clusterState.textContent="A group can contain at most 100 objects. Move a smaller selection.";return;}
+      if(set.size+incoming.length>LIMIT){clusterState.textContent="A group can contain at most 1,000 objects. Move a smaller selection.";return;}
       incoming.forEach(function(id){var old=clusters.get(groupOf.get(id));if(old)old.delete(id);set.add(id);groupOf.set(id,target);});
       groups.forEach(paint);refreshGroups();clusterState.textContent=incoming.length+" moved into Group "+target+" in the preview. Nothing assigned.";
     },"small grey");
@@ -68,13 +84,13 @@
     autoBox.append(buildGroups,resetGroups,clusterState);
     groupActions.append(legend,h("label",{class:"fld"},h("span",{text:"Preview group"}),pick),selectGroup,moveGroup);
     autoBox.appendChild(groupActions);
-    details.append(h("p",{class:"note",text:"Tap pins to select them. Orange means selected. For a shared pin, choose its objects from the popup. Assign up to 100 at once."}),state,area, autoBox, selected,idsText,
+    details.append(h("p",{class:"note",text:"Tap pins to select them. Orange means selected. For a shared pin, choose its objects from the popup. Assign up to 1,000 to one team per confirmation."}),state,area, autoBox, selected,idsText,
       h("label",{class:"fld"},h("span",{text:"Team for selected objects"}),team));
     function refresh() {
-      selected.textContent=chosen.size+" selected";
+      selected.textContent=nfmt(chosen.size)+" selected";
       idsText.textContent=Array.from(chosen).join(", ");
-      save.disabled=busy||!team.value||!chosen.size; save.classList.toggle("grey",save.disabled);
-      clear.disabled=busy||!chosen.size; team.disabled=busy;
+      save.disabled=busy||unknownAssignment||!team.value||!chosen.size; save.classList.toggle("grey",save.disabled);
+      clear.disabled=busy||!chosen.size; team.disabled=busy;size.disabled=busy;pick.disabled=busy;if(routeBack)routeBack.disabled=busy;
       buildGroups.disabled=busy||!ready||!coords.size; resetGroups.disabled=busy||!clusters.size; groupSelection();
     }
     function countPins() {
@@ -93,7 +109,7 @@
       var g=pins.get(id); if(!g)return;
       if(chosen.has(id))chosen.delete(id);
       else if(chosen.size<LIMIT)chosen.add(id);
-      else {state.textContent="Select up to 100 objects per assignment.";return;}
+      else {state.textContent="Select up to 1,000 objects per assignment.";return;}
       paint(g);refresh();countPins();
     }
     function addPin(a) {
@@ -104,37 +120,71 @@
         pin.on("click",function(){
           if(busy)return;
           if(g.ids.size===1){toggle(Array.from(g.ids)[0]);pin.closeTooltip();return;}
-          var wrap=h("div",null,h("b",{text:"Objects at this location"}));
-          g.ids.forEach(function(id){
-            var suffix=groupOf.has(id)?" (Group "+groupOf.get(id)+")":"";
-            var b=A.btn((chosen.has(id)?"Deselect ":"Select ")+id+suffix,function(){toggle(id);b.textContent=(chosen.has(id)?"Deselect ":"Select ")+id+suffix;},"small grey");wrap.appendChild(b);
-          });
+          var wrap=h("div",null,h("b",{text:"Objects at this location"})), entries=Array.from(g.ids), list=h("div"), pageIndex=0;
+          function renderPopup(){
+            list.replaceChildren();
+            list.appendChild(h("p",{class:"note",text:(pageIndex+1)+"–"+Math.min(pageIndex+50,entries.length)+" of "+entries.length}));
+            entries.slice(pageIndex,pageIndex+50).forEach(function(id){
+              var suffix=groupOf.has(id)?" (Group "+groupOf.get(id)+")":"";
+              var b=A.btn((chosen.has(id)?"Deselect ":"Select ")+id+suffix,function(){toggle(id);b.textContent=(chosen.has(id)?"Deselect ":"Select ")+id+suffix;},"small grey");list.appendChild(b);
+            });
+            if(pageIndex>0)list.appendChild(A.btn("Previous 50",function(){pageIndex-=50;renderPopup();},"small grey"));
+            if(pageIndex+50<entries.length)list.appendChild(A.btn("Next 50",function(){pageIndex+=50;renderPopup();},"small grey"));
+          }
+          wrap.appendChild(list);renderPopup();
           root.L.popup({maxHeight:240}).setLatLng(pt).setContent(wrap).openOn(map);
         });
       }
       g.ids.add(a.objectid);pins.set(a.objectid,g);
     }
     function forget(ids) {
-      ids.forEach(function(id){var g=pins.get(id);if(g){g.ids.delete(id);pins.delete(id);coords.delete(id);var prior=clusters.get(groupOf.get(id));if(prior)prior.delete(id);groupOf.delete(id);if(!g.ids.size){layer.removeLayer(g.pin);groups.delete(g.key);}else paint(g);}chosen.delete(id);});
+      var touched=new Set();
+      ids.forEach(function(id){var g=pins.get(id);if(g){touched.add(g);g.ids.delete(id);pins.delete(id);coords.delete(id);var prior=clusters.get(groupOf.get(id));if(prior)prior.delete(id);groupOf.delete(id);}chosen.delete(id);});
+      touched.forEach(function(g){if(g.ids.size)paint(g);else{layer.removeLayer(g.pin);groups.delete(g.key);}});
       refreshGroups();refresh();countPins();
     }
-    var clear=A.btn("Clear selection",function(){Array.from(chosen).forEach(toggle);},"small grey");
+    var clear=A.btn("Clear selection",function(){
+      if(busy)return;
+      var touched=new Set(Array.from(chosen,function(id){return pins.get(id);}).filter(Boolean));
+      chosen.clear();touched.forEach(paint);refresh();countPins();
+    },"small grey");
     var save=A.btn("Assign selected objects",async function(){
-      if(busy||!chosen.size||!team.value||!allowed()||!details.isConnected)return;
-      var ids=Array.from(chosen), code=team.value;
-      if(!confirm("Assign these "+ids.length+" object(s) to "+code+"?\n\n"+ids.join(", ")))return;
-      busy=true;refresh();outcome.replaceChildren(h("p",{text:"Assigning selected objects..."}));
-      try {
-        var reply=await db.rpc("assign_unassigned_assets",{p_objectids:ids,p_team:code}), rows=reply.data;
-        if(reply.error||!Array.isArray(rows)||rows.length!==ids.length||new Set(rows.map(function(r){return r.objectid;})).size!==ids.length||rows.some(function(r){return ids.indexOf(r.objectid)<0||typeof r.assigned!=="boolean";}))throw Error("No verified reply");
-        var ok=rows.filter(function(r){return r.assigned;}).map(function(r){return r.objectid;}), missed=rows.filter(function(r){return !r.assigned;}).map(function(r){return r.objectid;});
-        if(map)map.closePopup(); forget(ok);
-        outcome.replaceChildren(h("p",{text:ok.length+" assigned to "+code+". "+missed.length+" skipped."}));
-        if(ok.length)outcome.appendChild(h("p",{class:"note",text:"Assigned: "+ok.join(", ")}));
-        if(missed.length)outcome.appendChild(h("p",{class:"note bad",text:"Skipped: "+missed.join(", ")+". Refresh to check which are still unassigned."}));
-        onAssigned();
-      }catch(e){outcome.replaceChildren(h("p",{class:"bad",text:"Assignment not confirmed. Refresh and check these objects before trying again: "+ids.join(", ")}));}
-      finally {busy=false;refresh();}
+      if(busy||unknownAssignment||!chosen.size||chosen.size>LIMIT||!team.value||!allowed()||!details.isConnected)return;
+      var ids=Array.from(chosen).sort(), code=team.value;
+      if(!confirm("Assign "+nfmt(ids.length)+" selected object(s) to "+code+"? Stay on this screen until the totals appear."))return;
+      busy=true;refresh();
+      var total=Math.ceil(ids.length/BATCH), assigned=0, skipped=[], history=[], uncertain=[], notSent=[], internalNavigation=false;
+      var progress=h("p",{role:"status"}), meter=h("progress",{max:String(total),value:"0","aria-label":"Confirmed assignment batches",style:"width:100%"});
+      outcome.replaceChildren(progress,meter);
+      var preventLeave=function(e){if(!internalNavigation){e.preventDefault();e.returnValue="";}};
+      root.addEventListener("beforeunload",preventLeave);
+      try{
+        for(var i=0;i<total;i++){
+          if(!details.isConnected)break;
+          var batch=ids.slice(i*BATCH,(i+1)*BATCH), pending=new Set(batch);
+          progress.textContent="Assigning batch "+(i+1)+" of "+total+" to "+code+". "+nfmt(assigned)+" assigned, "+nfmt(skipped.length)+" skipped so far.";
+          try{
+            var reply=await db.rpc("assign_unassigned_assets",{p_objectids:batch,p_team:code}), rows=reply.data;
+            if(reply.error||!Array.isArray(rows)||rows.length!==batch.length||rows.some(function(r){return !r||!pending.delete(r.objectid)||typeof r.assigned!=="boolean";}))throw Error("No verified reply");
+            var ok=rows.filter(function(r){return r.assigned;}).map(function(r){return r.objectid;}), missed=rows.filter(function(r){return !r.assigned;}).map(function(r){return r.objectid;});
+            assigned+=ok.length;skipped.push.apply(skipped,missed);history.push("Batch "+(i+1)+": "+ok.length+" assigned, "+missed.length+" skipped.");
+            if(details.isConnected){if(map)map.closePopup();forget(ok);meter.value=i+1;}
+          }catch(e){uncertain=batch;notSent=ids.slice((i+1)*BATCH);unknownAssignment=true;history.push("Batch "+(i+1)+": not confirmed. No later batch was sent.");break;}
+        }
+        if(!details.isConnected)return;
+        if(assigned){var left=Array.from(clusters.values()).filter(function(set){return set.size;}).length;clusterState.textContent=left?"Groups updated. "+nfmt(left)+(left===1?" preview group remains.":" preview groups remain."):"No objects remain in the preview groups.";}
+        outcome.replaceChildren(h("p",{text:nfmt(assigned)+" assigned to "+code+". "+nfmt(skipped.length)+" skipped."}));
+        if(uncertain.length){
+          outcome.appendChild(h("p",{class:"bad",text:uncertain.length+" not confirmed. "+notSent.length+" not sent. Reload before retrying; the unconfirmed batch may already have assigned some objects."}));
+          outcome.appendChild(A.btn("Reload map and check",function(){internalNavigation=true;location.reload();},"small"));
+        }
+        var log=h("details",{class:"card2"},h("summary",{text:"Batch results"}));
+        history.forEach(function(s){log.appendChild(h("p",{class:"note",text:s}));});
+        if(skipped.length)log.appendChild(h("p",{class:"note",text:"Skipped: "+skipped.join(", ")}));
+        if(uncertain.length)log.appendChild(h("p",{class:"note",text:"Not confirmed: "+uncertain.join(", ")}));
+        if(notSent.length)log.appendChild(h("p",{class:"note",text:"Not sent: "+notSent.join(", ")}));
+        outcome.appendChild(log);if(assigned)onAssigned();
+      }finally{root.removeEventListener("beforeunload",preventLeave);busy=false;if(details.isConnected)refresh();}
     },"small");
     details.append(clear,save,outcome); team.onchange=refresh;refresh();
     details.ontoggle=async function(){
@@ -270,10 +320,11 @@
     var search = h("input", {type:"search",class:"full",placeholder:"Find by exact OBJECTID","aria-label":"OBJECTID"});
     var status = h("p", {role:"status",class:"msg"}), list = h("div"), count = 0, cursor = null, chosenId = "", generation = 0;
     var more = A.btn("Show next 50", function () { load(false); }, "small grey"); more.hidden = true;
-    var mapPicker=addMapPicker(A.view,function(){load(true);});
+    var back=A.backBtn();
+    var mapPicker=addMapPicker(A.view,function(){load(true);},back);
     A.view.appendChild(search);
     A.view.appendChild(A.btn("Find object", function () { load(true); }, "small grey"));
-    A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(more); A.view.appendChild(A.backBtn());
+    A.view.appendChild(status); A.view.appendChild(list); A.view.appendChild(more); A.view.appendChild(back);
     async function load(reset) {
       var seq = ++generation;
       if (reset) { count = 0; cursor = null; chosenId = search.value.trim(); list.replaceChildren(); }

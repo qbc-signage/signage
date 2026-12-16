@@ -3,7 +3,7 @@
   "use strict";
   function compareId(a,b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }
   function group(points, size) {
-    if (!Number.isInteger(size) || size<1 || size>100) throw new Error("Enter a whole number from 1 to 100.");
+    if (!Number.isInteger(size) || size<1 || size>1000) throw new Error("Enter a whole number from 1 to 1,000.");
     var dedup=new Set(), sphere=Math.PI/180;
     var live=points.map(function(p){
       if(typeof p.id!=="string"||!p.id||dedup.has(p.id)||!Number.isFinite(p.lat)||!Number.isFinite(p.lng)||Math.abs(p.lat)>90||Math.abs(p.lng)>180)throw new Error("Invalid or repeated map point.");
@@ -13,6 +13,7 @@
     });
     live.sort(function(a,b){return b.lat-a.lat||a.lng-b.lng||compareId(a,b);});
     if(size===1)return live.map(function(p){return [p.id];});
+    if(size>=live.length && live.length)return [live.map(function(p){return p.id;})];
     function tree(points,d,parent) {
       if(!points.length)return null;
       var ax=d%3;points.sort(function(a,b){return a.xyz[ax]-b.xyz[ax]||compareId(a,b);});
@@ -42,5 +43,7 @@
     return out;
   }
   if(typeof module!=="undefined"&&module.exports)module.exports={group:group};
-  else root.AssetProximity={group:group};
+  else if(typeof WorkerGlobalScope!=="undefined" && root instanceof WorkerGlobalScope){
+    root.onmessage=function(e){try{root.postMessage({groups:group(e.data.points,e.data.size)});}catch(err){root.postMessage({error:err.message||"Could not create groups."});}};
+  }else root.AssetProximity={group:group};
 })(typeof window!=="undefined"?window:globalThis);
