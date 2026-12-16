@@ -11,12 +11,8 @@
   function isNetErr(e) { return e instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false) || /failed to fetch|network|load failed|timed out|timeout/i.test(String((e && e.message) || e)); }
   function dist(a, b) { var R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r; var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
   function fmtDist(m) { return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1) + " km"; }
-  function getPosition() {
-    return new Promise(function (res) {
-      if (!navigator.geolocation) return res(null);
-      navigator.geolocation.getCurrentPosition(function (p) { lastFix = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; res(lastFix); }, function () { res(null); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-    });
-  }
+  // Fresh GPS when possible; indoors it falls back to the last known position (up to 24 h old).
+  async function getPosition() { lastFix = await Photos.locate(lastFix); return lastFix; }
   async function kvGet(k) { try { return await Store.kvGet(k); } catch (e) { return null; } }
   async function kvSet(k, v) { try { await Store.kvSet(k, v); } catch (e) { /* ignore */ } }
   async function kvDel(k) { try { await Store.kvDel(k); } catch (e) { /* ignore */ } }
