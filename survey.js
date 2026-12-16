@@ -343,7 +343,7 @@
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
         try {
-          var blob = await Photos.compress(f);
+          var blob = await Photos.compress(f, { category: cat, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
           await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null, surveySignRowId: plateId,
             lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
           var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push(u);
