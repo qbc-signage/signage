@@ -325,6 +325,7 @@
     ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team, pages: r.data.pages || null };
     try { await Store.kvSet("profile", ME); } catch (e) { /* ignore */ }
     PhotoQueue.init(db);
+    if (window.Stamp) { window.Stamp.load(db); } // cache the photo-stamp settings on this phone (offline stamping)
     route();
   })();
 })();
