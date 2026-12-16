@@ -411,7 +411,7 @@
   async function startOffline() {
     var cached = null; try { cached = await Store.kvGet("profile"); } catch (e) { /* ignore */ }
     if (!cached) return false;
-    ME = cached; clear(); PhotoQueue.init(db); route(); return true;
+    ME = cached; clear(); PhotoQueue.init(db); window.App.teamShifts?.boot(); route(); return true;
   }
   (async function () {
     if (document.readyState === "loading") await new Promise(function(resolve){document.addEventListener("DOMContentLoaded",resolve,{once:true});});
@@ -431,6 +431,7 @@
     try { await Store.kvSet("profile", ME); } catch (e) { /* ignore */ }
     PhotoQueue.init(db);
     if (window.Stamp) { window.Stamp.load(db); } // cache the photo-stamp settings on this phone (offline stamping)
+    window.App.teamShifts?.boot();
     route();
   })();
 })();

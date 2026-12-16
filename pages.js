@@ -5,6 +5,8 @@
 
   // roles: who may ever use the page. fixed: always on for those roles (cannot be switched off).
   var CATALOG = [
+    { key: "team_shift", label: "My shift and route", hash: "#team-shift", roles: ["survey", "install"], fixed: true },
+    { key: "team_locations", label: "Team locations and priorities", hash: "#team-locations", roles: ["office", "head_manager", "factory"] },
     { key: "survey", label: function (r) { return r === "survey" ? "To survey" : "Survey list (enter a survey on PC)"; }, hash: "#survey", roles: ["survey", "office", "head_manager"] },
     { key: "awaiting", label: "Awaiting proposal", hash: "#awaiting", roles: ["office", "head_manager"] },
     { key: "proposals", label: "Proposals", hash: "#proposals", roles: ["office", "head_manager"] },
@@ -55,6 +57,7 @@
       return keys.some(function (k) {
         var p = CATALOG.filter(function (x) { return x.key === k; })[0];
         if (!p || p.roles.indexOf(me.role) < 0) return false;
+        if (k === "team_shift") return !me.pages || me.pages.indexOf(me.role) >= 0;
         if (p.fixed && isOfficeRole(me.role)) return true;
         return !me.pages || me.pages.indexOf(k) >= 0;
       });

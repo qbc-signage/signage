@@ -18,6 +18,21 @@
   input.import-file { min-height: 44px; font-size: 15px; }
   input.import-file::file-selector-button { min-height: 44px; padding: 8px 12px; margin-right: 8px; background: #edf4ff; color: #173d70; border: 1px solid #abc2de; border-radius: 8px; font: inherit; cursor: pointer; }
   p { line-height: 1.5; }
+  .shift-strip { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; border-radius:9px; background:#e8f4ff; padding:10px; color:#17395d; margin:0 0 12px; }
+  .shift-strip[hidden] { display:none; }
+  .shift-card :is(select,input[type=search]) { box-sizing:border-box; display:block; width:100%; min-height:44px; margin:8px 0; font:16px system-ui,sans-serif; }
+  .shift-auto { display:flex; align-items:center; gap:6px; margin:5px 0; }
+  .shift-route-marker { background:none; border:0; display:flex; justify-content:center; align-items:center; }
+  .shift-route-bubble { white-space:nowrap; min-width:30px; padding:4px 5px; box-sizing:border-box; border:2px solid #fff; border-radius:15px; background:#4b3285; color:#fff; font:700 13px/17px system-ui,sans-serif; text-align:center; box-shadow:0 1px 4px #2228; }
+  .shift-route-bubble.priority { background:#994117; }
+  .shift-route-pages { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .shift-stop button { margin-left:8px; }
+  .shift-card .note { margin:7px 0; }
+  .shift-map { height:clamp(250px,39vh,460px); }
+  .shift-team-row { padding:8px 0; border-bottom:1px solid #e2e8f0; }
+  .shift-stop { overflow-wrap:anywhere; }
+  .shift-stop a { display:inline-block; min-height:42px; align-content:center; margin:4px 10px 0 0; }
+  .shift-stop .shift-nav { background:#1a73e8; color:#fff; border-radius:8px; text-decoration:none; padding:0 12px; }
   .row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eee; }
   .import-mapping select,.manual-asset-form input,.manual-asset-form select { min-height:44px; }
   .import-map-sample { margin:4px 0 10px; overflow-wrap:anywhere; }
@@ -213,10 +228,12 @@ button.fc-jump { width:auto; min-height:42px; margin-top:8px; padding:6px 11px; 
 <script src="photoviewer.js"></script>
 <script src="store-save-revision.js"></script>
 <script src="photoqueue.js?v=survey-office-review-1"></script>
-<script src="app.js?v=flex-asset-intake-1"></script>
+<script src="app.js?v=shift-route-2"></script>
 <script src="work-list.js?v=interface-review-1"></script>
 <script src="form-cues.js?v=interface-review-2"></script>
-<script src="pages.js?v=unassigned-assets-1"></script>
+<script src="pages.js?v=shift-route-2"></script>
+<script src="route-order.js?v=shift-route-2"></script>
+<script src="team-shifts.js?v=shift-route-2"></script>
 <script src="signs.js?v=group-filter-1"></script>
 <script src="survey.js?v=return-form-size-1"></script>
 <script src="asset-proximity.js?v=group-scale-1"></script>
