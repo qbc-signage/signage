@@ -14,15 +14,8 @@
     return "";
   }
 
-  function getPosition() {
-    return new Promise(function (res) {
-      if (!navigator.geolocation) return res(null);
-      navigator.geolocation.getCurrentPosition(
-        function (p) { lastFix = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; res(lastFix); },
-        function () { res(null); },
-        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
-    });
-  }
+  // Fresh GPS when possible; indoors it falls back to the last known position (up to 24 h old).
+  async function getPosition() { lastFix = await Photos.locate(lastFix); return lastFix; }
   function dist(a, b) { // metres, haversine
     var R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
     var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
@@ -196,7 +189,7 @@
       }
       var rest = await Promise.all([
         db.from("survey_signs").select("id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id),
-        db.from("photos").select("category,sign_no,survey_sign_row_id").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null),
+        db.from("photos").select("id,category,sign_no,survey_sign_row_id,drive_file_id,taken_at").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per").eq("owner_type", "survey"),
         loadOptions(), Signs.load(db, true)
       ]);
@@ -291,7 +284,7 @@
     }
 
     // ---- photos (saved on the phone first, uploaded in the background)
-    var photoUi = {}, localThumbs = {};
+    var photoUi = {}, localThumbs = {}, savedDraw = {};
     function waiverFor(cat, n) {
       var post = fields.post_condition ? fields.post_condition() : survey.post_condition;
       return photoWaiver(cat, { post_condition: post }, signVals[n] || {}, catById[slots[n]]);
@@ -332,29 +325,66 @@
         ui.textContent = done + " saved" + (wait ? ", " + wait + " waiting to upload" : "") + (waiver ? " (not required: " + waiver + ")" : " (need " + min + ")");
       });
       queueNote.textContent = p.total ? p.total + " photo(s) waiting to upload" + (p.stuck ? " - " + p.stuck + " failed, open Home to retry" : "") + ". Keep this app open until it reaches 0." : "";
+      Object.keys(savedDraw).forEach(function (k2) { savedDraw[k2](); });
       photoChecks=p; showChecks();
       return p;
     }
     function photoControl(cat, n, label) {
       var k = key(cat, n), plateId = plateRows.some(function (r) { return r.slot_no === n; }) ? rowIds[n] : null;
       var thumbKey = k + "|" + (plateId || ""), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
-      (localThumbs[thumbKey] || []).forEach(function (u) { thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" })); });
+      var savedWrap = h("div", { class: "thumbs" });
+      function drawQueued() {
+        thumbs.replaceChildren();
+        (localThumbs[thumbKey] || []).forEach(function (t) {
+          var im = h("img", { src: t.u, class: "thumb", style: "width:64px;cursor:pointer" });
+          im.onclick = function () {
+            if (!root.Viewer) return;
+            Viewer.open({ url: t.u, canRemove: !readOnly, onRemove: async function () {
+              await PhotoQueue.discard(t.qid);
+              localThumbs[thumbKey] = (localThumbs[thumbKey] || []).filter(function (x) { return x.qid !== t.qid; });
+              drawQueued(); refreshPhotoUi();
+            } });
+          };
+          thumbs.appendChild(im);
+        });
+      }
+      drawQueued();
+      // Photos already saved on the server: tap to view full screen; removable until the survey is submitted.
+      function drawSaved() {
+        savedWrap.replaceChildren();
+        photoRows.filter(function (p) { return validPhoto(p.category, p.sign_no, p.survey_sign_row_id) && key(p.category, p.sign_no) === k; }).forEach(function (p) {
+          var im = h("img", { class: "thumb", style: "width:64px;cursor:pointer;background:#eee", alt: "loading" });
+          if (root.Viewer) Viewer.loadInto(db, im, p.drive_file_id);
+          im.onclick = function () {
+            if (!im.src || !root.Viewer) return;
+            Viewer.open({ url: im.src, canRemove: !readOnly && navigator.onLine !== false, onRemove: async function () {
+              var err = await Photos.remove(db, p.id);
+              if (err) throw new Error(err);
+              photoRows = photoRows.filter(function (x) { return x.id !== p.id; });
+              recount(); refreshPhotoUi();
+            } });
+          };
+          savedWrap.appendChild(im);
+        });
+      }
+      savedDraw[k] = drawSaved; drawSaved();
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
         try {
+          try { await getPosition(); } catch (e0) { /* stamp works without a fix too */ }
           var blob = await Photos.compress(f, { category: cat, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
-          await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null, surveySignRowId: plateId,
+          var qid = await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null, surveySignRowId: plateId,
             lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
-          var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push(u);
-          thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" }));
+          var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push({ u: u, qid: qid });
+          drawQueued();
           refreshPhotoUi();
         } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = "Photo failed: " + (e.message || e); }
       };
       photoUi[k] = text;
       var cam = h("button", { text: "Take photo: " + label, class: "small", onclick: function () { file.click(); } });
       if (readOnly) cam.disabled = true;
-      return h("div", null, cam, file, text, thumbs);
+      return h("div", null, cam, file, text, thumbs, savedWrap);
     }
 
     // ---- 1. FULL SIGN photo comes first (it becomes the defect photo in the proposal)
@@ -448,7 +478,7 @@
     });
     A.view.appendChild(queueNote);
     unsubForm = PhotoQueue.onChange(function () {
-      db.from("photos").select("category,sign_no,survey_sign_row_id").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null).then(function (r) {
+      db.from("photos").select("id,category,sign_no,survey_sign_row_id,drive_file_id,taken_at").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null).then(function (r) {
         if (r.data) { photoRows = r.data; recount(); }
         refreshPhotoUi();
       });
