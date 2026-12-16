@@ -10,7 +10,9 @@
   "use strict";
   var KEY = "photo_stamp";
   var CACHE = "photo_stamp_cfg";
-  var TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"; // same tiles the survey map already uses
+  // Esri World Street Map: Google-Maps-like road style (Saleem's choice, Dec 16), free, no key, CORS-clean
+  var TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+  var MAP_CREDIT = "Esri, HERE, Garmin, © OpenStreetMap contributors";
   var TILE_SIZE = 256, MAP_ZOOM = 17, MAP_TIMEOUT = 2500;
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -18,13 +20,23 @@
 
   function mergeConfig(raw) {
     var c = (raw && typeof raw === "object") ? raw : {};
+    var custom = (c.customLogo && typeof c.customLogo.data === "string" && c.customLogo.data.indexOf("data:image/") === 0)
+      ? { data: c.customLogo.data, name: String(c.customLogo.name || "logo") } : null;
+    var logos = ["both", "ashghal", "qbc", "custom", "none"].indexOf(c.logos) >= 0 ? c.logos : "both";
+    if (logos === "custom" && !custom) logos = "both";
+    var scale = Number(c.sizeScale);
     return {
       enabled: c.enabled !== false,
-      logos: ["both", "ashghal", "qbc", "none"].indexOf(c.logos) >= 0 ? c.logos : "both",
+      logos: logos,
       showDateTime: c.showDateTime !== false,
       showCoords: c.showCoords !== false,
       showMap: c.showMap !== false,
-      categories: (c.categories && typeof c.categories === "object") ? c.categories : {}
+      categories: (c.categories && typeof c.categories === "object") ? c.categories : {},
+      sizeScale: isFinite(scale) ? Math.min(1.6, Math.max(0.6, scale)) : 1,
+      mapPos: ["tl", "tr", "bl", "br"].indexOf(c.mapPos) >= 0 ? c.mapPos : "tl",
+      textPos: ["tl", "tr", "bl", "br"].indexOf(c.textPos) >= 0 ? c.textPos : "tr",
+      logosEdge: c.logosEdge === "top" ? "top" : "bottom",
+      customLogo: custom
     };
   }
 
@@ -110,7 +122,13 @@
     });
   }
   var logoImgs = {};
-  function logo(kind) { // kind: 'ashghal' | 'qbc'
+  function logo(kind, cfg) { // kind: 'ashghal' | 'qbc' | 'custom'
+    if (kind === "custom") {
+      var data = cfg && cfg.customLogo ? cfg.customLogo.data : null;
+      var key = "custom_" + (data ? data.length + "_" + data.slice(30, 62) : "none");
+      if (!logoImgs[key]) logoImgs[key] = data ? loadImage(data, 5000) : Promise.resolve(null);
+      return logoImgs[key];
+    }
     if (!logoImgs[kind]) {
       var src = kind === "ashghal" ? root.LOGO_ASHGHAL : root.LOGO_QBC;
       logoImgs[kind] = src ? loadImage(src, 5000) : Promise.resolve(null);
@@ -140,10 +158,11 @@
     ctx.beginPath(); ctx.arc(x + plan.markerX, y + plan.markerY, Math.max(4, Math.round(w * 0.03)), 0, Math.PI * 2);
     ctx.fillStyle = "#d93025"; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
-    // tile credit, bottom-right of the inset
-    var fs = Math.max(9, Math.round(w * 0.05)), label = "© OpenStreetMap contributors";
+    // tile credit, bottom-right of the inset (shrinks to fit the inset width)
+    var label = MAP_CREDIT, fs = Math.max(7, Math.round(w * 0.05));
     ctx.font = fs + "px Arial, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
     var tw = ctx.measureText(label).width;
+    while (tw > w - 10 && fs > 7) { fs -= 1; ctx.font = fs + "px Arial, sans-serif"; tw = ctx.measureText(label).width; }
     ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillRect(x + w - tw - 8, y + h - fs - 6, tw + 8, fs + 6);
     ctx.fillStyle = "#333"; ctx.fillText(label, x + w - tw - 4, y + h - 6);
     ctx.restore();
@@ -154,55 +173,66 @@
   }
 
   // Draw the stamp onto an already-sized photo canvas. meta: { lat, lng, takenAt, category }.
+  // Layout (Head Manager controls): sizeScale, map corner, text corner, logos edge, custom logo.
   async function apply(canvas, meta, cfgIn) {
     var cfg = cfgIn || get();
     if (!cfg || !cfg.enabled) return;
     var ctx = canvas.getContext("2d");
     var W = canvas.width, H = canvas.height;
-    var pad = Math.round(W * 0.012);
-    var fs = Math.max(14, Math.round(W * 0.021));
+    var sc = cfg.sizeScale || 1;
+    var pad = Math.round(W * 0.012 * sc);
+    var fs = Math.max(13, Math.round(W * 0.021 * sc));
     var lat = meta && meta.lat != null ? Number(meta.lat) : null;
     var lng = meta && meta.lng != null ? Number(meta.lng) : null;
     var hasFix = lat != null && lng != null && isFinite(lat) && isFinite(lng);
     var takenAt = meta && meta.takenAt ? meta.takenAt : Date.now();
+    var lineH = Math.round(fs * 1.3);
 
-    // top-right: date+time line, then the coordinates line (right-aligned white text with a dark outline)
+    var mw = Math.round(W * 0.2 * sc), mh = Math.round(mw * 0.75);
+
+    // text lines: date+time, then coordinates (white with a dark outline), in the chosen corner
     var lines = [];
     if (cfg.showDateTime) lines.push(fmtStampDate(takenAt));
     if (cfg.showCoords && hasFix) lines.push(fmtCoords(lat, lng));
     if (lines.length) {
+      var right = cfg.textPos[1] === "r", top = cfg.textPos[0] === "t";
+      var sameCorner = cfg.showMap && hasFix && cfg.mapPos === cfg.textPos;
+      var ty = top ? pad : H - pad - lines.length * lineH;
+      if (sameCorner) ty += top ? (mh + pad) : -(mh + pad);
       ctx.save();
       ctx.font = "bold " + fs + "px Arial, sans-serif";
-      ctx.textAlign = "right"; ctx.textBaseline = "top";
+      ctx.textAlign = right ? "right" : "left"; ctx.textBaseline = "top";
       lines.forEach(function (line, i) {
-        var ly = pad + i * Math.round(fs * 1.3);
+        var ly = ty + i * lineH, lx = right ? W - pad : pad;
         ctx.lineWidth = Math.max(2, Math.round(fs / 7)); ctx.strokeStyle = "rgba(0,0,0,0.8)";
-        ctx.strokeText(line, W - pad, ly);
-        ctx.fillStyle = "#fff"; ctx.fillText(line, W - pad, ly);
+        ctx.strokeText(line, lx, ly);
+        ctx.fillStyle = "#fff"; ctx.fillText(line, lx, ly);
       });
       ctx.restore();
     }
 
-    // top-left: small map inset (silently skipped when offline or without a fix)
+    // small map inset in the chosen corner (silently skipped when offline or without a fix)
     if (cfg.showMap && hasFix) {
-      var mw = Math.round(W * 0.2), mh = Math.round(mw * 0.75);
-      await drawMap(ctx, pad, pad, mw, mh, lat, lng);
+      var mx = cfg.mapPos[1] === "r" ? W - pad - mw : pad;
+      var my = cfg.mapPos[0] === "t" ? pad : H - pad - mh;
+      await drawMap(ctx, mx, my, mw, mh, lat, lng);
     }
 
-    // bottom: Ashghal logo left, Qatar Building Company logo right (matches the approved report branding)
+    // logos along the chosen edge: Ashghal left, QBC right (matches the approved report branding);
+    // a custom uploaded logo goes in the center of the edge
     var want = cfg.logos === "both" ? ["ashghal", "qbc"] : (cfg.logos === "none" ? [] : [cfg.logos]);
     if (want.length) {
-      var lh = Math.max(28, Math.round(H * 0.085));
+      var lh = Math.max(26, Math.round(H * 0.085 * sc));
+      var ly = cfg.logosEdge === "top" ? pad : H - pad - lh;
       for (var i = 0; i < want.length; i++) {
-        var img = await logo(want[i]);
+        var img = await logo(want[i], cfg);
         if (!img || !img.width) continue;
         var lw = Math.round(img.width * (lh / img.height));
-        var bx = want[i] === "qbc" ? W - pad - lw : pad;
-        var by = H - pad - lh;
+        var bx = want[i] === "qbc" ? W - pad - lw : (want[i] === "custom" ? Math.round((W - lw) / 2) : pad);
         ctx.save();
         ctx.fillStyle = "rgba(255,255,255,0.85)";
-        roundRect(ctx, bx - 5, by - 5, lw + 10, lh + 10, 6); ctx.fill();
-        ctx.drawImage(img, bx, by, lw, lh);
+        roundRect(ctx, bx - 5, ly - 5, lw + 10, lh + 10, 6); ctx.fill();
+        ctx.drawImage(img, bx, ly, lw, lh);
         ctx.restore();
       }
     }
