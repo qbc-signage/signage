@@ -47,6 +47,7 @@
   }
 
   function zoom(src) {
+    if (root.Viewer) { Viewer.open({ url: src }); return; }
     var box = h("div", { class: "modal" }, h("div", { class: "modal-in" },
       h("img", { src: src, style: "width:100%" }), A.btn("Close", function () { box.remove(); }, "grey")));
     document.body.appendChild(box);
