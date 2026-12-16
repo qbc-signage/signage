@@ -72,7 +72,7 @@
     function next() { while (active < 3 && queue.length) { (function (job) { active++; var done = function () { active--; next(); }; if (cache[job.id]) { job.ok(cache[job.id]); done(); return; } Photos.dataUrl(db, job.id).then(function (u) { cache[job.id] = u; job.ok(u); done(); }, function (e) { job.fail(e); done(); }); })(queue.shift()); } }
     return function (id, ok, fail) { queue.push({ id: id, ok: ok, fail: fail }); next(); };
   }
-  function zoom(src) { var box = h("div", { class: "modal" }, h("div", { class: "modal-in" }, h("img", { src: src, style: "width:100%" }), A.btn("Close", function () { box.remove(); }, "grey"))); document.body.appendChild(box); }
+  function zoom(src) { if (root.Viewer) { Viewer.open({ url: src }); return; } var box = h("div", { class: "modal" }, h("div", { class: "modal-in" }, h("img", { src: src, style: "width:100%" }), A.btn("Close", function () { box.remove(); }, "grey"))); document.body.appendChild(box); }
 
   async function showDetail(hash) {
     if (!allowed()) return;
