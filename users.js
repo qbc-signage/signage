@@ -21,22 +21,65 @@
   }
   function pagesLabel(u) { if (!u.pages) return "all pages for the role"; return u.pages.length + " page(s)"; }
 
-  async function show() {
+  async function show(success) {
     A.clear();
     var me = A.getMe(), isHM = me.role === "head_manager";
     var status = h("div", { class: "msg", text: "Loading..." });
     A.view.appendChild(h("h2", { text: "Users" })); A.view.appendChild(status);
     var users = [], teams = [];
     try {
-      var r = await db.from("app_users").select("email,name,role,team,username,active,pages").order("name").range(0, 999);
+      var r = await db.from("app_users").select("email,name,role,team,username,active,pages,created_at").order("name").range(0, 999);
       if (r.error) throw r.error; users = r.data;
       var t = await db.from("teams").select("code,name,type,active").order("code");
       if (t.error) throw t.error; teams = t.data.filter(function (x) { return x.active !== false; });
     } catch (e) { status.className = "msg bad"; status.textContent = "Error: " + (e.message || e); A.view.appendChild(A.backBtn()); return; }
     status.textContent = users.length + " user(s)";
-    var msg = h("div", { class: "msg" });
+    var msg = h("div", { class: success ? "msg ok" : "msg", text:typeof success==="string"?success:"",role:"status" });
     // roles this person may hand out
     var myRoles = isHM ? ROLES : ROLES.filter(function (x) { return x[0] === "survey" || x[0] === "install" || x[0] === "factory"; });
+
+    function lifecycle(u, box) {
+      var intro=h("p",{class:"note",text:"Checking whether this login has history…",role:"status"}), actions=h("div"), panel=h("section",{class:"card2 user-lifecycle"},h("h3",{text:"Delete or change email"}),h("p",{class:"note",text:u.email}),intro,actions);
+      box.appendChild(panel);
+      var reason={sign_in:"This email has a sign-in record. Switch the user off to keep its history.",work:"This account has linked work or activity. Switch it off to keep the records.",team_work:"This team's assignments are not tracked by individual user. Signage cannot confirm this account is unused. Switch it off instead.",audit:"This account has audit history beyond its initial setup. Switch it off to keep the records.",history_unknown:"Signage cannot verify the full history. Switch the user off instead.",protected:"This is the last active Head Manager. It cannot be removed.",busy:"Another change is in progress. Nothing was changed. Check again in a moment.",changed:"This user changed. Close this form and reopen it before retrying.",email_in_use:"That email already has a Signage entry, sign-in, or linked records. Nothing was changed."};
+      async function call(p){var r=await db.rpc("signage_unused_user",p);if(r.error)throw r.error;if(!r.data||r.data.email!==u.email||typeof r.data.allowed!=="boolean")throw Error("Unconfirmed user status");return r.data;}
+      function message(text,err){intro.textContent=text;intro.className=err?"msg bad":"note";}
+      async function check(){
+        actions.replaceChildren();message("Checking whether this login has history…",false);
+        try{
+          var r=await call({p_action:"check",p_email:u.email,p_created_at:u.created_at});if(!panel.isConnected)return;
+          if(!r.allowed){message(reason[r.reason]||"History could not be verified. Switch the user off instead.",false);return;}
+          if(!r.created_at)throw Error("Unconfirmed account version");
+          message("No sign-in or linked work found. The original setup audit entry will be kept.",false);
+          actions.append(A.btn("Change Google email",function(){emailForm(r.created_at);},"small grey"),A.btn("Delete user",function(){deleteForm(r.created_at);},"small user-delete"));
+        }catch(_e){if(panel.isConnected){message("Could not check history. Delete and email change are unavailable.",true);actions.replaceChildren(A.btn("Check again",check,"small grey"));}}
+      }
+      var cancel=function(){void check();};
+      function deleteForm(stamp){
+        message("Remove only this Signage login: "+u.email+". This does not remove a Google account, a team or any work. This cannot be undone.",false);
+        var typed=h("input",{type:"email",autocomplete:"off"}), commit=A.btn("Permanently delete user",function(){void apply("delete",stamp,typed.value.trim().toLowerCase(),null,commit);},"small user-delete");
+        commit.disabled=true;typed.oninput=function(){commit.disabled=typed.value.trim().toLowerCase()!==u.email;};actions.replaceChildren(fld("Type the current email to confirm",typed),commit,A.btn("Cancel",cancel,"small grey"));
+      }
+      function emailForm(stamp){
+        message("Replace the Signage login for "+u.email+". The replacement keeps the same role, team and pages, and starts switched off. Google itself is not changed.",false);
+        var email=h("input",{type:"email",autocomplete:"off",placeholder:"new@example.com"}), next=A.btn("Review email change",function(){
+          var v=email.value.trim().toLowerCase();if(!email.validity.valid||!v||v===u.email){message("Enter a different valid Google email.",true);return;}
+          message("Change "+u.email+" to "+v+"? The old Signage login is removed. The replacement starts switched off.",false);
+          var commit=A.btn("Confirm email change",function(){void apply("change_email",stamp,u.email,v,commit);},"small user-delete");actions.replaceChildren(commit,A.btn("Cancel",cancel,"small grey"));
+        },"small");actions.replaceChildren(fld("New Google email",email),next,A.btn("Cancel",cancel,"small grey"));
+      }
+      async function apply(action,stamp,confirmEmail,newEmail,button){
+        if(button.disabled||!panel.isConnected)return;
+        actions.querySelectorAll("button,input").forEach(function(x){x.disabled=true;});message("Rechecking history and saving…",false);
+        try{
+          var r=await call({p_action:action,p_email:u.email,p_created_at:stamp,p_new_email:newEmail,p_confirm:confirmEmail});if(!panel.isConnected)return;
+          if(!r.allowed){message(reason[r.reason]||"Nothing was changed. Check history again.",true);actions.replaceChildren(A.btn("Check again",check,"small grey"));return;}
+          if((action==="delete"&&r.deleted!==true)||(action==="change_email"&&r.new_email!==newEmail))throw Error("Unconfirmed result");
+          await show(action==="delete"?"Unused Signage login deleted.":"Signage email changed to "+newEmail+". The replacement is switched off.");
+        }catch(_e){if(panel.isConnected){message("The result could not be confirmed. Reload Users and check before trying again.",true);actions.replaceChildren(A.btn("Reload Users",function(){show();},"small grey"));}}
+      }
+      void check();
+    }
 
     // ---- the form used for both Add and Edit
     function pageChoices(role, current) {
@@ -73,7 +116,7 @@
       box.appendChild(fld("Username (optional)", uname));
       if (isSelf) box.appendChild(h("p", { class: "note", text: "You cannot change your own role, team or pages." })); else box.appendChild(pagesBox);
       if (!u) box.appendChild(h("p", { class: "note", text: "A Factory user is created OFF. Only the Head Manager can switch it on." }));
-      if (u) box.appendChild(h("p", { class: "note", text: "To change a person\u0027s Google account: add the new email as a new user, then switch this one off. Their history stays with the old user." }));
+      if (u && (!isHM || isSelf)) box.appendChild(h("p", { class: "note", text: isSelf ? "You cannot delete your own sign-in or change its email here." : "Only the Head Manager can delete an unused login or change its Google email." }));
       var out = h("div", { class: "msg" });
       box.appendChild(A.btn(u ? "Save changes" : "Add user", async function () {
         out.className = "msg"; out.textContent = "Saving...";
@@ -96,6 +139,7 @@
         show();
       }));
       box.appendChild(A.btn("Cancel", function () { box.remove(); }, "grey")); box.appendChild(out);
+      if(u && isHM && !isSelf) lifecycle(u,box);
       return box;
     }
 
@@ -134,7 +178,7 @@
     A.view.appendChild(search); A.view.appendChild(roleFilter);
     A.view.appendChild(h("label", { style: "display:block;margin-top:8px" }, showOff, h("span", { text: " Show users that are off" })));
     A.view.appendChild(list);
-    A.view.appendChild(h("p", { class: "note", text: "Pages control what each person sees in the app. The data itself is protected by role and team rules in the database. Users are never deleted; switch them off instead." }));
+    A.view.appendChild(h("p", { class: "note", text: "Pages control what each person sees in the app. The data itself is protected by role and team rules in the database. The Head Manager can delete or change only verified unused sign-ins. For accounts with history, use Switch off." }));
     A.view.appendChild(A.backBtn());
     render();
   }
