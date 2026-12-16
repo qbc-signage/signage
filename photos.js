@@ -6,13 +6,19 @@
   function toBlob(canvas, q) { return new Promise(function (res) { canvas.toBlob(res, "image/jpeg", q); }); }
 
   // Shrink any phone photo to a JPEG of about 150 KB (keeps orientation).
-  async function compress(file) {
+  // meta { category, lat, lng, takenAt }: when the Photo stamp settings cover this
+  // category, the stamp is drawn onto the photo before the size check below.
+  async function compress(file, meta) {
     var bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
     var scale = Math.min(1, MAX_DIM / Math.max(bmp.width, bmp.height));
     var canvas = document.createElement("canvas");
     canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
     canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
     if (bmp.close) bmp.close();
+    if (meta && root.Stamp) {
+      try { var sc = root.Stamp.forCategory(meta.category); if (sc) await root.Stamp.apply(canvas, meta, sc); }
+      catch (e) { /* a stamp problem never blocks the photo */ }
+    }
     var q = 0.8, blob = await toBlob(canvas, q);
     while (blob.size > TARGET_BYTES && q > 0.35) { q -= 0.1; blob = await toBlob(canvas, q); }
     return blob;
