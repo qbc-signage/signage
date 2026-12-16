@@ -66,5 +66,47 @@
   // 60-day clean-up for one CM (Office only; the script re-checks the rules itself)
   async function deleteCm(db, cmNo) { return call(db, { action: "delete_cm_photos", cm_no: cmNo }); }
 
-  root.Photos = { compress: compress, upload: upload, uploadTest: uploadTest, dataUrl: dataUrl, deleteCm: deleteCm };
+  // Soft-delete one photo. The server (remove_photo RPC) checks role/team and that the work
+  // is not submitted yet, and writes the audit row. Returns null on success, else the error text.
+  async function remove(db, photoId) {
+    var r = await db.rpc("remove_photo", { p_photo_id: photoId });
+    if (r.error) return r.error.message || "Remove failed.";
+    return r.data || null;
+  }
+
+  // ---- capture-time location ------------------------------------------------------
+  var FIX_KEY = "photos_last_fix", lastChainAt = 0, lastChainFix = null;
+  function readStoredFix() {
+    try {
+      var c = JSON.parse(root.localStorage.getItem(FIX_KEY) || "null");
+      return (c && isFinite(c.lat) && isFinite(c.lng) && c.at) ? c : null;
+    } catch (e) { return null; }
+  }
+  function storeFix(f) { try { root.localStorage.setItem(FIX_KEY, JSON.stringify(f)); } catch (e) { /* ignore */ } }
+  function onceGeo(opts) {
+    return new Promise(function (res) {
+      if (typeof navigator === "undefined" || !navigator.geolocation) return res(null);
+      navigator.geolocation.getCurrentPosition(function (p) {
+        res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() });
+      }, function () { res(null); }, opts);
+    });
+  }
+  // Best available fix for a photo: a fresh GPS reading; when that fails (indoors, no signal),
+  // the browser's cached position, then the last stored fix. Cached positions are accepted up to
+  // 24 h old, like GPS camera apps do. A fix less than 5 minutes old is reused as-is, and a fully
+  // failed chain is not retried for 2 minutes, so indoor captures stay quick.
+  async function locate(prev) {
+    var now = Date.now();
+    if (prev && prev.at && now - prev.at < 5 * 60000) return prev;
+    if (now - lastChainAt < 2 * 60000) return lastChainFix || prev || readStoredFix();
+    var fix = await onceGeo({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    if (!fix) fix = await onceGeo({ enableHighAccuracy: false, timeout: 5000, maximumAge: 24 * 3600000 });
+    if (!fix && prev && prev.at && now - prev.at < 24 * 3600000) fix = prev;
+    if (!fix) { var c = readStoredFix(); if (c && now - c.at < 24 * 3600000) fix = c; }
+    lastChainAt = Date.now(); lastChainFix = fix;
+    if (fix) { if (!fix.at) fix.at = now; storeFix(fix); }
+    return fix;
+  }
+
+  root.Photos = { compress: compress, upload: upload, uploadTest: uploadTest, dataUrl: dataUrl, deleteCm: deleteCm, remove: remove, locate: locate };
 })(window);
