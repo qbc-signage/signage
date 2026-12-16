@@ -18,25 +18,74 @@
 
   var DEFAULTS = { enabled: true, logos: "both", showDateTime: true, showCoords: true, showMap: true, categories: {} };
 
+  // ---- config ---------------------------------------------------------------------
+  // Slots: tl tr bl br bc (bottom-center). Each holds one element:
+  // 'map' | 'text' | 'none' | 'logo:ashghal' | 'logo:qbc' | 'logo:custom:<id>'.
+  // 'map' and 'text' can each appear in one slot only; logos may repeat.
+  var SLOTS = ["tl", "tr", "bl", "br", "bc"];
+  function validLogo(x) {
+    return (x && typeof x.data === "string" && x.data.indexOf("data:image/") === 0)
+      ? { id: String(x.id || "l" + x.data.length), name: String(x.name || "logo"), data: x.data } : null;
+  }
+  function validElement(v, logos) {
+    if (v === "map" || v === "text") return v;
+    if (v === "logo:ashghal" || v === "logo:qbc") return v;
+    if (typeof v === "string" && v.indexOf("logo:custom:") === 0 &&
+        logos.some(function (l) { return "logo:custom:" + l.id === v; })) return v;
+    return "none";
+  }
   function mergeConfig(raw) {
     var c = (raw && typeof raw === "object") ? raw : {};
-    var custom = (c.customLogo && typeof c.customLogo.data === "string" && c.customLogo.data.indexOf("data:image/") === 0)
-      ? { data: c.customLogo.data, name: String(c.customLogo.name || "logo") } : null;
-    var logos = ["both", "ashghal", "qbc", "custom", "none"].indexOf(c.logos) >= 0 ? c.logos : "both";
-    if (logos === "custom" && !custom) logos = "both";
+    var logos = Array.isArray(c.customLogos) ? c.customLogos.map(validLogo).filter(Boolean) : [];
+    var legacy = validLogo(c.customLogo);
+    if (legacy && !logos.some(function (l) { return l.data === legacy.data; })) logos.push(legacy);
     var scale = Number(c.sizeScale);
+    var slotSizes = {};
+    SLOTS.forEach(function (s) {
+      var v = c.slotSizes && c.slotSizes[s] != null ? Number(c.slotSizes[s]) : 1;
+      slotSizes[s] = isFinite(v) ? Math.min(2, Math.max(0.5, v)) : 1;
+    });
+    var slots = {};
+    if (c.slots && typeof c.slots === "object") {
+      SLOTS.forEach(function (s) { slots[s] = validElement(c.slots[s], logos); });
+    } else {
+      // migrate a v1 config (mapPos/textPos/logosEdge/logos/customLogo), default = the classic layout
+      SLOTS.forEach(function (s) { slots[s] = "none"; });
+      function free(preferred) {
+        for (var i = 0; i < preferred.length; i++) if (slots[preferred[i]] === "none") return preferred[i];
+        return null;
+      }
+      var mp = SLOTS.indexOf(c.mapPos) >= 0 && c.mapPos !== "bc" ? c.mapPos : "tl";
+      var tp = SLOTS.indexOf(c.textPos) >= 0 && c.textPos !== "bc" ? c.textPos : "tr";
+      if (c.showMap !== false) { slots[mp] = "map"; }
+      var ts = slots[tp] === "none" ? tp : free([tp, "tr", "tl", "br", "bl"]);
+      if (ts) slots[ts] = "text";
+      var edge = c.logosEdge === "top" ? ["tl", "tr"] : ["bl", "br"];
+      var want = c.logos === "both" || c.logos == null ? ["logo:ashghal", "logo:qbc"]
+        : c.logos === "none" ? []
+        : c.logos === "custom" ? ["logo:custom:" + (legacy ? legacy.id : "")]
+        : ["logo:" + c.logos];
+      want.forEach(function (w) {
+        if (w.indexOf("logo:custom:") === 0 && !legacy) return;
+        var s = free(w.indexOf("logo:custom:") === 0 ? ["bc", "bl", "br", "tl", "tr"] : [edge[0], edge[1], "bl", "br", "tl", "tr", "bc"]);
+        if (s) slots[s] = w;
+      });
+    }
+    // map and text at most once each
+    var seen = {};
+    SLOTS.forEach(function (s) {
+      var v = slots[s];
+      if (v === "map" || v === "text") { if (seen[v]) slots[s] = "none"; else seen[v] = true; }
+    });
     return {
       enabled: c.enabled !== false,
-      logos: logos,
       showDateTime: c.showDateTime !== false,
       showCoords: c.showCoords !== false,
-      showMap: c.showMap !== false,
       categories: (c.categories && typeof c.categories === "object") ? c.categories : {},
       sizeScale: isFinite(scale) ? Math.min(1.6, Math.max(0.6, scale)) : 1,
-      mapPos: ["tl", "tr", "bl", "br"].indexOf(c.mapPos) >= 0 ? c.mapPos : "tl",
-      textPos: ["tl", "tr", "bl", "br"].indexOf(c.textPos) >= 0 ? c.textPos : "tr",
-      logosEdge: c.logosEdge === "top" ? "top" : "bottom",
-      customLogo: custom
+      slotSizes: slotSizes,
+      slots: slots,
+      customLogos: logos
     };
   }
 
@@ -106,7 +155,8 @@
     var c = get();
     if (!c.enabled) return null;
     if (cat && c.categories[cat] === false) return null;
-    if (!c.showDateTime && !c.showCoords && !c.showMap && c.logos === "none") return null;
+    var any = SLOTS.some(function (s) { return c.slots[s] !== "none"; });
+    if (!any) return null;
     return c;
   }
 
@@ -122,17 +172,16 @@
     });
   }
   var logoImgs = {};
-  function logo(kind, cfg) { // kind: 'ashghal' | 'qbc' | 'custom'
-    if (kind === "custom") {
-      var data = cfg && cfg.customLogo ? cfg.customLogo.data : null;
-      var key = "custom_" + (data ? data.length + "_" + data.slice(30, 62) : "none");
-      if (!logoImgs[key]) logoImgs[key] = data ? loadImage(data, 5000) : Promise.resolve(null);
-      return logoImgs[key];
+  function logo(kind, cfg) { // kind: 'logo:ashghal' | 'logo:qbc' | 'logo:custom:<id>'
+    var src = null;
+    if (kind === "logo:ashghal") src = root.LOGO_ASHGHAL;
+    else if (kind === "logo:qbc") src = root.LOGO_QBC;
+    else if (kind.indexOf("logo:custom:") === 0) {
+      var id = kind.slice(12), found = (cfg.customLogos || []).filter(function (l) { return l.id === id; })[0];
+      src = found ? found.data : null;
     }
-    if (!logoImgs[kind]) {
-      var src = kind === "ashghal" ? root.LOGO_ASHGHAL : root.LOGO_QBC;
-      logoImgs[kind] = src ? loadImage(src, 5000) : Promise.resolve(null);
-    }
+    if (!src) return Promise.resolve(null);
+    if (!logoImgs[kind]) logoImgs[kind] = loadImage(src, 5000);
     return logoImgs[kind];
   }
   function roundRect(ctx, x, y, w, h, r) {
@@ -173,7 +222,7 @@
   }
 
   // Draw the stamp onto an already-sized photo canvas. meta: { lat, lng, takenAt, category }.
-  // Layout (Head Manager controls): sizeScale, map corner, text corner, logos edge, custom logo.
+  // Layout: five slots (tl tr bl br bc), each assigned by the Head Manager on the settings page.
   async function apply(canvas, meta, cfgIn) {
     var cfg = cfgIn || get();
     if (!cfg || !cfg.enabled) return;
@@ -188,58 +237,62 @@
     var takenAt = meta && meta.takenAt ? meta.takenAt : Date.now();
     var lineH = Math.round(fs * 1.3);
 
-    var mw = Math.round(W * 0.2 * sc), mh = Math.round(mw * 0.75);
-
-    // text lines: date+time, then coordinates (white with a dark outline), in the chosen corner
     var lines = [];
     if (cfg.showDateTime) lines.push(fmtStampDate(takenAt));
     if (cfg.showCoords && hasFix) lines.push(fmtCoords(lat, lng));
-    if (lines.length) {
-      var right = cfg.textPos[1] === "r", top = cfg.textPos[0] === "t";
-      var sameCorner = cfg.showMap && hasFix && cfg.mapPos === cfg.textPos;
-      var ty = top ? pad : H - pad - lines.length * lineH;
-      if (sameCorner) ty += top ? (mh + pad) : -(mh + pad);
-      ctx.save();
-      ctx.font = "bold " + fs + "px Arial, sans-serif";
-      ctx.textAlign = right ? "right" : "left"; ctx.textBaseline = "top";
-      lines.forEach(function (line, i) {
-        var ly = ty + i * lineH, lx = right ? W - pad : pad;
-        ctx.lineWidth = Math.max(2, Math.round(fs / 7)); ctx.strokeStyle = "rgba(0,0,0,0.8)";
-        ctx.strokeText(line, lx, ly);
-        ctx.fillStyle = "#fff"; ctx.fillText(line, lx, ly);
-      });
-      ctx.restore();
+
+    function rect(s, w, h) {
+      switch (s) {
+        case "tl": return { x: pad, y: pad };
+        case "tr": return { x: W - pad - w, y: pad };
+        case "bl": return { x: pad, y: H - pad - h };
+        case "br": return { x: W - pad - w, y: H - pad - h };
+        default:  return { x: Math.round((W - w) / 2), y: H - pad - h }; // bc
+      }
     }
 
-    // small map inset in the chosen corner (silently skipped when offline or without a fix)
-    if (cfg.showMap && hasFix) {
-      var mx = cfg.mapPos[1] === "r" ? W - pad - mw : pad;
-      var my = cfg.mapPos[0] === "t" ? pad : H - pad - mh;
-      await drawMap(ctx, mx, my, mw, mh, lat, lng);
-    }
-
-    // logos along the chosen edge: Ashghal left, QBC right (matches the approved report branding);
-    // a custom uploaded logo goes in the center of the edge
-    var want = cfg.logos === "both" ? ["ashghal", "qbc"] : (cfg.logos === "none" ? [] : [cfg.logos]);
-    if (want.length) {
-      var lh = Math.max(26, Math.round(H * 0.085 * sc));
-      var ly = cfg.logosEdge === "top" ? pad : H - pad - lh;
-      for (var i = 0; i < want.length; i++) {
-        var img = await logo(want[i], cfg);
+    for (var i = 0; i < SLOTS.length; i++) {
+      var s = SLOTS[i], el = cfg.slots[s];
+      if (el === "none") continue;
+      var ss = (cfg.slotSizes && cfg.slotSizes[s]) || 1;   // per-slot size, on top of the global scale
+      if (el === "map") {
+        if (!hasFix) continue; // no fix: the slot stays empty (time + logos still stamp)
+        var mw = Math.round(W * 0.2 * sc * ss), mh = Math.round(mw * 0.75);
+        var mr = rect(s, mw, mh);
+        await drawMap(ctx, mr.x, mr.y, mw, mh, lat, lng);
+      } else if (el === "text") {
+        if (!lines.length) continue;
+        var sfs = Math.max(12, Math.round(fs * ss)), slh = Math.round(sfs * 1.3);
+        var tr = rect(s, 0, lines.length * slh);
+        var align = s === "bc" ? "center" : (s[1] === "r" ? "right" : "left");
+        var tx = s === "bc" ? Math.round(W / 2) : (s[1] === "r" ? W - pad : pad);
+        ctx.save();
+        ctx.font = "bold " + sfs + "px Arial, sans-serif";
+        ctx.textAlign = align; ctx.textBaseline = "top";
+        lines.forEach(function (line, li) {
+          var ly = tr.y + li * slh;
+          ctx.lineWidth = Math.max(2, Math.round(sfs / 7)); ctx.strokeStyle = "rgba(0,0,0,0.8)";
+          ctx.strokeText(line, tx, ly);
+          ctx.fillStyle = "#fff"; ctx.fillText(line, tx, ly);
+        });
+        ctx.restore();
+      } else { // a logo
+        var img = await logo(el, cfg);
         if (!img || !img.width) continue;
-        var lw = Math.round(img.width * (lh / img.height));
-        var bx = want[i] === "qbc" ? W - pad - lw : (want[i] === "custom" ? Math.round((W - lw) / 2) : pad);
+        var slh2 = Math.max(22, Math.round(H * 0.085 * sc * ss));
+        var lw = Math.round(img.width * (slh2 / img.height));
+        var lr = rect(s, lw, slh2);
         ctx.save();
         ctx.fillStyle = "rgba(255,255,255,0.85)";
-        roundRect(ctx, bx - 5, ly - 5, lw + 10, lh + 10, 6); ctx.fill();
-        ctx.drawImage(img, bx, ly, lw, lh);
+        roundRect(ctx, lr.x - 5, lr.y - 5, lw + 10, slh2 + 10, 6); ctx.fill();
+        ctx.drawImage(img, lr.x, lr.y, lw, slh2);
         ctx.restore();
       }
     }
   }
 
   var api = {
-    KEY: KEY, TILE_URL: TILE_URL, MAP_ZOOM: MAP_ZOOM, DEFAULTS: DEFAULTS,
+    KEY: KEY, TILE_URL: TILE_URL, MAP_ZOOM: MAP_ZOOM, DEFAULTS: DEFAULTS, SLOTS: SLOTS,
     mergeConfig: mergeConfig, fmtStampDate: fmtStampDate, fmtCoords: fmtCoords, tilePlan: tilePlan,
     get: get, load: load, save: save, forCategory: forCategory, apply: apply,
     _reset: function () { cfg = null; logoImgs = {}; }
