@@ -11,12 +11,8 @@
   function isNetErr(e) { return e instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false) || /failed to fetch|network|load failed|timed out|timeout/i.test(String((e && e.message) || e)); }
   function dist(a, b) { var R = 6371000, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r; var x = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
   function fmtDist(m) { return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1) + " km"; }
-  function getPosition() {
-    return new Promise(function (res) {
-      if (!navigator.geolocation) return res(null);
-      navigator.geolocation.getCurrentPosition(function (p) { lastFix = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }; res(lastFix); }, function () { res(null); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
-    });
-  }
+  // Fresh GPS when possible; indoors it falls back to the last known position (up to 24 h old).
+  async function getPosition() { lastFix = await Photos.locate(lastFix); return lastFix; }
   async function kvGet(k) { try { return await Store.kvGet(k); } catch (e) { return null; } }
   async function kvSet(k, v) { try { await Store.kvSet(k, v); } catch (e) { /* ignore */ } }
   async function kvDel(k) { try { await Store.kvDel(k); } catch (e) { /* ignore */ } }
@@ -55,7 +51,7 @@
         db.from("proposals").select("id,cm_no,proposed_work,batch").eq("cm_no", job.cm_no).maybeSingle(),
         db.from("factory_records").select("id,cm_no").eq("cm_no", job.cm_no).maybeSingle(),
         db.from("install_items").select("*").eq("job_id", jobId),
-        db.from("photos").select("category,sign_no,owner_type").eq("owner_id", jobId).is("removed_at", null),
+        db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at").eq("owner_id", jobId).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false)]);
       var prop = res[1].data; if (!prop) throw new Error("Proposal not available.");
@@ -64,7 +60,7 @@
       var fitems = res[2].data ? (await db.from("factory_items").select("*").eq("factory_id", res[2].data.id)).data || [] : [];
       var counts = {}; (res[4].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       var catById = {}; res[6].forEach(function (s) { catById[s.id] = { id: s.id, code: s.code, name: s.name, photo_data: s.photo_data }; });
-      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], counts: counts, rules: res[5].data || [], catalogue: catById, at: Date.now() };
+      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, at: Date.now() };
       await kvSet("jobdetail:" + jobId, d); return d;
     } catch (e) {
       var c = await kvGet("jobdetail:" + jobId);
@@ -410,7 +406,12 @@
     var draft = await getDraft(jobId);
     var form = draft ? { job: draft.job, items: draft.items } : { job: { scrap_sign: job.scrap_sign, scrap_sign_qty: job.scrap_sign_qty, scrap_post: job.scrap_post, scrap_post_qty: job.scrap_post_qty, scrap_foundation: job.scrap_foundation, scrap_foundation_qty: job.scrap_foundation_qty, notes: job.notes }, items: {} };
     if (!draft) detail.items.forEach(function (it) { form.items[it.sign_no] = { sign_qty: it.sign_qty, post_qty: it.post_qty, foundation_qty: it.foundation_qty, sign_size_mm: it.sign_size_mm, sign_thickness_mm: it.sign_thickness_mm, post_height_mm: it.post_height_mm, post_mounting_height_mm: it.post_mounting_height_mm, post_thickness_mm: it.post_thickness_mm, fnd_l_mm: it.fnd_l_mm, fnd_w_mm: it.fnd_w_mm, fnd_h_mm: it.fnd_h_mm, scrap_sign_size: it.scrap_sign_size, scrap_post_size: it.scrap_post_size, scrap_foundation_size: it.scrap_foundation_size, remarks: it.remarks }; });
-    var counts = detail.counts, photoUi = {}, saveTimer = null;
+    var counts = detail.counts, photoRows = detail.photos || [], photoUi = {}, saveTimer = null;
+    var canEditPhotos = !locked || isOfficeUser;
+    function photoRemoved(p) {
+      photoRows = photoRows.filter(function (x) { return x.id !== p.id; }); detail.photos = photoRows;
+      var k = p.category + "|" + (p.sign_no || 0); counts[k] = Math.max(0, (counts[k] || 1) - 1); detail.counts = counts;
+    }
     if(!locked && !isOfficeUser && !document.getElementById("install-action-css")){var st=h("style",{id:"install-action-css",text:'.install-action-bar{box-sizing:border-box;position:fixed;bottom:0;left:0;right:0;z-index:5;background:white;border-top:1px solid #d7dce5;box-shadow:0 -3px 12px #12263b1a;padding:10px max(16px,env(safe-area-inset-right)) max(9px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));color:#243851}.install-action-detail{min-height:1.2em;margin:3px 0 8px;color:#44546a;font-size:13px;line-height:1.3}.install-action-buttons{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:8px}.install-action-buttons button{margin:0;min-height:44px;padding:6px 8px;line-height:1.2;font-size:15px}.install-action-buttons .grey{background:white;color:#16488b;border:1px solid #b1c5e2}.install-action-buttons button:disabled{background:#f0f2f6;color:#425269;cursor:default}.install-action-keyboard{display:none}.install-action-spacer{min-height:20px}\n@media(min-width:720px){.install-action-bar{max-width:680px;margin:auto;border-radius:10px 10px 0 0}}\n'});document.head.appendChild(st);}
     var fieldTargets={}, actionBar=null, actionStatus, actionDetail, actionNext, submitButton, localSaveFailed=false, localWritePending=false, viewTick=0, editTick=0;
     function notePersist(promise){var seq=++editTick;localWritePending=true;refresh();return promise.then(function(value){if(seq===editTick){localWritePending=false;localSaveFailed=false;}refresh();return value;},function(err){if(seq===editTick){localWritePending=false;localSaveFailed=true;}refresh();throw err;});}
@@ -447,29 +448,64 @@
     function photoControl(rule, n, minOv) {
       var min = minOv || rule.min_count;
       var k = rule.category + "|" + (n || 0), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
-      (localThumbs[k] || []).forEach(function (u) { thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" })); });
+      var savedWrap = h("div", { class: "thumbs" });
+      function drawQueued() {
+        thumbs.replaceChildren();
+        (localThumbs[k] || []).forEach(function (t) {
+          var im = h("img", { src: t.u, class: "thumb", style: "width:64px;cursor:pointer" });
+          im.onclick = function () {
+            if (!root.Viewer) return;
+            Viewer.open({ url: t.u, canRemove: canEditPhotos, onRemove: async function () {
+              await PhotoQueue.discard(t.qid);
+              localThumbs[k] = (localThumbs[k] || []).filter(function (x) { return x.qid !== t.qid; });
+              drawQueued(); refresh();
+            } });
+          };
+          thumbs.appendChild(im);
+        });
+      }
+      drawQueued();
+      // Photos already saved on the server: tap to view full screen; removable until the job is submitted.
+      function drawSaved() {
+        savedWrap.replaceChildren();
+        photoRows.filter(function (p) { return p.category + "|" + (p.sign_no || 0) === k; }).forEach(function (p) {
+          var im = h("img", { class: "thumb", style: "width:64px;cursor:pointer;background:#eee", alt: "loading" });
+          if (root.Viewer) Viewer.loadInto(db, im, p.drive_file_id);
+          im.onclick = function () {
+            if (!im.src || !root.Viewer) return;
+            Viewer.open({ url: im.src, canRemove: canEditPhotos && navigator.onLine !== false, onRemove: async function () {
+              var err = await Photos.remove(db, p.id);
+              if (err) throw new Error(err);
+              photoRemoved(p); refresh();
+            } });
+          };
+          savedWrap.appendChild(im);
+        });
+      }
+      drawSaved();
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
       file.onchange = async function () {
         var f = file.files[0]; file.value = ""; if (!f) return;
         try {
-          var blob = await Photos.compress(f);
-          await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
-          var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push(u); thumbs.appendChild(h("img", { src: u, class: "thumb", style: "width:64px" }));
+          try { await getPosition(); } catch (e0) { /* stamp works without a fix too */ }
+          var blob = await Photos.compress(f, { category: rule.category, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
+          var qid = await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
+          var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push({ u: u, qid: qid }); drawQueued();
           refresh();
         } catch (e) { msg.className = "msg bad"; msg.textContent = "Photo failed: " + (e.message || e); }
       };
-      photoUi[k] = { text: text, min: min };
+      photoUi[k] = { text: text, min: min, drawSaved: drawSaved };
       var cam = h("button", { text: "Take photo: " + rule.label + (min > 1 ? " (min " + min + ")" : ""), class: "small", onclick: function () { file.click(); } });
       fieldTargets["photo|"+k]=cam;
       if (locked && !isOfficeUser) cam.disabled = true;
-      return h("div", null, cam, file, text, thumbs);
+      return h("div", null, cam, file, text, thumbs, savedWrap);
     }
     var pend = { total: 0 };
     function have(k) { return (counts[k] || 0) + (pend[k] || 0); }
     async function refresh() {
       var stamp=++viewTick, view=await Promise.all([pendingFor(jobId),getDraft(jobId)]);if(stamp!==viewTick)return;
       pend=view[0]; var current=view[1];
-      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = (counts[k] || 0) + " saved" + (w ? ", " + w + " waiting to upload" : "") + " (need " + ui.min + ")"; });
+      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = (counts[k] || 0) + " saved" + (w ? ", " + w + " waiting to upload" : "") + " (need " + ui.min + ")"; if (ui.drawSaved) ui.drawSaved(); });
       queueNote.textContent = pend.total ? pend.total + " photo(s) waiting to upload. They upload by themselves when there is signal." : "";
       var targets=[], miss = problems(detail, form, counts, pend, targets);
       if(actionBar){
@@ -619,8 +655,8 @@
 
     unsub.push(PhotoQueue.onChange(function () {
       if (typeof navigator !== "undefined" && navigator.onLine === false) { refresh(); return; }
-      db.from("photos").select("category,sign_no").eq("owner_id", jobId).is("removed_at", null).then(function (r) {
-        if (r && r.data) { counts = {}; r.data.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; }); detail.counts = counts; kvSet("jobdetail:" + jobId, detail); }
+      db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at").eq("owner_id", jobId).is("removed_at", null).then(function (r) {
+        if (r && r.data) { counts = {}; r.data.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; }); detail.counts = counts; photoRows = detail.photos = r.data; kvSet("jobdetail:" + jobId, detail); }
         refresh(); syncJob(jobId);
       }, function () { refresh(); });
     }));
