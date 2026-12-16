@@ -47,6 +47,7 @@
     A.view.appendChild(msg);
 
     var cfg = await Stamp.load(db);
+    var customLogo = cfg.customLogo || null;
     var rules = [];
     try {
       var r = await db.from("photo_rules").select("owner_type,category,label").order("owner_type").order("sort_order").range(0, 999);
@@ -60,10 +61,65 @@
     var mp = chk("Small map (needs internet on the phone)", cfg.showMap);
     var logoSel = h("select");
     [["both", "Both (Ashghal + Qatar Building Company)"], ["ashghal", "Ashghal only"],
-     ["qbc", "Qatar Building Company only"], ["none", "No logo"]].forEach(function (o) {
+     ["qbc", "Qatar Building Company only"], ["custom", "Uploaded logo only"], ["none", "No logo"]].forEach(function (o) {
       var op = h("option", { value: o[0], text: o[1] }); if (o[0] === cfg.logos) op.selected = true; logoSel.appendChild(op);
     });
     A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Stamp content" }), en.el, dt.el, co.el, mp.el, fld("Logos", logoSel)));
+
+    // ---- size + position
+    var sizeRange = h("input", { type: "range", min: "0.6", max: "1.6", step: "0.1", value: String(cfg.sizeScale || 1) });
+    var sizeNote = h("span", { text: " " + Math.round((cfg.sizeScale || 1) * 100) + "%" });
+    sizeRange.oninput = function () { sizeNote.textContent = " " + Math.round(Number(sizeRange.value) * 100) + "%"; };
+    function cornerSel(cur) {
+      var s = h("select");
+      [["tl", "Top left"], ["tr", "Top right"], ["bl", "Bottom left"], ["br", "Bottom right"]].forEach(function (o) {
+        var op = h("option", { value: o[0], text: o[1] }); if (o[0] === cur) op.selected = true; s.appendChild(op);
+      });
+      return s;
+    }
+    var mapPosSel = cornerSel(cfg.mapPos || "tl"), textPosSel = cornerSel(cfg.textPos || "tr");
+    var edgeSel = h("select");
+    [["bottom", "Bottom of the photo"], ["top", "Top of the photo"]].forEach(function (o) {
+      var op = h("option", { value: o[0], text: o[1] }); if (o[0] === (cfg.logosEdge || "bottom")) op.selected = true; edgeSel.appendChild(op);
+    });
+    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Size and position" }),
+      h("label", { class: "fld" }, h("span", { text: "Stamp size" }), sizeRange, sizeNote),
+      fld("Map position", mapPosSel), fld("Date / coordinates position", textPosSel), fld("Logos", edgeSel)));
+
+    // ---- custom logo upload
+    var logoFile = h("input", { type: "file", accept: "image/*", style: "display:none" });
+    var logoPrev = h("img", { style: customLogo ? "max-height:56px;background:#fff;padding:4px;border:1px solid #ccc" : "display:none" });
+    if (customLogo) logoPrev.src = customLogo.data;
+    var logoMsg = h("div", { class: "msg" });
+    function readLogo(file) {
+      var img = new Image();
+      img.onload = function () {
+        var s = Math.min(1, 360 / Math.max(img.width, img.height));
+        var cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.round(img.width * s)); cv.height = Math.max(1, Math.round(img.height * s));
+        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(img.src);
+        var data = cv.toDataURL("image/png");
+        if (data.length > 400000) { logoMsg.className = "msg bad"; logoMsg.textContent = "That image is too big after shrinking (" + Math.round(data.length / 1024) + " KB). Use a smaller or simpler logo image."; return; }
+        customLogo = { data: data, name: file.name || "logo" };
+        logoPrev.src = data; logoPrev.style.display = "";
+        logoSel.value = "custom";
+        logoMsg.className = "msg ok"; logoMsg.textContent = "Logo ready (" + Math.round(data.length / 1024) + " KB). Save to keep it.";
+        redraw();
+      };
+      img.onerror = function () { logoMsg.className = "msg bad"; logoMsg.textContent = "That file is not a readable image."; };
+      img.src = URL.createObjectURL(file);
+    }
+    logoFile.onchange = function () { var f = logoFile.files[0]; logoFile.value = ""; if (f) readLogo(f); };
+    var rmLogo = A.btn("Remove uploaded logo", function () {
+      customLogo = null; logoPrev.removeAttribute("src"); logoPrev.style.display = "none";
+      if (logoSel.value === "custom") logoSel.value = "both";
+      logoMsg.className = "msg ok"; logoMsg.textContent = "Uploaded logo removed. Save to apply."; redraw();
+    }, "small grey");
+    A.view.appendChild(h("div", { class: "card2" }, h("b", { text: "Your own logo" }),
+      h("p", { class: "note", text: "Upload a logo image (PNG with a transparent background looks best). It is shrunk and saved with the stamp settings. Choose 'Uploaded logo only' above to use it." }),
+      logoFile, logoPrev,
+      A.btn("Upload logo", function () { logoFile.click(); }, "small"), rmLogo, logoMsg));
 
     // ---- which photo types
     var catBoxes = {};
@@ -92,7 +148,10 @@
       return Stamp.mergeConfig({
         enabled: en.input.checked, logos: logoSel.value,
         showDateTime: dt.input.checked, showCoords: co.input.checked, showMap: mp.input.checked,
-        categories: cats
+        categories: cats,
+        sizeScale: Number(sizeRange.value),
+        mapPos: mapPosSel.value, textPos: textPosSel.value, logosEdge: edgeSel.value,
+        customLogo: customLogo
       });
     }
     var drawing = false, again = false;
@@ -107,7 +166,8 @@
       if (again) { again = false; redraw(); }
     }
     [en, dt, co, mp].forEach(function (c) { c.input.onchange = redraw; });
-    logoSel.onchange = redraw;
+    [logoSel, mapPosSel, textPosSel, edgeSel].forEach(function (s) { s.onchange = redraw; });
+    sizeRange.onchange = redraw;
     Object.keys(catBoxes).forEach(function (k) { catBoxes[k].onchange = redraw; });
 
     A.view.appendChild(h("div", { class: "card2" }, A.btn("Save", async function () {
