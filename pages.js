@@ -5,7 +5,7 @@
 
   // roles: who may ever use the page. fixed: always on for those roles (cannot be switched off).
   var CATALOG = [
-    { key: "team_shift", label: "My shift and route", hash: "#team-shift", roles: ["survey", "install"], fixed: true },
+    { key: "team_shift", label: "My shift and route", hash: "#team-shift", roles: ["survey", "install"], fixed: true, hidden: true },
     { key: "team_locations", label: "Team locations and priorities", hash: "#team-locations", roles: ["office", "head_manager", "factory"] },
     { key: "survey", label: function (r) { return r === "survey" ? "To survey" : "Survey list (enter a survey on PC)"; }, hash: "#survey", roles: ["survey", "office", "head_manager"] },
     { key: "awaiting", label: "Awaiting proposal", hash: "#awaiting", roles: ["office", "head_manager"] },
@@ -65,7 +65,7 @@
     // menu entries for the home screen
     menu: function () {
       var me = A.getMe();
-      return CATALOG.filter(function (p) { return Pages.canSee(p.key); }).map(function (p) { return { key: p.key, label: labelOf(p, me.role), hash: p.hash, grey: !!p.grey, group: p.group || null, count: COUNTS[p.key] || null }; });
+      return CATALOG.filter(function (p) { return !p.hidden && Pages.canSee(p.key); }).map(function (p) { return { key: p.key, label: labelOf(p, me.role), hash: p.hash, grey: !!p.grey, group: p.group || null, count: COUNTS[p.key] || null }; });
     }
   };
   A.pages = Pages;

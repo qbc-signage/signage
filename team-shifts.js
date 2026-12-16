@@ -3,7 +3,7 @@
   'use strict';
   var A=root.App,h=A.h,db=A.db;
   var me, key, memo={}, state={}, wanted=false, mode='off', lastFix=null, waitID=null, generation=0, epoch=null;
-  var control=Promise.resolve(), notice='', busy=false, banner=null, viewChanged=function(){};
+  var control=Promise.resolve(), notice='', busy=false, banner=null, homePanel=null, cachedRoute=null, viewChanged=function(){};
   var visible=function(){return document.visibilityState==='visible';};
   var online=function(){return navigator.onLine!==false;};
   var field=function(){return me&&(me.role==='survey'||me.role==='install')&&A.pages.canSee(me.role);};
@@ -13,7 +13,7 @@
   function persist(){try{if(memo.token)localStorage.setItem(key,JSON.stringify(memo));else localStorage.removeItem(key);}catch(_e){/* session memory only */}}
   function textTime(v){return v?new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Qatar',hour:'numeric',minute:'2-digit',hour12:true}).format(new Date(v))+' Qatar':'';}
   function update(){
-    if(field()&&banner){banner.hidden=!state.active&&!memo.ending;
+    if(field()&&banner){banner.hidden=!!homePanel?.isConnected||(!state.active&&!memo.ending);
       banner.replaceChildren(h('span',{text:memo.ending?'Shift end not yet synced':mode==='live'?'On shift · location sharing':state.active?'On shift · location paused':''}),h('a',{href:'#team-shift',text:'Shift status'}));}
     viewChanged();
   }
@@ -96,7 +96,7 @@
     key='signage.shift.'+me.email+':'+me.team;
     try{var raw=JSON.parse(localStorage.getItem(key)||'{}');memo=typeof raw?.token==='string'?{token:raw.token,ending:!!raw.ending}:{};}catch(_e){memo={};}
     banner=h('aside',{class:'shift-strip',hidden:'',role:'status'});A.view.before(banner);
-    if(memo.ending)void endShift(true);else if(online())void syncStatus().catch(function(){});
+    if(memo.ending)void endShift(true);else if(online())void syncStatus().catch(function(){notice='Shift status could not be verified. Use Refresh shift status.';update();});
     document.addEventListener('visibilitychange',function(){if(!visible())stopForHidden();else if(memo.ending)void endShift(true);else if(wanted)resume();});
     root.addEventListener('pagehide',stopForHidden);
     root.addEventListener('offline',function(){cancelLocal();notice=memo.ending?'End shift will sync on reconnect.':'Offline. No location is being shared from this phone.';update();});
@@ -104,32 +104,44 @@
   }
 
   function mapOrder(stops,origin){return new Promise(function(resolve,reject){
-    var w;try{w=new Worker('route-order.js?v=shift-route-2');}catch(e){reject(e);return;}
+    var w;try{w=new Worker('route-order.js?v=team-home-1');}catch(e){reject(e);return;}
     var timeout=setTimeout(function(){w.terminate();reject(Error('Route sorting took too long.'));},15000);
     w.onmessage=function(e){clearTimeout(timeout);w.terminate();if(e.data.error)reject(Error('Could not sort the route.'));else resolve(e.data);};
     w.onerror=function(){clearTimeout(timeout);w.terminate();reject(Error('Could not sort the route.'));};
     w.postMessage({stops:stops,origin:origin});
   });}
-  function showTeam(){
-    if(!field())return;
-    A.clear();var panel=h('section',{class:'card2 shift-card'}), status=h('p',{role:'status'}), detail=h('p',{class:'note'}), controls=h('div');
-    var route=h('section',{class:'card2 shift-card'},h('h3',{text:'Assigned route'})), routeMsg=h('p',{class:'note',role:'status'}),list=h('div');
-    panel.append(h('h3',{text:'Shift and location'}),h('p',{class:'note',text:'Head Manager, Office and Factory Manager can see this team’s most recent location while you share it. No trail is kept. Switching to Maps or locking the phone can pause updates.'}),status,detail,controls);
-    A.view.append(h('h2',{text:'My shift and route'}),panel,route,A.backBtn());
-    var routeRefresh=A.btn('Refresh assigned route',loadRoute,'small grey');route.append(routeRefresh,routeMsg,list);
+  function workHref(stop){return (stop.kind==='install'?'#install/':'#survey/')+encodeURIComponent(stop.work_id);}
+  function mountHome(dash,outbox){
+    if(!field())return false;
+    var panel=h('section',{class:'card2 shift-card team-home-shift'}), status=h('p',{role:'status',class:'team-shift-state'}), detail=h('p',{class:'note'}), controls=h('div',{class:'team-shift-actions'});
+    var route=h('section',{class:'card2 shift-card team-home-route'}), routeMsg=h('p',{class:'note',role:'status'}), list=h('div',{class:'team-route-list'}), mapArea=h('div',{class:'map shift-map team-home-map','aria-label':'Map of your numbered route stops'}),mapNote=h('p',{class:'note'});
+    var queueLink=h('a',{class:'team-queue-link',href:me.role==='survey'?'#survey':'#install',text:me.role==='survey'?'To survey':'My jobs'});
+    var routeRefresh=A.btn('Refresh route',loadRoute,'small grey');
+    panel.append(h('h3',{text:'Shift'}),status,controls,detail,h('details',{class:'team-share-info'},h('summary',{text:'How location sharing works'}),h('p',{class:'note',text:'Head Manager, Office and Factory Manager can see your latest shared fix. No trail is kept. Switching to Maps or locking this phone can pause updates.'})));
+    route.append(h('div',{class:'team-route-header'},h('h3',{text:'Your route'}),queueLink),routeRefresh,routeMsg,mapArea,mapNote,list);
+    outbox.before(panel);outbox.after(route);homePanel=panel;
+    var map=null,pins=null,mapKey='';
+    if(root.L){
+      map=L.map(mapArea,{scrollWheelZoom:false,preferCanvas:true}).setView([25.28,51.50],10);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+      pins=L.layerGroup().addTo(map);
+    }else {mapArea.hidden=true;mapNote.textContent='Map unavailable. Your stops can still be opened below.';}
+    var observer=new MutationObserver(function(){if(!panel.isConnected){observer.disconnect();if(map)map.remove();window.removeEventListener('online',reconnect);if(homePanel===panel){homePanel=null;viewChanged=function(){};update();}}});observer.observe(A.view,{childList:true});
+    function reconnect(){if(panel.isConnected)loadRoute();}window.addEventListener('online',reconnect);
     function draw(){
       if(!panel.isConnected)return;
-      status.textContent=memo.ending?'End shift not yet synced':state.active?(state.on_this_phone?'On shift':'On shift on another phone'):'Off shift';
+      status.textContent=memo.ending?'End shift not yet synced':state.active?(state.on_this_phone?'On shift':'On shift on another phone'):state.active===false?'Off shift':notice?'Shift status not verified':'Checking shift status…';
+      if(!online()&&typeof state.active!=='boolean'&&!memo.ending)status.textContent='Offline · shift status not verified';
       if(state.active&&state.started_at)status.textContent+=' · started '+textTime(state.started_at);
-      detail.textContent=notice||(state.active?'Location sharing is paused unless you resume on this phone.':'No location is being collected by this screen.');
+      detail.textContent=notice||(state.active?'Location sharing is paused unless you resume on this phone.':'No location is shared until you start a shift.');
       controls.replaceChildren();
-      function button(label,fn,cls){var b=A.btn(label,fn,cls);b.disabled=busy;controls.appendChild(b);}
+      function button(label,fn,cls){var b=A.btn(label,fn,cls);b.disabled=busy||(!online()&&label!=='End shift'&&label!=='Retry End shift'&&label!=='Pause sharing');controls.appendChild(b);}
       if(memo.ending)button('Retry End shift',function(){void endShift(true);},'small');
-      else if(!state.active)button('Start shift',startShift,'small');
+      else if(state.active===false)button('Start shift',startShift,'small');
       else if(state.on_this_phone){
         if(mode==='live'||mode==='checking')button('Pause sharing',function(){wanted=false;stopForHidden(true);notice='Location sharing paused. The shift is still on.';update();},'small grey');
         else button('Resume sharing',function(){wanted=true;resume();},'small');
-        button('End shift',function(){void endShift(false);},'small grey');
+        button('End shift',function(){void endShift(false);},'small team-end');
       }
       else if(state.can_end_inactive)button('End inactive shift',async function(){
         if(!online()||!root.confirm('End the shift that has been inactive on the other phone for at least 15 minutes?'))return;
@@ -140,35 +152,76 @@
       },'small grey');
       button('Refresh shift status',function(){void syncStatus().catch(function(e){notice=e.message;update();});},'small grey');
     }
-    var orderedWithFix=false, seq=0;
-    viewChanged=function(){draw();if(lastFix&&!orderedWithFix&&!routeRefresh.disabled&&panel.isConnected){orderedWithFix=true;void loadRoute();}};
-    draw();
-    async function loadRoute(){
-      if(!online()){routeMsg.textContent='Offline. Reconnect to check current assignments. Any stops shown are from the last route preview.';return;}
-      var i=++seq;routeRefresh.disabled=true;routeMsg.textContent='Reading current assignments…';
-      try{
-        var data=await rpc('signage_route_stops',{});
-        if(!data||data.team!==me.team||!Array.isArray(data.stops)||data.truncated)throw Error(data?.truncated?'Too many assigned stops to show safely. Ask Office to split the work.':'This route could not be verified.');
-        var fresh=lastFix&&Date.now()-lastFix.at<180000?lastFix:null, sorted=await mapOrder(data.stops,fresh);
-        if(i!==seq||!route.isConnected)return;
-        list.replaceChildren();
-        routeMsg.textContent=(sorted.ordered.length+sorted.missing.length).toLocaleString('en-US')+' assigned stops. '+(sorted.hasOrigin?'Priority first, then nearest next from your last shared fix by straight-line distance.':'Priority first. Start or resume sharing for nearest-first ordering.')+' '+(sorted.missing.length?sorted.missing.length+' without map coordinates.':'');
-        if(sorted.hasOrigin)orderedWithFix=true;
-        var rows=sorted.stops, count=0;
-        function appendPage(){more.remove();rows.slice(count,count+30).forEach(function(stop){
-          count++;var title=stop.kind==='install'?(stop.cm_no+' · '+stop.objectid):stop.objectid;
-          var toWork=stop.kind==='install'?'#install/'+encodeURIComponent(stop.work_id):'#survey/'+encodeURIComponent(stop.work_id);
-          var url=TeamRouteOrder.navigation(stop), card=h('div',{class:'card2 shift-stop'},h('b',{text:String(count)+'. '+title}),stop.priority?h('span',{class:'badge',text:'Priority'}):null,
-            h('p',{class:'note',text:stop.zone?'Zone '+stop.zone:''}),h('a',{href:toWork,text:'Open work'}));
-          if(url)card.appendChild(h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'shift-nav',text:'Navigate'}));
-          else card.appendChild(h('p',{class:'note',text:'No usable coordinates. Navigation unavailable.'}));
-          list.appendChild(card);
-        });if(count<rows.length)list.appendChild(more);}
-        var more=A.btn('Show next 30 stops',appendPage,'small grey');appendPage();
-      }catch(e){if(i===seq&&route.isConnected)routeMsg.textContent=(e.message||'Could not load the route.')+(list.children.length?' Any stops shown are from the last route preview.':'');}
-      finally{if(i===seq&&route.isConnected){routeRefresh.disabled=false;viewChanged();}}
+    var localStops=null, sorted=null, shownFix=null, refreshSerial=0, sortSerial=0, page=0, loading=false, sorting=false, freshness='';
+    function freshFixForRoute(){return lastFix&&Date.now()-lastFix.at<180000?lastFix:null;}
+    function setRouteMsg(){
+      var total=sorted?sorted.stops.length:0;
+      if(!online()){routeMsg.textContent=sorted?'Offline. Showing the last route on this phone.':'Offline. Connect to load this team’s route.';return;}
+      if(freshness){routeMsg.textContent=freshness;return;}
+      if(!sorted){routeMsg.textContent='Reading assigned stops…';return;}
+      routeMsg.textContent=total.toLocaleString('en-US')+(total===1?' assigned stop. ':' assigned stops. ')+(shownFix?'Priority first, then nearest next from your shared fix at '+textTime(shownFix.at)+' (straight-line distance).':'Priority first, then Object ID. Start or resume sharing for nearest-first ordering.')+(sorted.missing.length?' '+sorted.missing.length+' without map coordinates.':'');
     }
-    loadRoute();
+    viewChanged=function(){
+      draw();if(!panel.isConnected)return;
+      setRouteMsg();
+      var wantedFix=freshFixForRoute();
+      if(localStops&&!loading&&!sorting&&((wantedFix&&!shownFix)||(!wantedFix&&shownFix)))void sortStops(wantedFix);
+    };
+    function renderRoute(){
+      if(!panel.isConnected||!sorted)return;
+      list.replaceChildren();
+      page=Math.max(0,Math.min(page,Math.ceil(sorted.stops.length/30)-1));
+      var from=page*30, group=sorted.stops.slice(from,from+30), points=[], entries=new Map(), mapCount=0;
+      if(pins)pins.clearLayers();
+      if(sorted.stops.length>30){
+        var prev=A.btn('Previous 30',function(){page--;renderRoute();},'small grey'),next=A.btn('Next 30',function(){page++;renderRoute();},'small grey');
+        prev.disabled=from===0;next.disabled=from+group.length>=sorted.stops.length;
+        list.appendChild(h('div',{class:'shift-route-pages'},h('span',{text:'Showing '+(from+1)+'–'+(from+group.length)+' of '+sorted.stops.length.toLocaleString('en-US')+' stops'}),prev,next));
+      }
+      group.forEach(function(stop,i){
+        var n=from+i+1, url=TeamRouteOrder.navigation(stop), title=String(n)+'. '+stop.objectid, href=workHref(stop);
+        var item=h('div',{class:'card2 shift-stop team-home-stop'},h('a',{href:href,class:'team-stop-open'},h('b',{text:title}),h('span',{'aria-hidden':'true',text:'›'})),
+          stop.priority?h('span',{class:'badge',text:'Priority'}):null,h('p',{class:'note',text:[stop.kind==='install'?stop.cm_no:null,stop.zone?'Zone '+stop.zone:null].filter(Boolean).join(' · ')}));
+        if(url){item.appendChild(h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'shift-nav',text:'Navigate'}));mapCount++;
+          var k=JSON.stringify([stop.lat,stop.lng]);if(!entries.has(k))entries.set(k,{at:[stop.lat,stop.lng],rows:[]});entries.get(k).rows.push({n:n,stop:stop,href:href});}
+        else item.appendChild(h('p',{class:'note',text:'No usable coordinates. Tap the Object ID to open work.'}));
+        list.appendChild(item);
+      });
+      if(map){
+        entries.forEach(function(g){
+          var nums=g.rows.map(function(x){return x.n;}), label=nums.length===1?String(nums[0]):nums[0]+' +'+(nums.length-1), popup=h('div',{class:'team-pin-popup'});
+          g.rows.forEach(function(x){popup.appendChild(h('a',{href:x.href,text:x.n+'. '+x.stop.objectid+(x.stop.kind==='install'?' · '+x.stop.cm_no:'')}));});
+          var icon=L.divIcon({className:'shift-route-marker',html:h('span',{class:'shift-route-bubble'+(g.rows.some(function(x){return x.stop.priority;})?' priority':''),text:label}),iconSize:[42,32],iconAnchor:[21,16]});
+          L.marker(g.at,{icon:icon,title:'Route '+(nums.length===1?'stop ':'stops ')+nums.join(', ')}).bindPopup(popup).addTo(pins);points.push(g.at);
+        });
+        var key=JSON.stringify(points);if(points.length&&key!==mapKey){mapKey=key;map.fitBounds(points,{maxZoom:17,padding:[28,28],animate:false});}
+        mapNote.textContent=group.length?(mapCount+' of '+group.length+' shown stops on the map. Tap an Object ID to open work; pins show the same stops.'+(mapCount>entries.size?' Shared coordinates use one pin.':'')):'No assigned stops to map.';
+      }
+      if(!group.length)list.appendChild(h('p',{class:'note',text:'No assignments currently need a visit. Open the full queue to see your other work.'}));
+      setRouteMsg();
+    }
+    async function sortStops(origin){
+      if(!localStops)return;var n=++sortSerial;sorting=true;
+      try{var result=await mapOrder(localStops,origin);if(n!==sortSerial||!panel.isConnected)return;
+        if(!!origin!==!!freshFixForRoute()){sorting=false;void sortStops(freshFixForRoute());return;}
+        shownFix=origin;sorted=result;renderRoute();
+      }catch(_e){if(n===sortSerial&&panel.isConnected){freshness='Could not order the route. Refresh to retry.';setRouteMsg();}}
+      finally{if(n===sortSerial)sorting=false;}
+    }
+    async function loadRoute(){
+      if(!online()){setRouteMsg();return;}
+      var i=++refreshSerial;loading=true;routeRefresh.disabled=true;freshness='Reading current assignments…';setRouteMsg();
+      try{var d=await rpc('signage_route_stops',{});if(i!==refreshSerial||!panel.isConnected)return;
+        if(d?.team!==me.team||d.kind!==me.role||!Array.isArray(d.stops)||d.stops.some(function(s){return s.kind!==me.role||typeof s.objectid!=='string'||typeof s.work_id!=='string';}))throw Error('This route could not be verified.');
+        if(d.truncated)throw Error('Too many assigned stops to show safely. Ask Office to split the work.');
+        localStops=d.stops;cachedRoute={key:key,stops:localStops};freshness='';await sortStops(freshFixForRoute());
+      }catch(e){if(i===refreshSerial&&panel.isConnected){if(e?.code==='42501'||/active (account|field team).*required/i.test(e.message||'')){sortSerial++;sorting=false;cachedRoute=localStops=sorted=shownFix=null;if(pins)pins.clearLayers();list.replaceChildren();mapNote.textContent='';}freshness=(e.message||'Could not load the route.')+(sorted?' Showing the last route on this phone.':'');setRouteMsg();}}
+      finally{if(i===refreshSerial&&panel.isConnected){loading=false;routeRefresh.disabled=false;}}
+    }
+    update();
+    if(cachedRoute?.key===key){localStops=cachedRoute.stops;if(!online())void sortStops(null);}
+    if(online())loadRoute();else setRouteMsg();
+    return true;
   }
 
   function showManager(){
@@ -283,7 +336,6 @@
     }
     picker.onchange=function(){filter.value='';routePageIndex=0;mapPageKey='';readTeam();};filter.oninput=showStops;loadMap();
   }
-  A.teamShifts={boot:boot};
-  A.routes.push({hash:'#team-shift',page:'team_shift',fn:showTeam});
+  A.teamShifts={boot:boot,mountHome:mountHome};
   A.routes.push({hash:'#team-locations',page:'team_locations',fn:showManager});
 })(window);

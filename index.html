@@ -26,6 +26,18 @@
   .user-lifecycle h3 { margin:0 0 8px; }
   .user-lifecycle .user-delete { background:#981b32; color:#fff; }
   .user-lifecycle .user-delete:disabled { opacity:.48; }
+  .team-home-shift h3,.team-home-route h3 { margin:0 0 7px; }
+  .team-shift-state { font-weight:750; margin:0 0 4px; }
+  .team-shift-actions button { min-height:42px; }
+  .team-shift-actions button:disabled { opacity:.52; }
+  .team-shift-actions button.team-end { background:#981b32; color:#fff; }
+  .team-share-info summary { cursor:pointer; font-size:13px; color:#46566f; }
+  .team-route-header { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+  .team-queue-link { display:inline-flex; align-items:center; min-height:38px; border:1px solid #a9bbd3; border-radius:8px; padding:0 10px; text-decoration:none; font-weight:700; }
+  .map.team-home-map { height:clamp(215px,32svh,270px); }
+  .team-home-stop .team-stop-open { display:flex; justify-content:space-between; margin:0; min-height:40px; align-items:center; text-decoration:none; gap:6px; }
+  .team-home-stop .team-stop-open b { color:#17447c; }
+  .team-pin-popup a { display:block; padding:6px 0; }
   .shift-route-marker { background:none; border:0; display:flex; justify-content:center; align-items:center; }
   .shift-route-bubble { white-space:nowrap; min-width:30px; padding:4px 5px; box-sizing:border-box; border:2px solid #fff; border-radius:15px; background:#4b3285; color:#fff; font:700 13px/17px system-ui,sans-serif; text-align:center; box-shadow:0 1px 4px #2228; }
   .shift-route-bubble.priority { background:#994117; }
@@ -232,12 +244,12 @@ button.fc-jump { width:auto; min-height:42px; margin-top:8px; padding:6px 11px; 
 <script src="photoviewer.js"></script>
 <script src="store-save-revision.js"></script>
 <script src="photoqueue.js?v=survey-office-review-1"></script>
-<script src="app.js?v=shift-route-2"></script>
+<script src="app.js?v=team-home-1"></script>
 <script src="work-list.js?v=interface-review-1"></script>
 <script src="form-cues.js?v=interface-review-2"></script>
-<script src="pages.js?v=shift-route-2"></script>
-<script src="route-order.js?v=shift-route-2"></script>
-<script src="team-shifts.js?v=shift-route-2"></script>
+<script src="pages.js?v=team-home-1"></script>
+<script src="route-order.js?v=team-home-1"></script>
+<script src="team-shifts.js?v=team-home-1"></script>
 <script src="signs.js?v=group-filter-1"></script>
 <script src="survey.js?v=return-form-size-1"></script>
 <script src="asset-proximity.js?v=group-scale-1"></script>

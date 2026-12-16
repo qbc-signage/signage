@@ -68,7 +68,9 @@
     var identity=h("div",{class:"home-identity"},h("div",null,h("h2",{text:"Home"}),h("p",{text:[me.name,roleNames[me.role]||me.role,me.team].filter(Boolean).join(" · ")})),connection);
     dash.appendChild(identity);
     var outbox=h("div",{class:"card2 home-outbox",style:"display:none"});dash.appendChild(outbox);watchOutbox(outbox);
+    var teamHome=window.App.teamShifts?.mountHome(dash,outbox);
     var items=window.App.pages.menu();
+    if(teamHome)items=items.filter(it=>it.key!==me.role);
     // Combine the destinations in the UI, not the two independent user grants.
     var awaiting=items.find(it=>it.key==="awaiting"), proposal=items.find(it=>it.key==="proposals");
     if (awaiting && proposal) items=items.filter(it=>it.key!=="awaiting");
@@ -96,7 +98,7 @@
         if(it.count && navigator.onLine!==false)it.count().then(function(t){if(t&&badge.isConnected){badge.textContent=t.trim().replace(/^\(|\)$/g,"");badge.hidden=false;}},function(){});
       });
     });
-    if(!items.length)dash.appendChild(h("p",{text:"No pages are switched on for you yet. Ask the Head Manager or Office.",class:"note"}));
+    if(!items.length&&!teamHome)dash.appendChild(h("p",{text:"No pages are switched on for you yet. Ask the Head Manager or Office.",class:"note"}));
     var footer=h("div",{class:"home-footer"},btn("Sign out",signOut,"grey small"));dash.appendChild(footer);
     var monitor=new MutationObserver(function(){if(!dash.isConnected){monitor.disconnect();window.removeEventListener("online",connected);window.removeEventListener("offline",connected);}});
     monitor.observe(view,{childList:true});
@@ -391,6 +393,7 @@
   function route() {
     if (!ME) return;
     var hash = location.hash;
+    if(hash==="#team-shift" && window.App.pages.canSee("team_shift")){history.replaceState(null,"",location.pathname+location.search);showHome();window.scrollTo(0,0);return;}
     for (var i = 0; i < window.App.routes.length; i++) {
       var rt = window.App.routes[i];
       if ((rt.hash && hash === rt.hash) || (rt.prefix && hash.indexOf(rt.prefix) === 0)) {
