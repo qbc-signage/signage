@@ -2,13 +2,17 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-ui-bilingual-38e5f15cc799-map-priority-1";
+var VERSION = "signage-ui-reflective-test-pilot-1";
+var OCR_CACHE = "signage-reflective-ocr-v1";
+var OCR_FILES = new Set(["tesseract.min.js","worker.min.js","tesseract-core-lstm.wasm.js","eng.traineddata.gz"].map(function(f){return new URL("reflective-ocr-v1/"+f,self.registration.scope).href;}));
 var CORE = [
   "./",
+  "reflective-test.css?v=reflective-test-pilot-1",
+  "reflective-test.js?v=reflective-test-pilot-1",
   "index.html",
   "config.js?v=bilingual-38e5f15cc799-map-priority-1",
   "i18n.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "i18n-ar.js?v=bilingual-38e5f15cc799-map-priority-1",
+  "i18n-ar.js?v=reflective-test-pilot-1",
   "i18n-catalogue.js?v=bilingual-38e5f15cc799-map-priority-1",
   "import_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
   "export_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
@@ -20,7 +24,7 @@ var CORE = [
   "photos.js?v=bilingual-38e5f15cc799-map-priority-1",
   "photoviewer.js?v=bilingual-38e5f15cc799-map-priority-1",
   "store-save-revision.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "photoqueue.js?v=bilingual-38e5f15cc799-map-priority-1",
+  "photoqueue.js?v=reflective-test-pilot-1",
   "app.js?v=bilingual-38e5f15cc799-map-priority-1",
   "work-list.js?v=bilingual-38e5f15cc799-map-priority-1",
   "form-cues.js?v=bilingual-38e5f15cc799-map-priority-1",
@@ -38,8 +42,8 @@ var CORE = [
   "factory.js?v=bilingual-38e5f15cc799-map-priority-1",
   "tracker.js?v=bilingual-38e5f15cc799-map-priority-1",
   "users.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "install-action-bar.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "review.js?v=bilingual-38e5f15cc799-map-priority-1",
+  "install-action-bar.js?v=reflective-test-pilot-1",
+  "review.js?v=reflective-test-pilot-1",
   "lists.js?v=bilingual-38e5f15cc799-map-priority-1",
   "photorules.js?v=bilingual-38e5f15cc799-map-priority-1",
   "photostamp.js?v=bilingual-38e5f15cc799-map-priority-1",
@@ -69,12 +73,13 @@ self.addEventListener("install", function (e) {
   }).then(function () { return self.skipWaiting(); }));
 });
 self.addEventListener("activate", function (e) {
-  e.waitUntil(caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));
+  e.waitUntil(caches.keys().then(function (keys) { return Promise.all(keys.filter(function (k) { return k !== VERSION && k !== OCR_CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));
 });
 self.addEventListener("fetch", function (e) {
   var req = e.request;
   if (req.method !== "GET") return;
   var url = new URL(req.url);
+  if (OCR_FILES.has(url.href)) {e.respondWith(caches.open(OCR_CACHE).then(function(c){return c.match(req).then(function(hit){return hit||fetch(req);});}));return;}
   if (url.origin === self.location.origin) {
     e.respondWith(fetch(req).then(function (res) {
       if (res && res.ok) { var copy = res.clone(); caches.open(VERSION).then(function (c) { c.put(req, copy); }); }

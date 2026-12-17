@@ -81,7 +81,7 @@
     var factory=A.getMe().role==="factory";
     var cm = decodeURIComponent(hash.slice("#review/".length));
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") }); A.view.appendChild(status);
-    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [];   // fitems: factory lines (post / foundation quantities)
+    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [], tests = null;   // fitems: factory lines (post / foundation quantities)
     try {
       var jr = await db.from("install_jobs").select("*").eq("cm_no", cm).maybeSingle(); if (jr.error) throw jr.error; if (!jr.data) throw new Error("CM not found."); job = jr.data;
       var res = await Promise.all([
@@ -90,8 +90,10 @@
         db.from("install_items").select("*").eq("job_id", job.id),
         db.from("photos").select("id,category,sign_no,drive_file_id,taken_at,lat,lng,owner_type").eq("owner_id", job.id).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
-        Signs.load(db, false)]);
-      var failure=res.find(function(r){return r?.error;});if(failure)throw failure.error;
+        Signs.load(db, false),
+        root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",job.id).order("verified_at"):null]);
+      var failure=res.slice(0,6).find(function(r){return r?.error;});if(failure)throw failure.error;
+      tests=res[6]&&!res[6].error?res[6].data:null;
       if(factory){asset=res[0].data.asset||{};prop=res[0].data.proposal;signs=res[0].data.signs||[];}
       else {asset=res[0].data||{};prop=res[1].data;}
       items = res[2].data || []; photos = res[3].data || []; rules = res[4].data || []; res[5].forEach(function (s) { catById[s.id] = s; });
@@ -108,7 +110,7 @@
     var cues=A.formCues({title:window.SignageLanguage.t("Installation review"),state:"Checking recorded work…"});
     var approved = prop && (prop.status === "approved" || (prop.early_start && prop.early_start_approved_by));
     if (!approved) issues.push(window.SignageLanguage.t("The proposal is not approved."));
-    var lc = locCheck(job, asset); if (lc.level === "warn") issues.push(lc.text + ".");
+    var lc = locCheck(job, asset); if (lc.level === "warn") issues.push(lc.text);
     var hours = await root.SettingsLogic.load(db);
     if (hours && job.installer_completed_at && !root.SettingsLogic.inWindow(job.installer_completed_at, hours)) issues.push(window.SignageLanguage.t("Submitted outside working hours ({1}).",(root.SettingsLogic.windowText(hours))));
     var c = h("div", { class: "card2" });
@@ -144,9 +146,10 @@
 
     // ---- photos by group (loaded 3 at a time; tap to enlarge)
     var load = loader();
-    function cell(p) {
+    function cell(p,isReflective) {
       var img = h("img", { class: "thumb", style: "width:110px;cursor:pointer", alt: "loading..." });
-      var d = h("div", { style: "width:110px" }, img, h("div", { class: "note", text: when(p.taken_at) }));
+      var d = h("div", { style: "width:110px" }, img, h("div", { class: "note" }, isReflective?h("small",{text:T("Phone photo time")}):null,
+        h("div", {dir:"ltr", text: when(p.taken_at), style:isReflective?"unicode-bidi:isolate":"" })));
       img.onclick = function () { if (img.src) zoom(img.src); };
       load(p.drive_file_id, function (u) { img.src = u; img.removeAttribute("alt"); }, function () { img.alt = "not loaded"; }); return d;
     }
@@ -175,6 +178,13 @@
           });
         }
       });
+      if(g[1]==='size_test'&&root.ReflectiveTest&&Array.isArray(tests)&&tests.length){
+        any=true;var reflect=h('section',{class:'reflective-card','aria-label':T('Reflective test')},h('b',{text:T('Reflective test')}));
+        tests.forEach(function(t){var p=photos.find(function(q){return q.id===t.photo_id;});
+          var box=root.ReflectiveTest.format(t);box.prepend(h('small',{class:'note',text:T('Sign {1}',t.sign_no)}));
+          if(p)box.append(cell(p,true));else box.append(h('small',{class:'note',text:T('Tester photo unavailable')}));reflect.append(box);});card.append(reflect);
+      }
+      if(g[1]==='size_test'&&root.ReflectiveTest&&tests===null)card.append(h('small',{class:'note',text:T('Reflective tests unavailable. Reload to check.') }));
       if (!any) card.appendChild(h("p", { class: "note", text: g[1] === "scrap" ? window.SignageLanguage.t("Nothing was removed.") : window.SignageLanguage.t("No photos.") }));
       A.view.appendChild(card);
     });
@@ -192,7 +202,7 @@
     var box = h("div", { class: "card2", "aria-label":window.SignageLanguage.t("Review decision") }), msg = h("div", { class: "msg" });
     cues.status(issues.length?"warn":"neutral",issues.length?issues.length+(issues.length===1?" item to review":" items to review"):"No issues found in these checks",issues.length?"Check the warnings before marking complete or returning to Factory scheduling.":"Review the recorded quantities, photos and location before deciding.");
     cues.checks(issues,"See review warnings"); cues.jump(box,"Go to decision");
-    box.appendChild(issues.length ? h("div", { class: "bad" }, h("b", { text: window.SignageLanguage.t("{1} thing(s) to check:",(issues.length)) }), ...issues.slice(0, 15).map(function (t) { return h("div", { text: t }); })) : h("div", { class: "ok", text: window.SignageLanguage.t("Approval, quantities, photos and location all look correct.") }));
+    box.appendChild(issues.length ? h("div", { class: "bad reflective-review-warnings" }, h("b", { dir:"auto", text: T("{1} thing(s) to check:",issues.length) }), ...issues.slice(0, 15).map(function (t) { return h("div", { dir:"auto", text: t }); })) : h("div", { class: "ok", text: window.SignageLanguage.t("Approval, quantities, photos and location all look correct.") }));
     if (job.status === "pending_review") {
       var decisionBusy=false;
       async function decide(decision,reason,trigger){
@@ -209,7 +219,7 @@
         if(!confirm(issues.length?T("There are {1} thing(s) to check. Mark Complete anyway?",issues.length):T("Mark CM {1} Complete?",cm)))return;
         void decide("accept",null,acceptBtn);
       });box.appendChild(acceptBtn);
-      var reason = h("textarea", { rows: "2", class: "full", maxlength:"500", placeholder:T("Reason for sending it back (required)") });
+      var reason = h("textarea", { rows: "2", class: "full", maxlength:"500", dir:"auto", placeholder:T("Reason for sending it back (required)") });
       box.appendChild(h("label",{class:"fld"},h("span",{text:T("Reason for returning (required to send back)")}),reason));
       var returnBtn=A.btn(T("Return to Factory to reschedule"),function(){
         if(decisionBusy)return;

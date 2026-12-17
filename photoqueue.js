@@ -38,6 +38,16 @@
       emit(); PQ.process();
     },
     discard: async function (id) { await Store.obDel(id); emit(); },
+    discardReflective: async function(id, actor) {
+      async function discardStuck() {
+        if (running || returning) throw new Error('Photo sync busy');
+        returning=true;
+        try {var it=(await Store.obAll()).find(function(row){return row.id===id;});
+          if (it?.status==='stuck' && it.meta.reflective?.actor===actor && root.App.getMe()?.email===actor) {await Store.obDel(id);emit();}}
+        finally {returning=false;schedule(0);}
+      }
+      return root.navigator?.locks ? root.navigator.locks.request('signage-photo-outbox',{ifAvailable:true},function(lock){if(!lock)throw new Error('Photo sync busy');return discardStuck();}):discardStuck();
+    },
     withSurveyReturn: async function (work) {
       async function guard() {
         if (running || returning) throw new Error("Photo sync is running. Wait for it to finish, then review the return again.");
@@ -69,14 +79,24 @@
         for (var i = 0; i < items.length; i++) {
           var it = items[i], m = it.meta;
           if (it.status === "stuck") continue;
+          if (m.reflective && (root.navigator?.onLine===false || root.App.getMe()?.email!==m.reflective.actor || root.App.getMe()?.role!=="install")) continue;
           try {
             if (m.ownerType === "survey" && !it.drive_file_id) {
               var current = await db.from("surveys").select("id").eq("id",m.ownerId).eq("objectid",m.objectid).maybeSingle();
               if (current.error) throw current.error;
               if (!current.data) throw new Error("This survey no longer exists or is not accessible. Review the photo with Office.");
             }
+            if (!it.drive_file_id && m.reflective) {
+              var t0=m.reflective, gate=await db.rpc('signage_install_reflective_enabled');
+              if(gate.error)throw gate.error;
+              if(gate.data!==true)throw {code:'42501',message:'Reflective pilot is not enabled for this account.'};
+              var job=await db.from('install_jobs').select('id,team,status,returned_at').eq('id',m.ownerId).maybeSingle();
+              if(job.error)throw job.error;
+              if(!job.data || job.data.team!==t0.team || (job.data.returned_at||null)!==(t0.returnedAt||null) || !['not_started','in_progress'].includes(job.data.status)
+                  || root.App.getMe()?.email!==t0.actor)throw {code:'42501',message:'This installation assignment changed. Test kept on this phone.'};
+            }
             if (!it.drive_file_id) {
-              var up = await Photos.upload(db, { type: m.ownerType, id: m.ownerId, folder: m.folder }, it.blob, m.category + "_" + it.id + ".jpg");
+              var up = await Photos.upload(db, { type: m.reflective ? 'install' : m.ownerType, id: m.ownerId, folder: m.folder }, it.blob, m.category + "_" + it.id + ".jpg");
               it.drive_file_id = up.file_id; await Store.obPut(it);
             }
             var row = {
@@ -86,8 +106,16 @@
               lat: m.lat == null ? null : m.lat, lng: m.lng == null ? null : m.lng, client_id: it.id
             };
             if (m.surveySignRowId) row.survey_sign_row_id = m.surveySignRowId;
-            var ins = await db.from("photos").insert(row);
-            if (ins.error && ins.error.code !== "23505") throw ins.error; // 23505 = already saved before
+            if (m.reflective) {
+              const t=m.reflective;
+              if(root.App.getMe()?.email!==t.actor)continue;
+              var saved=await db.rpc('signage_install_save_reflective_test',{p_job:m.ownerId,p_sign:t.proposalSignId,p_team:t.team,p_returned_at:t.returnedAt||null,
+                p_client:it.id,p_drive:it.drive_file_id,p_taken_at:row.taken_at,p_lat:row.lat,p_lng:row.lng,p_test:t.test});
+              if(saved.error||!saved.data)throw saved.error||Error('The test receipt could not be confirmed.');
+            } else {
+              var ins = await db.from("photos").insert(row);
+              if (ins.error && ins.error.code !== "23505") throw ins.error; // 23505 = already saved before
+            }
             await Store.obDel(it.id); emit();
           } catch (e) {
             var msg = String((e && e.message) || e);
@@ -95,7 +123,7 @@
               it.lastError = msg; await Store.obPut(it); emit(); retryLater = true; break;
             }
             it.tries = (it.tries || 0) + 1; it.lastError = msg;
-            if (PERMANENT.test(msg) || it.tries >= MAX_TRIES) it.status = "stuck";
+            if (PERMANENT.test(msg) || (m.reflective && ["42501","22023","23514","22008"].includes(e?.code)) || it.tries >= MAX_TRIES) it.status = "stuck";
             await Store.obPut(it); emit();
             if (isNetwork(e)) { retryLater = true; break; }
             if (it.status !== "stuck") retryLater = true;

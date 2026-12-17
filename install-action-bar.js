@@ -60,14 +60,16 @@
         db.from("install_items").select("*").eq("job_id", jobId),
         db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
-        Signs.load(db, false)]);
+        Signs.load(db, false),
+        root.ReflectiveTest ? db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at") : null,
+        root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_install_reflective_enabled") : null]);
       var prop = res[1].data; if (!prop) throw new Error("Proposal not available.");
       var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no");
       if (ps.error) throw ps.error;
       var fitems = res[2].data ? (await db.from("factory_items").select("*").eq("factory_id", res[2].data.id)).data || [] : [];
       var counts = {}; (res[4].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       var catById = {}; res[6].forEach(function (s) { catById[s.id] = { id: s.id, code: s.code, name: s.name, photo_data: s.photo_data }; });
-      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, at: Date.now() };
+      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, at: Date.now() };
       await kvSet("jobdetail:" + jobId, d); return d;
     } catch (e) {
       var c = await kvGet("jobdetail:" + jobId);
@@ -88,7 +90,7 @@
     items.forEach(function (it) { var k = it.meta.category + "|" + (it.meta.signNo || 0); m[k] = (m[k] || 0) + 1; m.total++; });
     return m;
   }
-  async function pendingFor(jobId) { return pendingCounts(queueFor(await PhotoQueue.all(), jobId)); }
+  async function pendingFor(jobId) {var who=A.getMe()?.email;return pendingCounts(queueFor(await PhotoQueue.all(),jobId).filter(function(it){return !it.meta.reflective||it.meta.reflective.actor===who;}));}
 
   // sign quantity comes from the proposal; post and foundation quantities come from the FACTORY (0 when the factory entered none)
   function expected(detail, slot) {
@@ -472,6 +474,40 @@
     if (!draft) detail.items.forEach(function (it) { form.items[it.sign_no] = { sign_qty: it.sign_qty, post_qty: it.post_qty, foundation_qty: it.foundation_qty, sign_size_mm: it.sign_size_mm, sign_thickness_mm: it.sign_thickness_mm, post_height_mm: it.post_height_mm, post_mounting_height_mm: it.post_mounting_height_mm, post_thickness_mm: it.post_thickness_mm, fnd_l_mm: it.fnd_l_mm, fnd_w_mm: it.fnd_w_mm, fnd_h_mm: it.fnd_h_mm, scrap_sign_size: it.scrap_sign_size, scrap_post_size: it.scrap_post_size, scrap_foundation_size: it.scrap_foundation_size, remarks: it.remarks }; });
     var counts = detail.counts, photoRows = detail.photos || [], photoUi = {}, saveTimer = null;
     var canEditPhotos = !locked || isOfficeUser;
+    var reflectiveCards=new Map(), reflectiveEditors=new Set(), reflectiveSubmitting=false, reflectiveQueued=!!draft?.submitRequested;
+    function ownReflective(it){return it?.meta?.reflective?.actor===me.email && it.meta.ownerId===jobId;}
+    function reflectiveCanRecover(){return !locked && me.role==='install' && !reflectiveSubmitting && location.hash===hash && status.isConnected && A.getMe()?.email===me.email;}
+    function reflectiveCurrent(){return detail.reflectiveEnabled && reflectiveCanRecover() && !reflectiveQueued;}
+    function reflectivePhoto(test){
+      var p=photoRows.find(function(q){return q.id===test.photo_id;});
+      if(!p)return h('small',{class:'note',text:T('Tester photo unavailable')});
+      return A.btn(T('View tester photo'),async function(){
+        try{var url=await Photos.dataUrl(db,p.drive_file_id);if(location.hash===hash&&root.Viewer)Viewer.open({url:url,canRemove:false});}
+        catch{if(location.hash===hash)msg.textContent=T('Tester photo unavailable');}
+      },'grey small');
+    }
+    var ownReflectiveQueued=(await PhotoQueue.all()).filter(ownReflective);
+    if(!status.isConnected||location.hash!==hash)return;
+    function addReflective(sign){
+      if(!root.ReflectiveTest||!Array.isArray(detail.reflective)||detail.reflectiveLoadedFor!==me.email)return null;
+      if(!detail.reflectiveEnabled&&!detail.reflective.some(t=>t.proposal_sign_id===sign.id)&&!ownReflectiveQueued.some(it=>it.meta.reflective.proposalSignId===sign.id))return null;
+      var entry=root.ReflectiveTest.mount({editable:!locked&&detail.reflectiveEnabled&&me.role==='install',canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
+        queuedPhoto:function(it){var thumb=localThumbs.get(it.id);return thumb?A.btn(T('View tester photo'),function(){if(root.Viewer)Viewer.open({url:thumb.u,canRemove:false});},'grey small'):null;},
+        setOpen:function(open){if(open)reflectiveEditors.add(sign.id);else reflectiveEditors.delete(sign.id);refresh();},
+        save:async function(original,takenAt,test){
+          if(!reflectiveCurrent())throw Error('Job not editable');
+          var current=await getDraft(jobId);if(current?.submitRequested)throw Error('Review already queued');
+          // Use the photo evidence pipeline, but OCR reads the original before stamping and compression.
+          try{await getPosition();}catch{} var fix=lastFix;
+          var blob=await Photos.compress(original,{category:root.ReflectiveTest.category,lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt});
+          if(!reflectiveCurrent()||(await getDraft(jobId))?.submitRequested)throw Error('Job not editable');
+          return PhotoQueue.add({ownerType:'install_reflective_v1',ownerId:jobId,folder:job.cm_no,objectid:job.objectid,cmNo:job.cm_no,category:root.ReflectiveTest.category,signNo:sign.slot_no,
+            lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,reflective:{actor:me.email,team:job.team,returnedAt:job.returned_at||null,proposalSignId:sign.id,test:test}},blob);
+        }, retry:async function(it){if(reflectiveCanRecover()&&ownReflective(it))await PhotoQueue.retry(it.id);},
+        discard:async function(it){if(!reflectiveCanRecover()||!ownReflective(it)||!confirm(T('Discard this local test and photo?')))return;
+           try{await PhotoQueue.discardReflective(it.id,me.email);refresh();}catch{msg.textContent=T('Photo sync is running. Wait and try again.');}}
+      });reflectiveCards.set(sign.id,entry);return entry.node;
+    }
     function photoRemoved(p) {
       photoRows = photoRows.filter(function (x) { return x.id !== p.id; }); detail.photos = photoRows;
       var k = p.category + "|" + (p.sign_no || 0); counts[k] = Math.max(0, (counts[k] || 1) - 1); detail.counts = counts;
@@ -481,6 +517,7 @@
     var localWrite=Promise.resolve(), navigating=false;
     function notePersist(promise){var seq=++editTick;localWritePending=true;refresh();localWrite=promise.then(function(value){if(seq===editTick){localWritePending=false;localSaveFailed=false;}refresh();return value;},function(err){if(seq===editTick){localWritePending=false;localSaveFailed=true;}refresh();throw err;});return localWrite;}
     async function leaveJob(){
+      if(reflectiveEditors.size&&!confirm(T('Discard this unsaved test?')))return;
       if(navigating)return;
       navigating=true;
       try {
@@ -616,7 +653,9 @@
     function have(k) { return (counts[k] || 0) + (pend[k] || 0); }
     async function refresh() {
       var stamp=++viewTick, view=await Promise.all([PhotoQueue.all(),getDraft(jobId)]);if(stamp!==viewTick || !status.isConnected || location.hash!==hash)return;
-      var queuedRows=queueFor(view[0],jobId,photoRows);updateQueued(queuedRows);
+      var queuedRows=queueFor(view[0],jobId,photoRows).filter(function(it){return !it.meta.reflective||ownReflective(it);});updateQueued(queuedRows);
+      reflectiveQueued=!!view[1]?.submitRequested;
+      reflectiveCards.forEach(function(entry,id){entry.draw((detail.reflective||[]).filter(function(t){return t.proposal_sign_id===id;}),queuedRows.filter(function(it){return it.meta.reflective?.proposalSignId===id;}),reflectiveCurrent());});
       pend=pendingCounts(queuedRows); var current=view[1];
       Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); ui.drawQueued(); });
       queueNote.textContent = pend.total ? window.SignageLanguage.t("{1} photo(s) waiting to upload. They upload by themselves when there is signal.",(pend.total)) : "";
@@ -626,7 +665,8 @@
         actionStatus.textContent=localSaveFailed?window.SignageLanguage.t("Draft not saved on this phone"):localWritePending?window.SignageLanguage.t("Saving draft on this phone…"):current?.lastError?window.SignageLanguage.t("Needs attention"):current?.dirty?(offline?window.SignageLanguage.t("Saved on this phone"):window.SignageLanguage.t("Draft waiting to sync")):current?window.SignageLanguage.t("Draft saved to server"):offline?window.SignageLanguage.t("Showing the copy on this phone"):window.SignageLanguage.t("No unsaved edits");
         actionDetail.textContent=localSaveFailed?window.SignageLanguage.t("Try Save draft again before leaving this job."):displayDraftError(current?.lastError)|| (queued?(pend.total?window.SignageLanguage.t("Review request queued. Waiting for photos to upload."):window.SignageLanguage.t("Review request queued. Not submitted yet.")):miss.length?miss[0]:pend.total?window.SignageLanguage.t("Photos are waiting to upload."):window.SignageLanguage.t("All required items are recorded."));
         actionNext.textContent=miss.length?window.SignageLanguage.t("Review {1} missing item{2}",(miss.length),(miss.length===1?"":"s")):queued?window.SignageLanguage.t("Review request queued"):offline||pend.total?window.SignageLanguage.t("Queue for review"):window.SignageLanguage.t("Submit for review");
-        actionNext.disabled=!!queued&&!miss.length || localSaveFailed || localWritePending;
+        if(reflectiveEditors.size)actionDetail.textContent=T('Save or cancel the open reflective test before submitting.');
+        actionNext.disabled=!!queued&&!miss.length || localSaveFailed || localWritePending || reflectiveEditors.size>0 || reflectiveSubmitting;
         actionNext.onclick=miss.length?function(){ var target=fieldTargets[targets[0]];if(!target || !target.isConnected)target=checklist;target.scrollIntoView({block:"center"});target.focus({preventScroll:true});}:function(){submitButton.click();};
       }
       checklist.replaceChildren();
@@ -658,6 +698,7 @@
       card.appendChild(textInput(s.slot_no, "sign_size_mm", T("Sign size (mm)")));
       card.appendChild(textInput(s.slot_no, "sign_thickness_mm", T("Sign thickness (mm)")));
       detail.rules.filter(function (r) { return r.per === "sign" && r.part === "sign"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
+      var reflectiveCard=addReflective(s);if(reflectiveCard)card.appendChild(reflectiveCard);
       if (ex.post > 0) {
         card.appendChild(h("b", { text: window.SignageLanguage.t("Post") })); card.appendChild(numInput(s.slot_no, "post_qty", window.SignageLanguage.t("Installed post qty"), "of " + ex.post));
         card.appendChild(numInput(s.slot_no, "post_height_mm", window.SignageLanguage.t("Post height (mm)"))); card.appendChild(numInput(s.slot_no, "post_mounting_height_mm", window.SignageLanguage.t("Mounting height (mm)"))); card.appendChild(textInput(s.slot_no, "post_thickness_mm", window.SignageLanguage.t("Post thickness (mm)")));
@@ -745,6 +786,8 @@
         A.view.appendChild(h("p", { class: "note bad", text: window.SignageLanguage.t("Outside working hours ({1}). You can still submit; Office will see an outside-hours flag.",(root.SettingsLogic.windowText(hours))) }));
       }
       if (!isOfficeUser) {submitButton=A.btn(window.SignageLanguage.t("Submit for review"), async function () {
+        if(reflectiveEditors.size || reflectiveSubmitting)return;
+        reflectiveSubmitting=true;refresh();try {
         pend = await pendingFor(jobId);
         var miss = problems(detail, form, counts, pend);
         if (miss.length) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Not ready. {1}{2}",(miss.slice(0, 6).join(" ")),(miss.length > 6 ? " ..." : "")); return; }
@@ -755,6 +798,7 @@
         await syncJob(jobId); var dd = await getDraft(jobId);
         if (!dd || !msg.isConnected || location.hash!==hash) return;
         msg.className = dd.lastError ? "msg bad" : "msg"; msg.textContent = displayDraftError(dd.lastError) || (pend.total ? window.SignageLanguage.t("Waiting for {1} photo(s) to upload, then it is submitted.",(pend.total)) : window.SignageLanguage.t("It will be submitted when there is signal."));
+        } finally {reflectiveSubmitting=false;refresh();}
       });
       actionStatus=h("strong",{role:"status"});actionDetail=h("div",{class:"install-action-detail"});actionNext=h("button",{type:"button"});
       actionBar=h("aside",{class:"install-action-bar","aria-label":window.SignageLanguage.t("Job actions")},actionStatus,actionDetail,h("div",{class:"install-action-buttons"},saveButton,actionNext));
@@ -772,8 +816,10 @@
     unsub.push(PhotoQueue.onChange(function () {
       if (typeof navigator !== "undefined" && navigator.onLine === false) { refresh(); return; }
       var fetched=++photoFetch;
-      db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null).then(function (r) {
+      Promise.all([db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null),
+        root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at"):null]).then(function (rows) {
         if(fetched!==photoFetch || !status.isConnected || location.hash!==hash)return;
+        var [r,tests]=rows;if(tests&&!tests.error){detail.reflective=tests.data;detail.reflectiveLoadedFor=me.email;}
         if (r && r.data) { counts = {}; r.data.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; }); detail.counts = counts; photoRows = detail.photos = r.data; kvSet("jobdetail:" + jobId, detail); }
         refresh(); syncJob(jobId);
       }, function () { refresh(); });
