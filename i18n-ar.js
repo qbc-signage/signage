@@ -1542,5 +1542,19 @@ window.SignageLanguage.load({
   "Reopen the updated Review installations page before deciding.": "افتح صفحة مراجعة أعمال التركيب المحدّثة قبل اتخاذ القرار.",
   "This submission changed. Reopen it before deciding.": "تغيّر هذا الطلب. افتحه مجددًا قبل اتخاذ القرار.",
   "No recent shared location. Start at the first mapped priority stop, then take the nearest next stop (straight-line distance).": "لا يوجد موقع حديث شاركه الفريق. ابدأ بأول نقطة أولوية محددة على الخريطة، ثم انتقل إلى أقرب نقطة تالية بحسب المسافة المباشرة.",
-  "No recent shared location or mapped priority stop to start from. Stops are ordered by priority, then Object ID.": "لا يوجد موقع حديث مشترك أو نقطة أولوية محددة على الخريطة للبدء منها. الترتيب حسب الأولوية، ثم رقم العنصر."
+  "No recent shared location or mapped priority stop to start from. Stops are ordered by priority, then Object ID.": "لا يوجد موقع حديث مشترك أو نقطة أولوية محددة على الخريطة للبدء منها. الترتيب حسب الأولوية، ثم رقم العنصر.",
+  "P{1}": "أ{1}",
+  "Priority stop {1}": "نقطة الأولوية {1}",
+  "Route stop {1}": "نقطة المسار {1}",
+  "Map priority controls": "خيارات الأولوية على الخريطة",
+  "Stops at this location": "النقاط في هذا الموقع",
+  "Stop at this location": "النقطة في هذا الموقع",
+  "Tap a numbered pin to set or clear priority. Orange P numbers show the order of priority stops; unnumbered dots are teams.": "اضغط على علامة مرقّمة لتعيين الأولوية أو إلغائها. تعرض العلامات البرتقالية ترتيب نقاط الأولوية، وتشير النقاط غير المرقّمة إلى الفرق.",
+  "Set priority for {1} on team {2}?": "هل تريد تعيين الأولوية لـ {1} لدى الفريق {2}؟",
+  "Clear priority for {1} on team {2}?": "هل تريد إلغاء أولوية {1} لدى الفريق {2}؟",
+  "Updating priority for {1}…": "جارٍ تحديث أولوية {1}…",
+  "Priority set for {1}.": "تم تعيين الأولوية لـ {1}.",
+  "Priority cleared for {1}.": "تم إلغاء أولوية {1}.",
+  "The route was renumbered.": "تم تحديث أرقام المسار.",
+  "Refresh the route to confirm the new order.": "حدّث المسار للتأكد من الترتيب الجديد."
 });
