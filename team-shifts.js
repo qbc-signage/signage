@@ -103,8 +103,11 @@
     root.addEventListener('online',function(){if(memo.ending)void endShift(true);else void syncStatus().then(function(){if(wanted)resume();}).catch(function(){});});
   }
 
+  // Use the same versioned URL which index.html and the service worker precache.
+  var routeScript=Array.from(document.scripts).find(function(s){return s.src && /\/route-order\.js$/.test(new URL(s.src).pathname);});
+  var routeWorkerURL=routeScript?routeScript.src:new URL('route-order.js',document.baseURI).href;
   function mapOrder(stops,origin){return new Promise(function(resolve,reject){
-    var w;try{w=new Worker('route-order.js?v=team-home-1');}catch(e){reject(e);return;}
+    var w;try{w=new Worker(routeWorkerURL);}catch(e){reject(e);return;}
     var timeout=setTimeout(function(){w.terminate();reject(Error('Route sorting took too long.'));},15000);
     w.onmessage=function(e){clearTimeout(timeout);w.terminate();if(e.data.error)reject(Error('Could not sort the route.'));else resolve(e.data);};
     w.onerror=function(){clearTimeout(timeout);w.terminate();reject(Error('Could not sort the route.'));};
@@ -159,7 +162,7 @@
       if(!online()){routeMsg.textContent=sorted?window.SignageLanguage.t("Offline. Showing the last route on this phone."):window.SignageLanguage.t("Offline. Connect to load this team’s route.");return;}
       if(freshness){routeMsg.textContent=freshness;return;}
       if(!sorted){routeMsg.textContent=window.SignageLanguage.t("Reading assigned stops…");return;}
-      var number=total.toLocaleString('en-US'); routeMsg.textContent=T(total===1?'{1} assigned stop.':'{1} assigned stops.',number)+' '+(shownFix?T('Priority first, then nearest next from your shared fix at {1} (straight-line distance).',textTime(shownFix.at)):T('Priority first, then Object ID. Start or resume sharing for nearest-first ordering.'))+(sorted.missing.length?' '+T('{1} without map coordinates.',sorted.missing.length):'');
+      var number=total.toLocaleString('en-US'); routeMsg.textContent=T(total===1?'{1} assigned stop.':'{1} assigned stops.',number)+' '+(shownFix?T('Priority first, then nearest next from your shared fix at {1} (straight-line distance).',textTime(shownFix.at)):T(sorted.anchor==='priority'?'No recent shared location. Start at the first mapped priority stop, then take the nearest next stop (straight-line distance).':'No recent shared location or mapped priority stop to start from. Stops are ordered by priority, then Object ID.'))+(sorted.missing.length?' '+T('{1} without map coordinates.',sorted.missing.length):'');
     }
     viewChanged=function(){
       draw();if(!panel.isConnected)return;
@@ -269,12 +272,13 @@
       var origin=currentOrigin(), key=origin?JSON.stringify([origin.fix_at,origin.lat,origin.lng]):'none';
       if(key===originKey)return;originKey=key;
       var n=++orderSeq, read=routeSeq;sorted=null;results.replaceChildren();clearRoutePins();
-      routeOrigin.textContent=origin?window.SignageLanguage.t("Priority first, then nearest next from the team’s last shared fix at {1} (straight-line distance).",(textTime(origin.fix_at))):window.SignageLanguage.t("No recent shared location. Priority first, then Object ID within each group. No distance order until the team shares a fix.");
+      routeOrigin.textContent='';
       priorityMsg.textContent=window.SignageLanguage.t("Ordering assigned stops…");
       try{
         var result=await mapOrder(stops,origin?{lat:origin.lat,lng:origin.lng}:null);
         if(n!==orderSeq||read!==routeSeq||!ops.isConnected)return;
         if(origin&&origin.validBefore<=performance.now()){originKey=null;return updateOrder();}
+        routeOrigin.textContent=origin?T("Priority first, then nearest next from the team’s last shared fix at {1} (straight-line distance).",textTime(origin.fix_at)):T(result.anchor==='priority'?'No recent shared location. Start at the first mapped priority stop, then take the nearest next stop (straight-line distance).':'No recent shared location or mapped priority stop to start from. Stops are ordered by priority, then Object ID.');
         sorted=result.stops;showStops();
       }catch(e){if(n===orderSeq&&read===routeSeq&&ops.isConnected){originKey=null;priorityMsg.textContent=e.message||window.SignageLanguage.t("Could not order the route.");}}
     }

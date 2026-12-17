@@ -1540,5 +1540,7 @@ window.SignageLanguage.load({
   "Review completed": "اكتملت المراجعة",
   "Decision was not confirmed. Reopen the review before trying again.": "لم يتأكد القرار. افتح المراجعة مجددًا قبل إعادة المحاولة.",
   "Reopen the updated Review installations page before deciding.": "افتح صفحة مراجعة أعمال التركيب المحدّثة قبل اتخاذ القرار.",
-  "This submission changed. Reopen it before deciding.": "تغيّر هذا الطلب. افتحه مجددًا قبل اتخاذ القرار."
+  "This submission changed. Reopen it before deciding.": "تغيّر هذا الطلب. افتحه مجددًا قبل اتخاذ القرار.",
+  "No recent shared location. Start at the first mapped priority stop, then take the nearest next stop (straight-line distance).": "لا يوجد موقع حديث شاركه الفريق. ابدأ بأول نقطة أولوية محددة على الخريطة، ثم انتقل إلى أقرب نقطة تالية بحسب المسافة المباشرة.",
+  "No recent shared location or mapped priority stop to start from. Stops are ordered by priority, then Object ID.": "لا يوجد موقع حديث مشترك أو نقطة أولوية محددة على الخريطة للبدء منها. الترتيب حسب الأولوية، ثم رقم العنصر."
 });

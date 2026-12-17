@@ -5,13 +5,18 @@
   function xyz(p){var r=Math.PI/180,a=p.lat*r,b=p.lng*r,c=Math.cos(a);return [c*Math.cos(b),c*Math.sin(b),Math.sin(a)];}
   function stable(a,b){var x=String(a.objectid),y=String(b.objectid);if(x!==y)return x<y?-1:1;x=String(a.work_id);y=String(b.work_id);return x===y?0:x<y?-1:1;}
   function order(stops,origin){
-    var from=usable(origin)?xyz(origin):null, out=[], missing=[];
+    var hasOrigin=usable(origin),from=hasOrigin?xyz(origin):null,out=[],missing=[],anchor=hasOrigin?"team":"none";
     [true,false].forEach(function(priority){
       var eligible=stops.filter(function(s){return !!s.priority===priority;}).sort(stable), rows=[];
       eligible.forEach(function(s){if(usable(s))rows.push({item:s,point:xyz(s)});else missing.push(s);});
-      if(!from){out.push.apply(out,rows.map(function(r){return r.item;}));return;}
-      var chosen=new Uint8Array(rows.length);
-      for(var i=0;i<rows.length;i++){
+      var chosen=new Uint8Array(rows.length), start=0;
+      if(!from){
+        // With no team fix, seed from the first mappable priority stop by stable
+        // ID. Without any mappable priority there is no anchor, so keep ID order.
+        if(!priority || !rows.length){out.push.apply(out,rows.map(function(r){return r.item;}));return;}
+        out.push(rows[0].item);from=rows[0].point;chosen[0]=1;start=1;anchor="priority";
+      }
+      for(var i=start;i<rows.length;i++){
         var best=-Infinity, index=-1;
         for(var j=0;j<rows.length;j++)if(!chosen[j]){
           var p=rows[j].point,d=p[0]*from[0]+p[1]*from[1]+p[2]*from[2];
@@ -21,7 +26,7 @@
       }
     });
     var shown=[];[true,false].forEach(function(priority){shown.push.apply(shown,out.filter(function(s){return !!s.priority===priority;}));shown.push.apply(shown,missing.filter(function(s){return !!s.priority===priority;}));});
-    return {ordered:out,missing:missing,stops:shown,hasOrigin:usable(origin)};
+    return {ordered:out,missing:missing,stops:shown,hasOrigin:hasOrigin,anchor:anchor};
   }
   function navigation(stop){
     if(!usable(stop))return null;
