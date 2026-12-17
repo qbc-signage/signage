@@ -96,7 +96,7 @@
     var c = h("div", { class: "card2" });
     [["OBJECTID", t.objectid], ["Zone", t.zone], ["Batch (Patch #)", t.batch], ["Proposal status", t.proposal_status], ["Approved by", t.approved_by || "-"],
      ["Proposed", d(t.proposed_at) || "-"], ["Approved", d(t.approved_at) || "-"], ["Installation team", t.install_team || "-"], ["Given to team", d(t.given_at) || "-"],
-     ["Installer completed", d(t.installer_completed_at) || "-"], ["Office completed", d(t.office_completed_at) || "-"]].forEach(function (x) { c.appendChild(A.row(x[0], String(x[1]))); });
+     ["Installer completed", d(t.installer_completed_at) || "-"], ["Review completed", d(t.office_completed_at) || "-"]].forEach(function (x) { c.appendChild(A.row(x[0], String(x[1]))); });
     A.view.appendChild(c);
     A.workMaps?.lookupDetail(t.objectid,"CM location");
     A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Factory") }));

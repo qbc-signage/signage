@@ -114,7 +114,7 @@
     if (awaiting && proposal) items=items.filter(it=>it.key!=="awaiting");
     else if (awaiting) items=items.map(it=>it===awaiting?Object.assign({},it,{label:"Proposals"}):it);
     var sections=me.role==="factory"?[
-      {title:T("Production work"),keys:["factory","tracker"],tab:"daily"},
+      {title:T("Production work"),keys:["factory","review","tracker"],tab:"daily"},
       {title:T("Teams and locations"),keys:["team_locations"],tab:"teams"},
       {title:T("Other tools"),rest:true,fold:true,tab:"more"}
     ]:[

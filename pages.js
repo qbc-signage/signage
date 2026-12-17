@@ -14,7 +14,7 @@
     { key: "install", label: "My jobs", hash: "#install", roles: ["install"] },
     { key: "work_map", label: "All work map", hash: "#work-map", roles: ["head_manager"] },
     { key: "installation_entry", label: "Installation list (enter installation work)", hash: "#installation-entry", roles: ["head_manager"] },
-    { key: "review", label: "Review installations", hash: "#review", roles: ["office", "head_manager"] },
+    { key: "review", label: "Review installations", hash: "#review", roles: ["office", "head_manager", "factory"] },
     { key: "packs", label: "Closing packs (PDF + photos)", hash: "#packs", roles: ["office", "head_manager"] },
     { key: "reports", label: "Daily / weekly report (PowerPoint)", hash: "#reports", roles: ["office", "head_manager"] },
     { key: "factory", label: "Factory", hash: "#factory", roles: ["factory", "office", "head_manager"] },
@@ -60,6 +60,7 @@
         if (!p || p.roles.indexOf(me.role) < 0) return false;
         if (k === "team_shift") return !me.pages || me.pages.indexOf(me.role) >= 0;
         if (p.fixed && isOfficeRole(me.role)) return true;
+        if(k==="review" && me.role==="factory" && me.pages?.includes("factory"))return true;
         return !me.pages || me.pages.indexOf(k) >= 0;
       });
     },

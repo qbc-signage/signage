@@ -24,7 +24,7 @@
   async function kvSet(k, v) { try { await Store.kvSet(k, v); } catch (e) { /* ignore */ } }
   async function kvDel(k) { try { await Store.kvDel(k); } catch (e) { /* ignore */ } }
   function onSync(f) { listeners.push(f); return function () { listeners = listeners.filter(function (x) { return x !== f; }); }; }
-  function emit() { listeners.slice().forEach(function (f) { try { f(); } catch (e) { /* ignore */ } }); }
+  function emit(event) { listeners.slice().forEach(function (f) { try { f(event); } catch (e) { /* ignore */ } }); }
   function int(v) { var t = String(v == null ? "" : v).trim(); if (t === "") return null; var n = Number(t); return Number.isInteger(n) && n >= 0 ? n : NaN; }
   function txt(v) { var t = String(v == null ? "" : v).trim(); return t === "" ? null : t; }
   // how many units of a scrap item were removed (old jobs have no qty: treat as 1 when the item is on)
@@ -58,7 +58,7 @@
         db.from("proposals").select("id,cm_no,proposed_work,batch").eq("cm_no", job.cm_no).maybeSingle(),
         db.from("factory_records").select("id,cm_no").eq("cm_no", job.cm_no).maybeSingle(),
         db.from("install_items").select("*").eq("job_id", jobId),
-        db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at").eq("owner_id", jobId).is("removed_at", null),
+        db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false)]);
       var prop = res[1].data; if (!prop) throw new Error("Proposal not available.");
@@ -67,7 +67,7 @@
       var fitems = res[2].data ? (await db.from("factory_items").select("*").eq("factory_id", res[2].data.id)).data || [] : [];
       var counts = {}; (res[4].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       var catById = {}; res[6].forEach(function (s) { catById[s.id] = { id: s.id, code: s.code, name: s.name, photo_data: s.photo_data }; });
-      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, at: Date.now() };
+      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, at: Date.now() };
       await kvSet("jobdetail:" + jobId, d); return d;
     } catch (e) {
       var c = await kvGet("jobdetail:" + jobId);
@@ -79,11 +79,16 @@
   // ---------- drafts (what the installer typed; kept on the phone until it is saved to the database) ----------
   function draftKey(id) { return "jobdraft:" + id; }
   async function getDraft(id) { return await kvGet(draftKey(id)); }
-  async function pendingFor(jobId) {
-    var items = await PhotoQueue.all(), m = { total: 0 };
-    items.forEach(function (it) { if (it.meta.ownerId === jobId) { var k = it.meta.category + "|" + (it.meta.signNo || 0); m[k] = (m[k] || 0) + 1; m.total++; } });
+  function queueFor(items, jobId, saved) {
+    var known = new Set((saved || []).map(function (p) { return p.client_id; }).filter(Boolean));
+    return items.filter(function (it) { return it.meta.ownerId === jobId && !known.has(it.id); });
+  }
+  function pendingCounts(items) {
+    var m = { total: 0 };
+    items.forEach(function (it) { var k = it.meta.category + "|" + (it.meta.signNo || 0); m[k] = (m[k] || 0) + 1; m.total++; });
     return m;
   }
+  async function pendingFor(jobId) { return pendingCounts(queueFor(await PhotoQueue.all(), jobId)); }
 
   // sign quantity comes from the proposal; post and foundation quantities come from the FACTORY (0 when the factory entered none)
   function expected(detail, slot) {
@@ -95,6 +100,31 @@
   function effective(detail, form, slot) {
     var it = form.items[slot] || {}, ex = expected(detail, slot);
     return { sign_qty: it.sign_qty == null ? 0 : it.sign_qty, post_qty: ex.post > 0 ? (it.post_qty == null ? 0 : it.post_qty) : 0, foundation_qty: ex.foundation > 0 ? (it.foundation_qty == null ? 0 : it.foundation_qty) : 0 };
+  }
+
+  // Copy only unambiguous Factory measurements for this CM and exact proposal slot.
+  // Do not turn a shared support into duplicate supports on other sign slots.
+  function factoryMeasurements(fi, sign) {
+    function one(kind) {
+      var rows = fi.filter(function (x) { return x.kind === kind && x.slot_no === sign.slot_no; });
+      return rows.length === 1 ? rows[0] : null;
+    }
+    var fSign = one("sign"), post = one("post"), foundation = one("foundation"), values = {};
+    var size = fSign && sign.sign_id && fSign.sign_id === sign.sign_id ? txt(fSign.size_mm) : null;
+    if (size && /\p{Decimal_Number}/u.test(size)) values.sign_size_mm = size;
+    function dimension(key, value) { if (Number.isInteger(value) && value > 0) values[key] = value; }
+    if (post) dimension("post_height_mm", post.height_mm);
+    if (foundation) ["fnd_l_mm","fnd_w_mm","fnd_h_mm"].forEach(function (k) { dimension(k, foundation[k]); });
+    return values;
+  }
+  function fillFactoryBlanks(detail, form, sign, measurements) {
+    var it = form.items[sign.slot_no] = form.items[sign.slot_no] || {};
+    var persisted = detail.items.find(function (row) { return sign.id && row.proposal_sign_id === sign.id; });
+    Object.keys(measurements).forEach(function (k) {
+      // A draft can be older than a field in the saved row. Keep any existing actual.
+      if (!Object.hasOwn(it,k) && persisted && persisted[k] != null) it[k] = persisted[k];
+      if (it[k] == null || (typeof it[k] === "string" && !it[k].trim())) it[k] = measurements[k];
+    });
   }
 
   // ---------- the rules (same as the database): what is still missing? ----------
@@ -147,9 +177,14 @@
           u=await db.from("install_jobs").update(jobPatch).eq("id",jobId).eq("updated_at",d.managerExpectedAt||detail.job.updated_at).in("status",["not_started","in_progress"]).select("id,updated_at").maybeSingle();
           if(!u.error&&!u.data)throw new Error("This job changed elsewhere. Your local entry was kept. Reopen the job before trying again.");
           if(u.data){detail.job.updated_at=u.data.updated_at;await kvSet("jobdetail:"+jobId,detail);}
+        } else if (me.role === "install") {
+          var patch=db.from("install_jobs").update(jobPatch).eq("id",jobId).eq("team",me.team).in("status",["not_started","in_progress"]);
+          patch=d.returnedAtSeen?patch.eq("returned_at",d.returnedAtSeen):patch.is("returned_at",null);
+          u=await patch.select("id,status,updated_at").maybeSingle();
+          if(!u.error && !u.data) throw new Error("This job is no longer editable. Your draft is still on this phone. Go back to My jobs to refresh.");
+          if(u.data){detail.job.status=u.data.status;detail.job.updated_at=u.data.updated_at;}
         } else u=await db.from("install_jobs").update(jobPatch).eq("id",jobId);
         if (u.error) throw u.error;
-        if (jobPatch.status) detail.job.status = jobPatch.status;
         for (var i = 0; i < detail.signs.length; i++) {
           var s = detail.signs[i], v = d.items[s.slot_no] || {}, ex = expected(detail, s.slot_no);
           var row = { job_id: jobId, proposal_sign_id: s.id, sign_no: s.slot_no, sign_qty: v.sign_qty || 0, post_qty: ex.post > 0 ? (v.post_qty || 0) : 0, foundation_qty: ex.foundation > 0 ? (v.foundation_qty || 0) : 0,
@@ -159,24 +194,40 @@
           var up = await db.from("install_items").upsert(row, { onConflict: "job_id,proposal_sign_id" });
           if (up.error) throw up.error;
         }
-        d=await Store.kvChange(draftKey(jobId),function(latest){if(latest&&d.managerEntry&&me.role==="head_manager"&&latest.managerExpectedAt===d.managerExpectedAt)latest.managerExpectedAt=detail.job.updated_at;if(latest && latest.editId===d.editId){latest.dirty=false;latest.lastError=null;if(d.managerEntry&&me.role==="head_manager")latest.managerSavedAt=detail.job.updated_at;}return latest;});await kvSet("jobdetail:"+jobId,detail);emit();if(!d)return;if(d.dirty){again=true;return;}
+        d=await Store.kvChange(draftKey(jobId),function(latest){if(latest&&d.managerEntry&&me.role==="head_manager"&&latest.managerExpectedAt===d.managerExpectedAt)latest.managerExpectedAt=detail.job.updated_at;if(latest && latest.editId===d.editId){latest.dirty=false;latest.lastError=null;if(me.role==="install")latest.serverSavedAt=detail.job.updated_at;if(d.managerEntry&&me.role==="head_manager")latest.managerSavedAt=detail.job.updated_at;}return latest;});await kvSet("jobdetail:"+jobId,detail);emit();if(!d)return;if(d.dirty){again=true;return;}
       }
       if (d.submitRequested) {
         var pend = await pendingFor(jobId);
         if (pend.total > 0) return;   // wait: sync runs again when the photos have uploaded
         var submitting=d.editId;var before=await getDraft(jobId);if (!before || before.editId!==submitting || before.dirty) {again=!!before;return;}
-        var sub = await db.from("install_jobs").update({ status: "pending_review", submit_lat: d.fix ? d.fix.lat : null, submit_lng: d.fix ? d.fix.lng : null }).eq("id", jobId);
-        if(sub.error){if(isNetErr(sub.error))return;await Store.kvChange(draftKey(jobId),function(latest){if(latest && latest.editId===submitting){latest.submitRequested=false;latest.lastError="Submit failed: "+sub.error.message;}return latest;});emit();return;}
-        await Store.kvChange(draftKey(jobId),function(latest){if(!latest || latest.editId===submitting)return undefined;latest.submitRequested=false;latest.lastError="The earlier version was submitted. Later changes remain on this phone for review.";return latest;});await kvDel("jobdetail:" + jobId); await kvDel("myjobs"); emit();
+        var req=db.from("install_jobs").update({ status: "pending_review", submit_lat: d.fix ? d.fix.lat : null, submit_lng: d.fix ? d.fix.lng : null }).eq("id",jobId).in("status",["not_started","in_progress"]);
+        if(me.role==="install") {
+          req=req.eq("team",me.team);req=d.returnedAtSeen?req.eq("returned_at",d.returnedAtSeen):req.is("returned_at",null);
+        }
+        if(d.serverSavedAt) req=req.eq("updated_at",d.serverSavedAt);
+        var sub=await req.select("id,status,updated_at").maybeSingle();
+        if(sub.error && isNetErr(sub.error))return;
+        if(sub.data?.status!=="pending_review" || sub.error){
+          var reason=sub.error?.message||"Submission was not confirmed. Your draft is still on this phone. Check My jobs before trying again.";
+          await Store.kvChange(draftKey(jobId),function(latest){if(latest && latest.editId===submitting){latest.submitRequested=false;latest.lastError="Submit failed: "+reason;}return latest;});emit();return;
+        }
+        var recovery = false;
+        try {
+          await Store.kvChange(draftKey(jobId),function(latest){if(!latest || latest.editId===submitting)return undefined;recovery=true;latest.submitRequested=false;latest.lastError="The earlier version was submitted. Later changes remain on this phone for review.";return latest;});
+          await kvDel("jobdetail:" + jobId);
+          await Store.kvChange("myjobs",function(pack){if(pack?.jobs)pack.jobs=pack.jobs.map(function(j){return j.id===jobId?Object.assign(j,sub.data):j;});return pack;});
+        } catch(e) { recovery=true; /* Server acceptance is already confirmed. */ }
+        emit({submitted:jobId,recovery:recovery});
       }
     } catch (e) {
       if (!isNetErr(e)) { await Store.kvChange(draftKey(jobId),function(latest){if(latest){latest.lastError="Not saved: "+((e&&e.message)||e);latest.submitRequested=false;}return latest;});emit(); }
     } finally { syncing[jobId]=false;if(again)setTimeout(function(){syncJob(jobId);},0); }
   }
   async function syncAll() {
-    var all = [], keys = [];
-    try { all = await PhotoQueue.all(); } catch (e) { /* ignore */ }
-    var jobs = (await kvGet("myjobs")) || { jobs: [] };
+    if(!A.getMe() || navigator.onLine===false)return;
+    var jobs = await kvGet("myjobs");
+    if(!jobs && A.getMe().role==="install")try{jobs=await loadJobs();}catch(e){return;}
+    jobs=jobs||{jobs:[]};
     for (var j of jobs.jobs) await syncJob(j.id);
   }
   window.addEventListener("online", function () { syncAll(); });
@@ -187,8 +238,12 @@
     var me = A.getMe();
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
     A.view.appendChild(h("h2", { text: window.SignageLanguage.t("My jobs") })); A.view.appendChild(status);
+    var stopList=onSync(function(event){if(event?.submitted && status.isConnected && location.hash==="#install"){stopList();root.removeEventListener("hashchange",offList);showList();}});
+    function offList(){if(location.hash!=="#install"){stopList();root.removeEventListener("hashchange",offList);}}
+    root.addEventListener("hashchange",offList);
     var data;
     try { data = await loadJobs(); } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(A.backBtn()); return; }
+    if(!status.isConnected || location.hash!=="#install")return;
     status.className = data.offline ? "msg bad" : "msg"; status.textContent = data.offline ? window.SignageLanguage.t("Offline: showing the jobs saved on this phone.") : "";
     var drafts = {};
     for (var j of data.jobs) { var d = await getDraft(j.id); if (d) drafts[j.id] = d; }
@@ -222,7 +277,7 @@
       list.appendChild(h("h3", { text: window.SignageLanguage.t("To do ({1})",(todo.length)) }));
       todo.forEach(function (j) { list.appendChild(row(j)); });
       if (!todo.length) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Nothing to do.") }));
-      list.appendChild(h("h3", { text: window.SignageLanguage.t("Submitted, waiting for Office ({1})",(sub.length)) }));
+      list.appendChild(h("h3", { text: window.SignageLanguage.t("Submitted, waiting for Factory review ({1})",(sub.length)) }));
       sub.forEach(function (j) { var r = row(j); r.onclick = null; r.style.cursor = "default"; list.appendChild(r); });
     }
     if (!status.isConnected) return;
@@ -411,6 +466,8 @@
 
     // ---- form state (from the draft if there is one, else from the database)
     var draft = await getDraft(jobId);
+    var localBeforeReturn=!isOfficeUser && draft && (draft.returnedAtSeen||null)!==(job.returned_at||null);
+    if(localBeforeReturn)locked=true;
     var form = draft ? { job: draft.job, items: draft.items } : { job: { scrap_sign: job.scrap_sign, scrap_sign_qty: job.scrap_sign_qty, scrap_post: job.scrap_post, scrap_post_qty: job.scrap_post_qty, scrap_foundation: job.scrap_foundation, scrap_foundation_qty: job.scrap_foundation_qty, notes: job.notes }, items: {} };
     if (!draft) detail.items.forEach(function (it) { form.items[it.sign_no] = { sign_qty: it.sign_qty, post_qty: it.post_qty, foundation_qty: it.foundation_qty, sign_size_mm: it.sign_size_mm, sign_thickness_mm: it.sign_thickness_mm, post_height_mm: it.post_height_mm, post_mounting_height_mm: it.post_mounting_height_mm, post_thickness_mm: it.post_thickness_mm, fnd_l_mm: it.fnd_l_mm, fnd_w_mm: it.fnd_w_mm, fnd_h_mm: it.fnd_h_mm, scrap_sign_size: it.scrap_sign_size, scrap_post_size: it.scrap_post_size, scrap_foundation_size: it.scrap_foundation_size, remarks: it.remarks }; });
     var counts = detail.counts, photoRows = detail.photos || [], photoUi = {}, saveTimer = null;
@@ -421,17 +478,58 @@
     }
     if(!locked && !isOfficeUser && !document.getElementById("install-action-css")){var st=h("style",{id:"install-action-css",text:'.install-action-bar{box-sizing:border-box;position:fixed;bottom:0;left:0;right:0;z-index:5;background:white;border-top:1px solid #d7dce5;box-shadow:0 -3px 12px #12263b1a;padding:10px max(16px,env(safe-area-inset-right)) max(9px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));color:#243851}.install-action-detail{min-height:1.2em;margin:3px 0 8px;color:#44546a;font-size:13px;line-height:1.3}.install-action-buttons{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:8px}.install-action-buttons button{margin:0;min-height:44px;padding:6px 8px;line-height:1.2;font-size:15px}.install-action-buttons .grey{background:white;color:#16488b;border:1px solid #b1c5e2}.install-action-buttons button:disabled{background:#f0f2f6;color:#425269;cursor:default}.install-action-keyboard{display:none}.install-action-spacer{min-height:20px}\n@media(min-width:720px){.install-action-bar{max-width:680px;margin:auto;border-radius:10px 10px 0 0}}\n'});document.head.appendChild(st);}
     var fieldTargets={}, actionBar=null, actionStatus, actionDetail, actionNext, submitButton, localSaveFailed=false, localWritePending=false, viewTick=0, editTick=0;
-    function notePersist(promise){var seq=++editTick;localWritePending=true;refresh();return promise.then(function(value){if(seq===editTick){localWritePending=false;localSaveFailed=false;}refresh();return value;},function(err){if(seq===editTick){localWritePending=false;localSaveFailed=true;}refresh();throw err;});}
+    var localWrite=Promise.resolve(), navigating=false;
+    function notePersist(promise){var seq=++editTick;localWritePending=true;refresh();localWrite=promise.then(function(value){if(seq===editTick){localWritePending=false;localSaveFailed=false;}refresh();return value;},function(err){if(seq===editTick){localWritePending=false;localSaveFailed=true;}refresh();throw err;});return localWrite;}
+    async function leaveJob(){
+      if(navigating)return;
+      navigating=true;
+      try {
+        while(localWritePending){await localWrite.catch(function(){});}
+        if(localSaveFailed)await persist();
+        if(location.hash===hash)location.hash="#install";
+      } catch(e){status.textContent=T("Try Save draft again before leaving this job.");}
+      finally{navigating=false;}
+    }
     function keyboardLayout(){if(!actionBar)return;var el=document.activeElement, v=root.visualViewport;actionBar.classList.toggle('install-action-keyboard',!!v && root.innerHeight-v.height>120 && !!el && el.matches('input:not([type=checkbox]):not([type=file]),textarea'));}
 
     var d0 = draft || { dirty: false, submitRequested: false, lastError: null };
-    function persist(extra) {var body=structuredClone({job:form.job,items:form.items}),editId=PhotoQueue.uuid();return notePersist(Store.kvChange(draftKey(jobId),function(latest){return Object.assign(latest||{submitRequested:false,lastError:null},body,{dirty:true,editId:editId,managerEntry:fromManager,managerExpectedAt:fromManager?(latest?.managerExpectedAt||detail.job.updated_at):null},extra||{});}));}
+    function persist(extra) {var body=structuredClone({job:form.job,items:form.items}),editId=PhotoQueue.uuid();return notePersist(Store.kvChange(draftKey(jobId),function(latest){return Object.assign(latest||{submitRequested:false,lastError:null},body,{dirty:true,editId:editId,returnedAtSeen:job.returned_at||null,managerEntry:fromManager,managerExpectedAt:fromManager?(latest?.managerExpectedAt||detail.job.updated_at):null},extra||{});}));}
     function changed() {if(locked)return;clearTimeout(saveTimer);persist().then(function(){savedLine.textContent=window.SignageLanguage.t("Saved on this phone");},function(){savedLine.textContent=window.SignageLanguage.t("Not saved on this phone");});savedLine.className="note";saveTimer=setTimeout(function(){if(!localSaveFailed && navigator.onLine!==false)syncJob(jobId);},500);}
 
 
+    if(!isOfficeUser)A.view.appendChild(A.btn(T("Back to my jobs"),leaveJob,"grey"));
     A.view.appendChild(h("h2", { text: window.SignageLanguage.t("CM {1}",(job.cm_no)) }));
-    if (job.return_reason && job.status === "in_progress") A.view.appendChild(h("div", { class: "card2" }, h("b", { class: "bad", text: window.SignageLanguage.t("Returned by Office") }), h("p", { text: job.return_reason })));
-    if (locked) A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("This job was submitted. Office has it now.") }));
+    if (job.return_reason && job.status === "in_progress") A.view.appendChild(h("div", { class: "card2" }, h("b", { class: "bad", text: window.SignageLanguage.t("Returned for re-installation") }), h("p", { text: job.return_reason })));
+    if (locked) A.view.appendChild(h("p", { class: "bad", text: T(localBeforeReturn?"This draft predates the Factory return. It is kept here and will not overwrite the new assignment.":"This job was submitted. Factory can review it now.") }));
+    if(localBeforeReturn && !detail.offline && ["not_started","in_progress"].includes(job.status)) {
+      var reopen=A.btn(T("Keep old draft and open new assignment"),async function(){
+        if(reopen.disabled||navigator.onLine===false)return;
+        reopen.disabled=true;
+        try {
+          var old=await Store.kvGet(draftKey(jobId));
+          var raw=JSON.stringify(old),expected=JSON.stringify(draft);
+          if(!old||raw!==expected)throw new Error(T("The draft changed. Reopen this job before trying again."));
+          await Store.kvChange("jobrecovery:"+jobId,function(list){return (list||[]).some(d=>JSON.stringify(d)===raw)?list:[...(list||[]),old];});
+          var kept=await Store.kvChange(draftKey(jobId),function(current){return JSON.stringify(current)===raw?undefined:current;});
+          if(kept)throw new Error(T("The draft changed. Reopen this job before trying again."));
+          if(reopen.isConnected&&location.hash===hash)showJob(hash);
+        } catch(e){status.className="msg bad";status.textContent=e.message||String(e);}
+        finally{reopen.disabled=false;}
+      },"grey");A.view.appendChild(reopen);
+    }
+    if(!isOfficeUser){
+      var recovery=await kvGet("jobrecovery:"+jobId);
+      if(location.hash!==hash||!status.isConnected)return;
+      if(recovery?.length){
+        var copies=h("details",{class:"card2"},h("summary",{text:T("Earlier drafts kept on this phone")}));
+        copies.appendChild(h("p",{class:"note",text:T("These are local recovery copies. They will not be uploaded.")}));
+        recovery.forEach(function(copy){
+          var details=h("div",{class:"card2"},h("p",{text:T("Notes")+": "+(copy.job?.notes||"–")}));
+          Object.entries(copy.items||{}).forEach(function(pair){var fields=Object.entries(pair[1]).filter(([,value])=>value!=null&&value!=="").map(([key,value])=>T(key)+": "+value);details.appendChild(h("p",{text:T("Sign {1}",pair[0])+" · "+fields.join(" · ")}));});
+          copies.appendChild(details);
+        });A.view.appendChild(copies);
+      }
+    }
     if (d0.lastError) A.view.appendChild(h("p", { class: "bad", text: displayDraftError(d0.lastError) }));
     var a = detail.asset || {};
     A.view.appendChild(h("div", { class: "card2" }, A.row(window.SignageLanguage.t("OBJECTID"), job.objectid), A.row(window.SignageLanguage.t("Zone"), a.zone || "-"), A.row(window.SignageLanguage.t("Proposed work"), detail.proposal.proposed_work || "-"),
@@ -451,21 +549,29 @@
     }
 
     // ---- photo control (saved on the phone first, uploaded in the background)
-    var localThumbs = {};
+    var localThumbs = new Map(), photoFetch = 0;
+    function updateQueued(items) {
+      var alive=new Set(items.map(function(it){return it.id;}));
+      localThumbs.forEach(function(t,id){if(!alive.has(id)){URL.revokeObjectURL(t.u);localThumbs.delete(id);}});
+      items.forEach(function(it){if(it.blob && !localThumbs.has(it.id))localThumbs.set(it.id,{qid:it.id,u:URL.createObjectURL(it.blob),k:it.meta.category+"|"+(it.meta.signNo||0)});});
+    }
+    function disposeOnExit(){if(location.hash!==hash){unsub.forEach(function(f){f();});unsub=[];}}
+    root.addEventListener("hashchange",disposeOnExit);
+    unsub.push(function(){updateQueued([]);root.removeEventListener("hashchange",disposeOnExit);});
     function photoControl(rule, n, minOv) {
       var min = minOv || rule.min_count;
       var k = rule.category + "|" + (n || 0), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
       var savedWrap = h("div", { class: "thumbs" });
       function drawQueued() {
         thumbs.replaceChildren();
-        (localThumbs[k] || []).forEach(function (t) {
+        localThumbs.forEach(function (t) {
+          if(t.k!==k)return;
           var im = h("img", { src: t.u, class: "thumb", style: "width:64px;cursor:pointer" });
           im.onclick = function () {
             if (!root.Viewer) return;
             Viewer.open({ url: t.u, canRemove: canEditPhotos, onRemove: async function () {
               await PhotoQueue.discard(t.qid);
-              localThumbs[k] = (localThumbs[k] || []).filter(function (x) { return x.qid !== t.qid; });
-              drawQueued(); refresh();
+              refresh();
             } });
           };
           thumbs.appendChild(im);
@@ -496,12 +602,11 @@
         try {
           try { await getPosition(); } catch (e0) { /* stamp works without a fix too */ }
           var blob = await Photos.compress(f, { category: rule.category, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
-          var qid = await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
-          var u = URL.createObjectURL(blob); (localThumbs[k] = localThumbs[k] || []).push({ u: u, qid: qid }); drawQueued();
+          await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
           refresh();
         } catch (e) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Photo failed: {1}",(e.message || e)); }
       };
-      photoUi[k] = { text: text, min: min, drawSaved: drawSaved };
+      photoUi[k] = { text: text, min: min, drawSaved: drawSaved, drawQueued: drawQueued };
       var cam = h("button", { text: window.SignageLanguage.t("Take photo: {1}{2}",(rule.label),(min > 1 ? " (min " + min + ")" : "")), class: "small", onclick: function () { file.click(); } });
       fieldTargets["photo|"+k]=cam;
       if (locked && !isOfficeUser) cam.disabled = true;
@@ -510,9 +615,10 @@
     var pend = { total: 0 };
     function have(k) { return (counts[k] || 0) + (pend[k] || 0); }
     async function refresh() {
-      var stamp=++viewTick, view=await Promise.all([pendingFor(jobId),getDraft(jobId)]);if(stamp!==viewTick)return;
-      pend=view[0]; var current=view[1];
-      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); });
+      var stamp=++viewTick, view=await Promise.all([PhotoQueue.all(),getDraft(jobId)]);if(stamp!==viewTick || !status.isConnected || location.hash!==hash)return;
+      var queuedRows=queueFor(view[0],jobId,photoRows);updateQueued(queuedRows);
+      pend=pendingCounts(queuedRows); var current=view[1];
+      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); ui.drawQueued(); });
       queueNote.textContent = pend.total ? window.SignageLanguage.t("{1} photo(s) waiting to upload. They upload by themselves when there is signal.",(pend.total)) : "";
       var targets=[], miss = problems(detail, form, counts, pend, targets);
       if(actionBar){
@@ -547,7 +653,10 @@
       if (fFnd) plan.appendChild(h("div", { text: window.SignageLanguage.t("Factory foundation: {1} mm",([fFnd.fnd_l_mm, fFnd.fnd_w_mm, fFnd.fnd_h_mm].map(function (v) { return v == null ? "-" : v; }).join(" x "))) }));
       var card = h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56), h("div", null, h("b", { text: window.SignageLanguage.t("Sign {1}: {2}",(s.slot_no),(sg.code || "?")) }), h("div", { text: sg.name || "" }))), plan);
       card.appendChild(numInput(s.slot_no, "sign_qty", window.SignageLanguage.t("Installed sign qty"), "of " + s.qty));
-      card.appendChild(textInput(s.slot_no, "sign_size_mm", window.SignageLanguage.t("Sign size (mm)"))); card.appendChild(textInput(s.slot_no, "sign_thickness_mm", window.SignageLanguage.t("Sign thickness (mm)")));
+      if (!locked && ["not_started","in_progress"].includes(job.status) && !draft?.submitRequested && detail.installItemsConfirmed)
+        fillFactoryBlanks(detail, form, s, factoryMeasurements(fi, s));
+      card.appendChild(textInput(s.slot_no, "sign_size_mm", T("Sign size (mm)")));
+      card.appendChild(textInput(s.slot_no, "sign_thickness_mm", T("Sign thickness (mm)")));
       detail.rules.filter(function (r) { return r.per === "sign" && r.part === "sign"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       if (ex.post > 0) {
         card.appendChild(h("b", { text: window.SignageLanguage.t("Post") })); card.appendChild(numInput(s.slot_no, "post_qty", window.SignageLanguage.t("Installed post qty"), "of " + ex.post));
@@ -639,12 +748,12 @@
         pend = await pendingFor(jobId);
         var miss = problems(detail, form, counts, pend);
         if (miss.length) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Not ready. {1}{2}",(miss.slice(0, 6).join(" ")),(miss.length > 6 ? " ..." : "")); return; }
-        if (!confirm(window.SignageLanguage.t("Submit CM {1} for Office review? You cannot change it after this.",(job.cm_no)))) return;
+        if (!confirm(window.SignageLanguage.t("Submit CM {1} for Factory review? You cannot change it after this.",(job.cm_no)))) return;
         var fix = await getPosition();
         d0.dirty = true; d0.submitRequested = true; d0.fix = fix || lastFix || null; d0.lastError = null; try {await persist({submitRequested:true,fix:d0.fix,lastError:null});}catch(e){return;}
         msg.className = "msg"; msg.textContent = navigator.onLine === false ? window.SignageLanguage.t("Saved. It will be submitted when there is signal and all photos are uploaded.") : window.SignageLanguage.t("Submitting...");
         await syncJob(jobId); var dd = await getDraft(jobId);
-        if (!dd) { location.hash = "#install"; return; }
+        if (!dd || !msg.isConnected || location.hash!==hash) return;
         msg.className = dd.lastError ? "msg bad" : "msg"; msg.textContent = displayDraftError(dd.lastError) || (pend.total ? window.SignageLanguage.t("Waiting for {1} photo(s) to upload, then it is submitted.",(pend.total)) : window.SignageLanguage.t("It will be submitted when there is signal."));
       });
       actionStatus=h("strong",{role:"status"});actionDetail=h("div",{class:"install-action-detail"});actionNext=h("button",{type:"button"});
@@ -658,16 +767,29 @@
       A.view.appendChild(A.btn(window.SignageLanguage.t("Save changes"), async function () { clearTimeout(saveTimer); d0.dirty = true; await persist(); await syncJob(jobId); var dd = await getDraft(jobId); msg.className = dd && dd.lastError ? "msg bad" : "msg ok"; msg.textContent = dd && dd.lastError ? displayDraftError(dd.lastError) : window.SignageLanguage.t("Saved."); }));
     }
     if (isOfficeUser && !locked) { /* Office editing a job in progress uses the same buttons above */ }
-    A.view.appendChild(msg); A.view.appendChild(fromManager?A.btn(window.SignageLanguage.t("Back to Installation list"),function(){location.hash="#installation-entry";},"grey"):backBtn());
+    A.view.appendChild(msg); A.view.appendChild(fromManager?A.btn(T("Back to Installation list"),function(){location.hash="#installation-entry";},"grey"):isOfficeUser?backBtn():A.btn(T("Back to my jobs"),leaveJob,"grey"));
 
     unsub.push(PhotoQueue.onChange(function () {
       if (typeof navigator !== "undefined" && navigator.onLine === false) { refresh(); return; }
-      db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at").eq("owner_id", jobId).is("removed_at", null).then(function (r) {
+      var fetched=++photoFetch;
+      db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null).then(function (r) {
+        if(fetched!==photoFetch || !status.isConnected || location.hash!==hash)return;
         if (r && r.data) { counts = {}; r.data.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; }); detail.counts = counts; photoRows = detail.photos = r.data; kvSet("jobdetail:" + jobId, detail); }
         refresh(); syncJob(jobId);
       }, function () { refresh(); });
     }));
-    unsub.push(onSync(function () { refresh(); }));
+    unsub.push(onSync(function (event) {
+      if(event?.submitted===jobId && !isOfficeUser && status.isConnected && location.hash===hash){
+        clearTimeout(saveTimer);
+        if(event.recovery){
+          locked=true;canEditPhotos=false;
+          A.clear();
+          A.view.appendChild(h("h2",{text:T("Submitted for review")}));
+          A.view.appendChild(h("p",{text:T("The earlier version was submitted. Later changes remain on this phone for review.")}));
+          A.view.appendChild(backBtn());
+        } else location.hash="#install";
+      } else refresh();
+    }));
     refresh();
     if (!isOfficeUser) getPosition();
   }

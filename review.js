@@ -1,4 +1,4 @@
-/* Office / Head Manager: review installations, mark Complete, return to the team with a reason. */
+/* Review submitted installations and send corrections to Factory scheduling. */
 (function (root) {
   "use strict";
   var A = root.App, h = A.h, db = A.db,T=root.SignageLanguage.t,S=root.SignageLanguage.status;
@@ -24,11 +24,13 @@
     if (!allowed()) return;
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
     A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Review installations") })); A.view.appendChild(status);
+    var factory=A.getMe().role==="factory";
+    A.view.appendChild(A.btn(T("Factory re-installation queue"),function(){location.hash="#review-returns";},"grey"));
     var cols = "id,cm_no,objectid,team,status,return_reason,installer_completed_at,office_completed_at,submit_lat,submit_lng";
     var pending = [], returned = [], done = [], assets = {}, props = {}, hours = await root.SettingsLogic.load(db);
     try {
       var r1 = await db.from("install_jobs").select(cols).eq("status", "pending_review").order("installer_completed_at").range(0, 999); if (r1.error) throw r1.error; pending = r1.data;
-      var r2 = await db.from("install_jobs").select(cols).eq("status", "in_progress").not("return_reason", "is", null).order("cm_no").range(0, 999); if (r2.error) throw r2.error; returned = r2.data;
+      if(!factory){var r2=await db.from("install_jobs").select(cols).eq("status","in_progress").not("return_reason","is",null).order("cm_no").range(0,999);if(r2.error)throw r2.error;returned=r2.data;}
       var r3 = await db.from("install_jobs").select(cols).eq("status", "complete").order("office_completed_at", { ascending: false }).limit(30); if (r3.error) throw r3.error; done = r3.data;
       var all = pending.concat(returned, done), oids = all.map(function (j) { return j.objectid; }), cms = all.map(function (j) { return j.cm_no; });
       for (var c of chunks(oids, 150)) { var a = await db.from("assets").select("objectid,lat,lng").in("objectid", c); if (a.error) throw a.error; a.data.forEach(function (x) { assets[x.objectid] = x; }); }
@@ -43,7 +45,7 @@
       var outsideHours = hours && j.installer_completed_at && !root.SettingsLogic.inWindow(j.installer_completed_at, hours);
       var item = h("div", { class: "pick" }, h("div", { style: "flex:1" }, h("b", { text: window.SignageLanguage.t("CM {1}",(j.cm_no)) }), h("span", { class: "badge", text: j.team }),
         lc.level === "warn" ? flag(lc.text, true) : null, notApproved ? flag("proposal not approved", true) : null, outsideHours ? flag("outside working hours", true) : null,
-        h("div", { class: "note", text: window.SignageLanguage.t("OBJECTID {1} | installer completed {2}{3}",(j.objectid),(when(j.installer_completed_at)),(j.office_completed_at ? " | office completed " + when(j.office_completed_at) : "")) }),
+        h("div", { class: "note", text: window.SignageLanguage.t("OBJECTID {1} | installer completed {2}{3}",(j.objectid),(when(j.installer_completed_at)),(j.office_completed_at ? " | " + T("Review completed") + " " + when(j.office_completed_at) : "")) }),
         j.return_reason && j.status === "in_progress" ? h("div", { class: "note", text: window.SignageLanguage.t("Returned: {1}",(j.return_reason)) }) : null));
       item.onclick = function () { location.hash = "#review/" + encodeURIComponent(j.cm_no); };
       return item;
@@ -58,7 +60,7 @@
         box.appendChild(h("h3", { text: title + " (" + v.length + ")" })); v.forEach(function (j) { box.appendChild(row(j)); });
         if (!v.length) box.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Nothing here.") }));
       }
-      sec("Pending review", pending); sec("Returned to the team", returned); sec("Recently completed", done);
+      sec(T("Pending review"), pending); if(!factory)sec(T("Returned installations"), returned); sec(T("Recently completed"), done);
       reviewUi.count(plotted.length,pending.length+returned.length+done.length,"installation","installations"); reviewUi.map(plotted);
     }
     if (!status.isConnected) return;
@@ -76,22 +78,26 @@
 
   async function showDetail(hash) {
     if (!allowed()) return;
+    var factory=A.getMe().role==="factory";
     var cm = decodeURIComponent(hash.slice("#review/".length));
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") }); A.view.appendChild(status);
     var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [];   // fitems: factory lines (post / foundation quantities)
     try {
       var jr = await db.from("install_jobs").select("*").eq("cm_no", cm).maybeSingle(); if (jr.error) throw jr.error; if (!jr.data) throw new Error("CM not found."); job = jr.data;
       var res = await Promise.all([
-        db.from("assets").select("objectid,zone,lat,lng").eq("objectid", job.objectid).maybeSingle(),
-        db.from("proposals").select("id,cm_no,status,approved_by,approved_at,early_start,early_start_approved_by,proposed_work").eq("cm_no", cm).maybeSingle(),
+        factory?db.rpc("signage_factory_review_context",{p_job:job.id}):db.from("assets").select("objectid,zone,lat,lng").eq("objectid", job.objectid).maybeSingle(),
+        factory?null:db.from("proposals").select("id,cm_no,status,approved_by,approved_at,early_start,early_start_approved_by,proposed_work").eq("cm_no", cm).maybeSingle(),
         db.from("install_items").select("*").eq("job_id", job.id),
         db.from("photos").select("id,category,sign_no,drive_file_id,taken_at,lat,lng,owner_type").eq("owner_id", job.id).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false)]);
-      asset = res[0].data || {}; prop = res[1].data; items = res[2].data || []; photos = res[3].data || []; rules = res[4].data || []; res[5].forEach(function (s) { catById[s.id] = s; });
+      var failure=res.find(function(r){return r?.error;});if(failure)throw failure.error;
+      if(factory){asset=res[0].data.asset||{};prop=res[0].data.proposal;signs=res[0].data.signs||[];}
+      else {asset=res[0].data||{};prop=res[1].data;}
+      items = res[2].data || []; photos = res[3].data || []; rules = res[4].data || []; res[5].forEach(function (s) { catById[s.id] = s; });
       var fr = await db.from("factory_records").select("id").eq("cm_no", cm).maybeSingle();
       if (fr.data) { var fi = await db.from("factory_items").select("kind,slot_no,qty").eq("factory_id", fr.data.id); if (fi.error) throw fi.error; fitems = fi.data || []; }
-      if (prop) { var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no"); if (ps.error) throw ps.error; signs = ps.data || []; }
+      if (prop && !factory) { var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no"); if (ps.error) throw ps.error; signs = ps.data || []; }
     } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(h("p", null, A.btn(window.SignageLanguage.t("Back"), function () { location.hash = "#review"; }, "grey"))); return; }
     status.textContent = "";
     var byKey = {}; photos.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); (byKey[k] = byKey[k] || []).push(p); });
@@ -106,7 +112,7 @@
     var hours = await root.SettingsLogic.load(db);
     if (hours && job.installer_completed_at && !root.SettingsLogic.inWindow(job.installer_completed_at, hours)) issues.push(window.SignageLanguage.t("Submitted outside working hours ({1}).",(root.SettingsLogic.windowText(hours))));
     var c = h("div", { class: "card2" });
-    [["OBJECTID", job.objectid], ["Zone", asset.zone || "-"], ["Team", job.team], ["Status", S(job.status)], ["Installer completed", when(job.installer_completed_at)], ["Office completed", when(job.office_completed_at)],
+    [["OBJECTID", job.objectid], ["Zone", asset.zone || "-"], ["Team", job.team], ["Status", S(job.status)], ["Installer completed", when(job.installer_completed_at)], ["Review completed", when(job.office_completed_at)],
      ["Approval", approved?(prop.approved_by?T("Approved by {1}",prop.approved_by):T("Approved")):(prop?S(prop.status):T("No proposal"))]].forEach(function (x) { c.appendChild(A.row(x[0], String(x[1]))); });
     c.appendChild(h("div", { class: lc.level === "warn" ? "bad" : "note", text: lc.text || window.SignageLanguage.t("Location: no pin to compare.") }));
     if (job.return_reason && job.status === "in_progress") c.appendChild(h("div", { class: "note", text: window.SignageLanguage.t("Returned to the team: {1}",(job.return_reason)) }));
@@ -125,6 +131,13 @@
         if (!okq) issues.push(T("Sign {1} {2}: installed {3}, {4} quantity {5}.",s.slot_no,T(x[0]),inst,T(x[3]),x[1]));
         if (x[1] > 0 || inst > 0) qt.appendChild(h("div", { class: "row" }, h("span", { text: T("Sign {1} ({2}) {3}",s.slot_no,code,T(x[0])) }), h("b", { class: okq ? "ok" : "bad", text: T("{1} {2} | installed {3}{4}",T(x[3]),x[1],inst," "+T(okq?"OK":"MISMATCH")) })));
       });
+      if(factory){
+        var measures=[["Sign size (mm)",it.sign_size_mm],["Sign thickness (mm)",it.sign_thickness_mm],
+          ["Post height (mm)",it.post_height_mm],["Mounting height (mm)",it.post_mounting_height_mm],
+          ["Length L (mm)",it.fnd_l_mm],["Width W (mm)",it.fnd_w_mm],["Height H (mm)",it.fnd_h_mm]].filter(x=>x[1]!=null&&x[1]!=="");
+        if(measures.length){var g=h("details",{class:"card2"},h("summary",{text:T("Sign {1} measurements",s.slot_no)}));
+          measures.forEach(([label,value])=>g.appendChild(A.row(T(label),String(value))));qt.appendChild(g);}
+      }
     });
     if (!signs.length) qt.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("No signs in the proposal.") }));
     A.view.appendChild(qt);
@@ -177,34 +190,89 @@
     // ---- decision
     A.view.appendChild(h("h3", { text: window.SignageLanguage.t("Decision") }));
     var box = h("div", { class: "card2", "aria-label":window.SignageLanguage.t("Review decision") }), msg = h("div", { class: "msg" });
-    cues.status(issues.length?"warn":"neutral",issues.length?issues.length+(issues.length===1?" item to review":" items to review"):"No issues found in these checks",issues.length?"Check the warnings before marking complete or returning to the team.":"Review the recorded quantities, photos and location before deciding.");
+    cues.status(issues.length?"warn":"neutral",issues.length?issues.length+(issues.length===1?" item to review":" items to review"):"No issues found in these checks",issues.length?"Check the warnings before marking complete or returning to Factory scheduling.":"Review the recorded quantities, photos and location before deciding.");
     cues.checks(issues,"See review warnings"); cues.jump(box,"Go to decision");
     box.appendChild(issues.length ? h("div", { class: "bad" }, h("b", { text: window.SignageLanguage.t("{1} thing(s) to check:",(issues.length)) }), ...issues.slice(0, 15).map(function (t) { return h("div", { text: t }); })) : h("div", { class: "ok", text: window.SignageLanguage.t("Approval, quantities, photos and location all look correct.") }));
     if (job.status === "pending_review") {
-      box.appendChild(A.btn(window.SignageLanguage.t("Mark Complete"), async function () {
-        var txt = issues.length?T("There are {1} thing(s) to check. Mark Complete anyway?",issues.length):T("Mark CM {1} Complete?",cm);
-        if (!confirm(txt)) return;
-        var r = await db.from("install_jobs").update({ status: "complete" }).eq("cm_no", cm);
-        if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
-        location.hash = "#review";
-      }));
+      var decisionBusy=false;
+      async function decide(decision,reason,trigger){
+        decisionBusy=true;acceptBtn.disabled=returnBtn.disabled=true;
+        try{
+          var r=await db.rpc("signage_install_review_decide",{p_job:job.id,p_revision:job.updated_at,p_decision:decision,p_reason:reason});
+          if(r.error||r.data!==job.id)throw r.error||new Error(T("Decision was not confirmed. Reopen the review before trying again."));
+          if(trigger.isConnected)location.hash=decision==="accept"?"#review":"#review-returns";
+        }catch(e){msg.className="msg bad";msg.textContent=T(e.message||String(e));}
+        finally{decisionBusy=false;acceptBtn.disabled=returnBtn.disabled=false;}
+      }
+      var acceptBtn=A.btn(T("Accept and mark Complete"),function(){
+        if(decisionBusy)return;
+        if(!confirm(issues.length?T("There are {1} thing(s) to check. Mark Complete anyway?",issues.length):T("Mark CM {1} Complete?",cm)))return;
+        void decide("accept",null,acceptBtn);
+      });box.appendChild(acceptBtn);
+      var reason = h("textarea", { rows: "2", class: "full", maxlength:"500", placeholder:T("Reason for sending it back (required)") });
+      box.appendChild(h("label",{class:"fld"},h("span",{text:T("Reason for returning (required to send back)")}),reason));
+      var returnBtn=A.btn(T("Return to Factory to reschedule"),function(){
+        if(decisionBusy)return;
+        if(!reason.value.trim()){msg.className="msg bad";msg.textContent=T("Write the reason first.");return;}
+        if(!confirm(T("Return CM {1} to Factory scheduling? The team will not receive it until the scheduled day.",cm)))return;
+        void decide("return",reason.value.trim(),returnBtn);
+      },"grey");box.appendChild(returnBtn);
     }
-    if (job.status === "pending_review" || job.status === "complete") {
-      var reason = h("textarea", { rows: "2", class: "full", placeholder: window.SignageLanguage.t("Reason for sending it back (required)") });
-      box.appendChild(h("label",{class:"fld"},h("span",{text:window.SignageLanguage.t("Reason for returning (required to send back)")}),reason));
-      box.appendChild(A.btn(window.SignageLanguage.t("Return to the team"), async function () {
-        if (!reason.value.trim()) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Write the reason first."); return; }
-        if (!confirm(window.SignageLanguage.t("Send CM {1} back to {2}?",(cm),(job.team)))) return;
-        var r = await db.from("install_jobs").update({ status: "in_progress", return_reason: reason.value.trim() }).eq("cm_no", cm);
-        if (r.error) { msg.className = "msg bad"; msg.textContent = r.error.message; return; }
-        location.hash = "#review";
-      }, "grey"));
-    }
-    box.appendChild(A.btn(window.SignageLanguage.t("Edit the recorded data"), function () { location.hash = "#install/" + job.id; }, "grey"));
+    if(!factory)box.appendChild(A.btn(T("Edit the recorded data"),function(){location.hash="#install/"+job.id;},"grey"));
     box.appendChild(msg); A.view.appendChild(box);
     A.view.appendChild(h("p", null, A.btn(window.SignageLanguage.t("Back"), function () { location.hash = "#review"; }, "grey")));
   }
 
+  function calendarDay(offset) {
+    var parts=new Intl.DateTimeFormat("en",{timeZone:"Asia/Qatar",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+    var p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
+    return new Date(Date.UTC(+p.year,+p.month-1,+p.day+offset)).toISOString().slice(0,10);
+  }
+  async function showReturnQueue() {
+    if(!allowed())return;
+    var canSchedule=A.getMe().role==="factory", today=calendarDay(0);
+    var status=h("p",{role:"status",text:T("Loading...")});
+    A.view.appendChild(h("h2",{text:T("Factory re-installation queue")}));
+    A.view.appendChild(h("p",{class:"note",text:T("Fabrication stays done. Choose the date and team for re-installation only. The team sees the job on that day in Qatar.")}));
+    A.view.appendChild(A.btn(T("Review installations"),function(){location.hash="#review";},"grey"));A.view.appendChild(status);
+    try{
+      var responses=await Promise.all([db.from("install_review_returns").select("*").is("dispatched_at",null).order("returned_at"),
+        canSchedule?db.rpc("signage_factory_review_teams"):null]);
+      if(!status.isConnected || location.hash!=="#review-returns")return;
+      var failure=responses.find(r=>r?.error);if(failure)throw failure.error;
+      var rows=responses[0].data.filter(r=>!r.scheduled_date||r.scheduled_date>today), teams=responses[1]?.data||[];
+      status.textContent=rows.length?"":T("Nothing is waiting for re-installation.");
+      rows.forEach(function(row){
+        var scheduled=!!row.scheduled_date;
+        var card=h("section",{class:"card2"},h("h3",{text:T("CM {1}",row.cm_no)}));
+        card.appendChild(A.row(T("Previous team"),row.previous_team));card.appendChild(h("p",{style:"overflow-wrap:anywhere"},h("b",{text:T("Reason")+": "}),h("span",{text:row.reason})));
+        card.appendChild(h("p",{class:"note",text:scheduled?T("Scheduled for {1} on {2} (Qatar)",row.next_team,row.scheduled_date):T("Waiting for Factory to schedule")}));
+        A.view.appendChild(card);if(!canSchedule)return;
+        var day=h("input",{type:"date",min:calendarDay(1)}), team=h("select"), output=h("p",{role:"status"});
+        day.value=row.scheduled_date||"";team.appendChild(h("option",{value:"",text:T("Choose a team")}));
+        teams.forEach(function(t){team.appendChild(h("option",{value:t.code,text:t.name+" ("+t.code+")"}));});
+        team.value=teams.some(t=>t.code===(row.next_team||row.previous_team))?(row.next_team||row.previous_team):"";
+        card.appendChild(h("label",{class:"fld"},h("span",{text:T("Installation day (Qatar)")}),day));
+        card.appendChild(h("label",{class:"fld"},h("span",{text:T("Team")}),team));
+        var btn=A.btn(T(scheduled?"Change schedule":"Schedule re-installation"),async function(){
+          if(btn.disabled)return;
+          if(!team.value||!day.value||day.value<=calendarDay(0)){output.className="bad";output.textContent=T("Choose a team and a future Qatar date.");return;}
+          var picked=team.value,date=day.value;
+          if(!confirm(T("Schedule CM {1} for team {2} on {3} (Qatar)?",row.cm_no,picked,date)))return;
+          btn.disabled=true;
+          try{
+            var r=await db.rpc("signage_factory_schedule_review_return",{p_return:row.id,p_version:row.version,p_team:picked,p_date:date});
+            if(r.error||r.data!==row.id)throw r.error||new Error(T("Schedule was not confirmed. Reopen the queue before retrying."));
+            if(btn.isConnected)showReturnQueue();
+          }catch(e){output.className="bad";output.textContent=e.message||String(e);}
+          finally{btn.disabled=false;}
+        });
+        if(!teams.length){btn.disabled=true;output.className="bad";output.textContent=T("No active installation account can receive this assignment.");}
+        card.appendChild(btn);card.appendChild(output);
+      });
+    }catch(e){status.className="bad";status.textContent=T("Error: {1}",e.message||String(e));}
+  }
+  A.routes.push({ hash: "#review-returns", page: "review", fn: showReturnQueue });
   A.routes.push({ hash: "#review", page: "review", fn: showList });
   A.routes.push({ prefix: "#review/", page: "review", fn: showDetail });
   A.review = { locCheck: locCheck, FAR_M: FAR_M };
