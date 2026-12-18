@@ -122,7 +122,7 @@
       {title:T("Teams and locations"),keys:["team_locations","tracker","work_map"],tab:"teams"},
       {title:T("Reports and closeout"),keys:["reports","packs","object_export"],tab:"reports"},
       {title:T("Catalogue and imports"),keys:["import_assets","import_signs","workflow_import","sign_pics","sign_admin","lists"],fold:true,tab:"more"},
-      {title:T("Administration"),keys:["users","audit","cleanup","photo_rules","photo_stamp","work_hours","photo_test","wording"],fold:true,tab:"more"},
+      {title:T("Administration"),keys:["users","audit","cleanup","photo_rules","photo_stamp","survey_photo_import","work_hours","photo_test","wording"],fold:true,tab:"more"},
       {title:T("Other tools"),rest:true,fold:true,tab:"more"}
     ];
     var summaries={survey:T("Open surveys and record what you find"),awaiting:T("Surveyed objects waiting for a proposal"),proposals:awaiting?T("Start drafts, edit proposals and record decisions"):T("Edit proposals and record decisions"),factory:T("Production records and handovers"),install:T("Assigned jobs, photos and drafts"),installation_entry:T("Enter installation work and send it for review"),review:T("Check submitted and returned installations"),tracker:T("Look up a CM and follow its progress"),work_map:T("See work locations by stage"),packs:T("Download completed job PDFs and photos"),reports:T("Build daily and weekly reports"),team_locations:T("See team locations and choose a team route")};
