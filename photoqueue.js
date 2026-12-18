@@ -24,7 +24,7 @@
       PQ.process();
     },
     onChange: function (f) { listeners.push(f); return function () { listeners = listeners.filter(function (x) { return x !== f; }); }; },
-    // meta: { ownerType, ownerId, folder, objectid, cmNo, category, side, signNo, lat, lng, takenAt }
+    // meta: { ownerType, ownerId, folder, objectid, cmNo, category, side, signNo, lat, lng, takenAt, importedFromPhone }
     add: async function (meta, blob) {
       var id = uuid();
       await Store.obPut({ id: id, status: "pending", tries: 0, created: Date.now(), meta: meta, blob: blob });
@@ -105,6 +105,7 @@
               drive_file_id: it.drive_file_id, taken_at: new Date(m.takenAt || it.created).toISOString(),
               lat: m.lat == null ? null : m.lat, lng: m.lng == null ? null : m.lng, client_id: it.id
             };
+            if(m.importedFromPhone===true){row.imported_from_phone=true;row.taken_at=null;row.lat=null;row.lng=null;}
             if (m.surveySignRowId) row.survey_sign_row_id = m.surveySignRowId;
             if (m.reflective) {
               const t=m.reflective;

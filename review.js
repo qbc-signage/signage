@@ -88,7 +88,7 @@
         factory?db.rpc("signage_factory_review_context",{p_job:job.id}):db.from("assets").select("objectid,zone,lat,lng").eq("objectid", job.objectid).maybeSingle(),
         factory?null:db.from("proposals").select("id,cm_no,status,approved_by,approved_at,early_start,early_start_approved_by,proposed_work").eq("cm_no", cm).maybeSingle(),
         db.from("install_items").select("*").eq("job_id", job.id),
-        db.from("photos").select("id,category,sign_no,drive_file_id,taken_at,lat,lng,owner_type").eq("owner_id", job.id).is("removed_at", null),
+        db.from("photos").select("id,category,sign_no,drive_file_id,taken_at,imported_from_phone,lat,lng,owner_type").eq("owner_id", job.id).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false),
         root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",job.id).order("verified_at"):null]);
@@ -149,7 +149,7 @@
     function cell(p,isReflective) {
       var img = h("img", { class: "thumb", style: "width:110px;cursor:pointer", alt: "loading..." });
       var d = h("div", { style: "width:110px" }, img, h("div", { class: "note" }, isReflective?h("small",{text:T("Phone photo time")}):null,
-        h("div", {dir:"ltr", text: when(p.taken_at), style:isReflective?"unicode-bidi:isolate":"" })));
+        h("div", {dir:"ltr", text: p.imported_from_phone ? window.SignageLanguage.t("Imported from phone") : when(p.taken_at), style:isReflective?"unicode-bidi:isolate":"" })));
       img.onclick = function () { if (img.src) zoom(img.src); };
       load(p.drive_file_id, function (u) { img.src = u; img.removeAttribute("alt"); }, function () { img.alt = "not loaded"; }); return d;
     }
