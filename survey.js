@@ -262,6 +262,9 @@
       if (!currentForm())return;
       if (s.error) throw s.error;
       survey = s.data;
+      if (!survey && root.SurveyPhotoTrial?.forAsset(objectid)) {
+        status.className='msg bad';status.textContent=window.SignageLanguage.t('This existing test survey is unavailable. No new survey was started.');A.view.appendChild(backToList());return;
+      }
       if (!survey) {
         var ins = await db.from("surveys").insert({ id: PhotoQueue.uuid(), objectid: objectid, team: asset.team, inspection_date: new Date().toISOString().slice(0, 10) }).select().single();
         if (ins.error) {
@@ -285,7 +288,24 @@
 
     status.textContent = "";
     var readOnly = survey.status !== "in_progress";
+    var surveyPhotoTrial=false;
+    if(readOnly && root.SurveyPhotoTrial){
+      surveyPhotoTrial=await root.SurveyPhotoTrial.on(A.getMe(),asset,survey).catch(function(){return false;});
+      if(!currentForm())return;
+    }
     if (readOnly) A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("This survey is already submitted. It cannot be changed.") }));
+    if (readOnly && surveyPhotoTrial) {
+      var trialMessage=h('p',{class:'note',role:'status'});
+      var testPicker=A.btn(T('Try photo matching'),function(){
+        if(!currentForm())return;
+        Signs.pick(catalogue,function(r){
+          if(!currentForm())return;
+          trialMessage.textContent=T('Preview selected: {1}. No survey data was changed.',r.code);
+        },{surveyPhoto:true,trialPreviewOnly:true});
+      });
+      A.view.appendChild(h('section',{class:'card2','aria-label':T('Survey phone trial')},h('b',{text:T('Survey phone trial')}),
+        h('p',{class:'note',text:T('Try the camera and catalogue suggestions. This submitted survey stays read-only. No photo or reference is saved.')}),testPicker,trialMessage));
+    }
     A.view.appendChild(h("div", { class: "card2" },
       A.row(window.SignageLanguage.t("Zone"), asset.zone || "-"), A.row(window.SignageLanguage.t("Sub category"), asset.sub_category || "-"),
       A.row(window.SignageLanguage.t("Defect type"), asset.defect_type || "-"), A.row(window.SignageLanguage.t("PWA Eng. App."), asset.pwa_eng_app || "-")));

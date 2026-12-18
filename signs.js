@@ -81,11 +81,15 @@
     },
 
     // Searchable list in a full-screen box. onPick(sign) is called when one is tapped.
-    pick: function (rows, onPick) {
+    pick: function (rows, onPick, options) {
       var box = h("div", { class: "modal" });
       var inner = h("div", { class: "modal-in" });
       var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search code or name"), "aria-label":window.SignageLanguage.t("Search code or name"), class: "full" });
       var offered=rows.filter(function(s){return !hidden(s);});
+      var openingHash=location.hash, pickerAccount=A.getMe()?.email, didPick=false;
+      function close(){window.removeEventListener('hashchange',close); box.remove();}
+      function choose(sign){if(didPick||!box.isConnected||location.hash!==openingHash||pickerAccount!==A.getMe()?.email)return;didPick=true;close();onPick(sign);}
+      if(options?.surveyPhoto)window.addEventListener('hashchange',close,{once:true});
       var groups=Array.from(new Set(offered.map(s=>s.category_name).filter(Boolean))).sort((a,b)=>a.localeCompare(b));
       var group=h("select",{class:"full"},h("option",{value:"",text:window.SignageLanguage.t("All groups")}));
       groups.forEach((g,i)=>group.appendChild(h("option",{value:"g"+i,text:g})));
@@ -101,15 +105,21 @@
         res.slice(0, LIMIT).forEach(function (s) {
           var item = h("div", { class: "pick" }, Signs.thumb(s, 56),
             h("div", null, h("b", { text: s.code }), h("div", { text: s.name })));
-          item.onclick = function () { box.remove(); onPick(s); };
+          item.onclick = function () { choose(s); };
           list.appendChild(item);
         });
         if (res.length > LIMIT) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Showing {1} of {2}. Type more to narrow.",(LIMIT),(res.length)) }));
         if (!res.length) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("No signs match this group and search.") }));
       }
       search.oninput = group.onchange = render;
-      inner.appendChild(search); inner.appendChild(groupField); inner.appendChild(list);
-      inner.appendChild(A.btn(window.SignageLanguage.t("Close"), function () { box.remove(); }, "grey"));
+      if(options?.surveyPhoto&&root.SurveySignPhoto){
+        var manualFields=h('div',{class:'sign-photo-manual'},search,groupField,list);
+        var heading=h('div',{class:'sign-photo-picker-title'},h('b',{text:window.SignageLanguage.t('Choose the Survey sign')}),A.btn(window.SignageLanguage.t('Close'),close,'grey small'));
+        inner.append(heading,root.SurveySignPhoto.mount(offered,{onPick:choose,previewOnly:options.trialPreviewOnly,photoMode:function(v){manualFields.hidden=v;},manual:function(){search.focus();}}),manualFields);
+      }else{
+        inner.appendChild(search); inner.appendChild(groupField); inner.appendChild(list);
+        inner.appendChild(A.btn(window.SignageLanguage.t("Close"), close, "grey"));
+      }
       box.appendChild(inner); document.body.appendChild(box);
       render(); search.focus();
     },
