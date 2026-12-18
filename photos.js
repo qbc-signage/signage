@@ -15,7 +15,15 @@
     canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale);
     canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
     if (bmp.close) bmp.close();
-    if (meta && root.Stamp) {
+    if(meta?.imported){
+      // Label the final file, so downloads and proposal copies retain provenance.
+      // This is a new footer, not an overlay on any part of the sign.
+      var base=canvas, footer=Math.min(56,Math.max(29,Math.round(base.width*.07)));
+      canvas=document.createElement('canvas');canvas.width=base.width;canvas.height=base.height+footer;
+      var c=canvas.getContext('2d');c.drawImage(base,0,0);c.fillStyle='#172333';c.fillRect(0,base.height,base.width,footer);
+      c.fillStyle='#fff';c.textAlign='center';c.textBaseline='middle';c.font='bold '+Math.max(10,Math.min(26,Math.round(footer*.43)))+'px sans-serif';
+      c.fillText('IMPORTED FROM PHONE / مستوردة من الهاتف',base.width/2,base.height+footer/2,Math.max(1,base.width-12));
+    }else if (meta && root.Stamp) {
       try { var sc = root.Stamp.forCategory(meta.category); if (sc) await root.Stamp.apply(canvas, meta, sc); }
       catch (e) { /* a stamp problem never blocks the photo */ }
     }

@@ -83,7 +83,7 @@
         var photosByJob = {};
         for (var ids of chunks(sel.map(function (j) { return j.id; }), 100)) {
           if (cancelled) throw new Error("Cancelled.");
-          var p = await db.from("photos").select("id,category,sign_no,owner_id,drive_file_id,taken_at").in("owner_id", ids).is("removed_at", null);
+          var p = await db.from("photos").select("id,category,sign_no,owner_id,drive_file_id,taken_at,created_at").in("owner_id", ids).is("removed_at", null);
           if (p.error) throw p.error;
           p.data.forEach(function (x) { (photosByJob[x.owner_id] = photosByJob[x.owner_id] || []).push(x); });
         }

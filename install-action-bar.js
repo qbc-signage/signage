@@ -58,7 +58,7 @@
         db.from("proposals").select("id,cm_no,proposed_work,batch").eq("cm_no", job.cm_no).maybeSingle(),
         db.from("factory_records").select("id,cm_no").eq("cm_no", job.cm_no).maybeSingle(),
         db.from("install_items").select("*").eq("job_id", jobId),
-        db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null),
+        db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,imported_from_phone,client_id").eq("owner_id", jobId).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false),
         root.ReflectiveTest ? db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at") : null,
@@ -590,11 +590,13 @@
     function updateQueued(items) {
       var alive=new Set(items.map(function(it){return it.id;}));
       localThumbs.forEach(function(t,id){if(!alive.has(id)){URL.revokeObjectURL(t.u);localThumbs.delete(id);}});
-      items.forEach(function(it){if(it.blob && !localThumbs.has(it.id))localThumbs.set(it.id,{qid:it.id,u:URL.createObjectURL(it.blob),k:it.meta.category+"|"+(it.meta.signNo||0)});});
+      items.forEach(function(it){if(it.blob && !localThumbs.has(it.id))localThumbs.set(it.id,{qid:it.id,u:URL.createObjectURL(it.blob),imported:it.meta.importedFromPhone===true,k:it.meta.category+"|"+(it.meta.signNo||0)});});
     }
     function disposeOnExit(){if(location.hash!==hash){unsub.forEach(function(f){f();});unsub=[];}}
     root.addEventListener("hashchange",disposeOnExit);
     unsub.push(function(){updateQueued([]);root.removeEventListener("hashchange",disposeOnExit);});
+    function galleryCurrent(){return canEditPhotos&&!locked&&!reflectiveSubmitting&&!reflectiveQueued&&status.isConnected&&location.hash===hash&&A.getMe()?.email===me.email&&["not_started","in_progress"].includes(job.status);}
+    var phoneImport=galleryCurrent()&&A.SurveyPhoneImport?.form(me,function(){return status.isConnected&&location.hash===hash&&A.getMe()?.email===me.email;},galleryCurrent);
     function photoControl(rule, n, minOv) {
       var min = minOv || rule.min_count;
       var k = rule.category + "|" + (n || 0), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
@@ -603,7 +605,7 @@
         thumbs.replaceChildren();
         localThumbs.forEach(function (t) {
           if(t.k!==k)return;
-          var im = h("img", { src: t.u, class: "thumb", style: "width:64px;cursor:pointer" });
+          var im = h("img", { src: t.u, class: "thumb", style: "width:64px;cursor:pointer", alt:t.imported?T("Imported from phone"):"" });
           im.onclick = function () {
             if (!root.Viewer) return;
             Viewer.open({ url: t.u, canRemove: canEditPhotos, onRemove: async function () {
@@ -621,6 +623,7 @@
         photoRows.filter(function (p) { return p.category + "|" + (p.sign_no || 0) === k; }).forEach(function (p) {
           var im = h("img", { class: "thumb", style: "width:64px;cursor:pointer;background:#eee", alt: "loading" });
           if (root.Viewer) Viewer.loadInto(db, im, p.drive_file_id);
+          if(p.imported_from_phone)im.alt=T("Imported from phone");
           im.onclick = function () {
             if (!im.src || !root.Viewer) return;
             Viewer.open({ url: im.src, canRemove: canEditPhotos && navigator.onLine !== false, onRemove: async function () {
@@ -634,20 +637,26 @@
       }
       drawSaved();
       var file = h("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
-      file.onchange = async function () {
-        var f = file.files[0]; file.value = ""; if (!f) return;
+      async function preparePhoto(f, imported, chooserActive) {
+        if(!f)return;
         try {
-          try { await getPosition(); } catch (e0) { /* stamp works without a fix too */ }
-          var blob = await Photos.compress(f, { category: rule.category, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
-          await PhotoQueue.add({ ownerType: rule.owner_type, ownerId: jobId, folder: job.cm_no, objectid: job.objectid, cmNo: job.cm_no, category: rule.category, signNo: n || null, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
+          if(imported&&(!chooserActive?.()||!galleryCurrent()||(await getDraft(jobId))?.submitRequested))return;
+          if(!imported){try { await getPosition(); } catch (e0) { /* stamp works without a fix too */ }}
+          var lat=!imported&&lastFix?lastFix.lat:null, lng=!imported&&lastFix?lastFix.lng:null;
+          var blob = await Photos.compress(f, { category:rule.category, lat:lat, lng:lng, takenAt:imported?null:Date.now(), imported:imported });
+          if(imported&&(!chooserActive?.()||!galleryCurrent()||(await getDraft(jobId))?.submitRequested))return;
+          await PhotoQueue.add({ ownerType:rule.owner_type, ownerId:jobId, folder:job.cm_no, objectid:job.objectid, cmNo:job.cm_no, category:rule.category,
+            signNo:n||null, lat:lat, lng:lng, takenAt:imported?null:Date.now(), importedFromPhone:imported },blob);
           refresh();
         } catch (e) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Photo failed: {1}",(e.message || e)); }
-      };
+      }
+      file.onchange=function(){var f=file.files[0];file.value="";return preparePhoto(f,false);};
       photoUi[k] = { text: text, min: min, drawSaved: drawSaved, drawQueued: drawQueued };
       var cam = h("button", { text: window.SignageLanguage.t("Take photo: {1}{2}",(rule.label),(min > 1 ? " (min " + min + ")" : "")), class: "small", onclick: function () { file.click(); } });
       fieldTargets["photo|"+k]=cam;
       if (locked && !isOfficeUser) cam.disabled = true;
-      return h("div", null, cam, file, text, thumbs, savedWrap);
+      var inputs=phoneImport?phoneImport.attach(cam,file,preparePhoto):h("div",null,cam,file);
+      return h("div",null,inputs,text,thumbs,savedWrap);
     }
     var pend = { total: 0 };
     function have(k) { return (counts[k] || 0) + (pend[k] || 0); }
@@ -655,6 +664,7 @@
       var stamp=++viewTick, view=await Promise.all([PhotoQueue.all(),getDraft(jobId)]);if(stamp!==viewTick || !status.isConnected || location.hash!==hash)return;
       var queuedRows=queueFor(view[0],jobId,photoRows).filter(function(it){return !it.meta.reflective||ownReflective(it);});updateQueued(queuedRows);
       reflectiveQueued=!!view[1]?.submitRequested;
+      phoneImport?.paint();
       reflectiveCards.forEach(function(entry,id){entry.draw((detail.reflective||[]).filter(function(t){return t.proposal_sign_id===id;}),queuedRows.filter(function(it){return it.meta.reflective?.proposalSignId===id;}),reflectiveCurrent());});
       pend=pendingCounts(queuedRows); var current=view[1];
       Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); ui.drawQueued(); });
@@ -816,7 +826,7 @@
     unsub.push(PhotoQueue.onChange(function () {
       if (typeof navigator !== "undefined" && navigator.onLine === false) { refresh(); return; }
       var fetched=++photoFetch;
-      Promise.all([db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,client_id").eq("owner_id", jobId).is("removed_at", null),
+      Promise.all([db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,imported_from_phone,client_id").eq("owner_id", jobId).is("removed_at", null),
         root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at"):null]).then(function (rows) {
         if(fetched!==photoFetch || !status.isConnected || location.hash!==hash)return;
         var [r,tests]=rows;if(tests&&!tests.error){detail.reflective=tests.data;detail.reflectiveLoadedFor=me.email;}

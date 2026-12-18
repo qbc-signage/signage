@@ -30,7 +30,7 @@
       var r = rule[p.category] || { label: p.category, pdf_group: null, sort_order: 999, owner_type: p.owner_type };
       return { p: p, label: r.label, group: r.owner_type === "scrap" ? null : (r.pdf_group || null), sort: r.sort_order, sign_no: p.sign_no || 0, scrap: r.owner_type === "scrap" };
     });
-    list.sort(function (a, b) { return (a.sort - b.sort) || (a.sign_no - b.sign_no) || (String(a.p.taken_at) < String(b.p.taken_at) ? -1 : 1); });
+    list.sort(function (a, b) { return (a.sort - b.sort) || (a.sign_no - b.sign_no) || String(a.p.taken_at || a.p.created_at || "").localeCompare(String(b.p.taken_at || b.p.created_at || "")); });
     var n = 0;
     list.forEach(function (x) {
       n++;
@@ -92,7 +92,7 @@
     if (removed.length) sub += "   |   Removed: " + removed.join(", ");
     for (var i = 0; i < GROUPS.length; i++) {
       var g = GROUPS[i], list = ordered.filter(function (x) { return x.group === g.key; });
-      var bytes = await buildPdf(PDFLib, "CM " + job.cm_no + " - " + g.title, sub, list.map(function (x) { return { bytes: x.bytes, caption: x.caption, when: qatarTime(x.p.taken_at) }; }));
+      var bytes = await buildPdf(PDFLib, "CM " + job.cm_no + " - " + g.title, sub, list.map(function (x) { return { bytes: x.bytes, caption: x.caption, when: x.p.imported_from_phone ? "Imported from phone" : qatarTime(x.p.taken_at) }; }));
       files.push({ path: base.concat([g.pdf + " - CM " + cm + ".pdf"]), bytes: bytes, kind: "pdf", group: g.key, photos: list.length });
     }
     ordered.forEach(function (x) { files.push({ path: base.concat(["Photos", x.fileName]), bytes: x.bytes, kind: "photo" }); });

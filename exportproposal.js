@@ -68,8 +68,8 @@
     var needFallback = props.filter(function (p) { return !p.defect_photo_id || !photoBy[p.defect_photo_id]; }).map(function (p) { return p.objectid; });
     var fallback = {};
     if (needFallback.length) {
-      var fb = await fetchIn("photos", "id,objectid,drive_file_id,taken_at", "objectid", needFallback, function (q) { return q.eq("owner_type", "survey").eq("category", "survey_full_sign"); });
-      fb.sort(function (a, b) { return String(a.taken_at) < String(b.taken_at) ? -1 : 1; }).forEach(function (x) { if (!fallback[x.objectid]) fallback[x.objectid] = x; });
+      var fb = await fetchIn("photos", "id,objectid,drive_file_id,taken_at,created_at", "objectid", needFallback, function (q) { return q.eq("owner_type", "survey").eq("category", "survey_full_sign"); });
+      fb.sort(function (a, b) { var ak=a.taken_at || a.created_at || "", bk=b.taken_at || b.created_at || ""; return ak.localeCompare(bk)||a.id.localeCompare(b.id); }).forEach(function (x) { if (!fallback[x.objectid]) fallback[x.objectid] = x; });
     }
 
     var items = props.map(function (p) {

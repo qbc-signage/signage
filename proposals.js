@@ -35,9 +35,9 @@
   async function fullSignMap(objectids) {
     var m = {}, best = {};
     for (var c of chunks(objectids, 150)) {
-      var r = await db.from("photos").select("id,objectid,taken_at").eq("owner_type", "survey").eq("category", "survey_full_sign").in("objectid", c);
+      var r = await db.from("photos").select("id,objectid,taken_at,created_at").eq("owner_type", "survey").eq("category", "survey_full_sign").in("objectid", c);
       if (r.error) throw r.error;
-      r.data.forEach(function (x) { if (!(x.objectid in best) || String(x.taken_at) < best[x.objectid]) { best[x.objectid] = String(x.taken_at); m[x.objectid] = x.id; } });
+      r.data.forEach(function (x) { var k=x.taken_at || x.created_at; if (!(x.objectid in best) || k < best[x.objectid]) { best[x.objectid] = k; m[x.objectid] = x.id; } });
     }
     return m;
   }
@@ -456,10 +456,10 @@
       async function load() {
         if (!survey) { body.textContent = window.SignageLanguage.t("No survey is linked to this proposal."); return; }
         try {
-          var r = await db.from("photos").select("category,sign_no,survey_sign_row_id,drive_file_id")
+          var r = await db.from("photos").select("category,sign_no,survey_sign_row_id,drive_file_id,imported_from_phone")
             .eq("owner_type", "survey").eq("owner_id", survey.id).is("removed_at", null).in("category", group.categories).order("taken_at", { ascending: true });
           if (r.error) throw r.error;
-          var rows = (r.data || []).map(function (ph) { return { ph: ph, label: group.label(ph) }; }).filter(function (x) { return x.label; });
+          var rows = (r.data || []).map(function (ph) { var label=group.label(ph); return { ph: ph, label: label&&ph.imported_from_phone ? label+" · "+window.SignageLanguage.t("Imported from phone") : label }; }).filter(function (x) { return x.label; });
           if (!dialog.open) return;
           body.replaceChildren();
           if (!rows.length) { body.textContent = window.SignageLanguage.t("No survey photos were saved for this part."); return; }

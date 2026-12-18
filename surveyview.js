@@ -69,7 +69,7 @@
       if (s.error) throw s.error; survey = s.data;
       var rest = await Promise.all([
         survey ? db.from("survey_signs").select("id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id) : Promise.resolve({ data: [] }),
-        db.from("photos").select("id,category,drive_file_id,taken_at,lat,lng,uploaded_by,sign_no,survey_sign_row_id").eq("owner_type", "survey").eq("objectid", objectid).is("removed_at", null),
+        db.from("photos").select("id,category,drive_file_id,taken_at,imported_from_phone,lat,lng,uploaded_by,sign_no,survey_sign_row_id").eq("owner_type", "survey").eq("objectid", objectid).is("removed_at", null),
         db.from("proposals").select("id,cm_no,batch,status").eq("objectid", objectid),
         Signs.load(db, false)]);
       sRows = rest[0].data || []; photos = rest[1].data || []; proposals = rest[2].data || [];
@@ -109,7 +109,7 @@
     });
     function photoCell(p) {
       var img = h("img", { class: "thumb", style: "width:130px;cursor:pointer", alt: "loading..." });
-      var cell = h("div", { style: "width:130px" }, img, h("div", { class: "note", text: when(p.taken_at) }),
+      var cell = h("div", { style: "width:130px" }, img, h("div", { class: "note", text: p.imported_from_phone ? window.SignageLanguage.t("Imported from phone") : when(p.taken_at) }),
         p.lat != null ? h("div", { class: "note" }, mapLink(p.lat, p.lng)) : null);
       img.onclick = function () { if (img.src) zoom(img.src); };
       load(p.drive_file_id, function (u) { img.src = u; img.removeAttribute("alt"); }, function () { img.alt = "photo not loaded"; });

@@ -76,7 +76,7 @@
     function first(cat, sign1) {
       var list = photos.filter(function (p) { return p.category === cat && (!sign1 || p.sign_no === 1); });
       if (!list.length && sign1) list = photos.filter(function (p) { return p.category === cat; });
-      list.sort(function (a, b) { return String(a.taken_at) < String(b.taken_at) ? -1 : 1; });
+      list.sort(function (a, b) { return String(a.taken_at || a.created_at || "").localeCompare(String(b.taken_at || b.created_at || "")); });
       return list[0] || null;
     }
     return {

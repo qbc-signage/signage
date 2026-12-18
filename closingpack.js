@@ -96,7 +96,7 @@
         for (var i = 0; i < sel.length && !cancelled; i++) {
           var j = sel[i]; progress.textContent = window.SignageLanguage.t("CM {1} ({2} of {3}): reading the photo list...",(j.cm_no),(i + 1),(sel.length));
           try {
-            var pr = await db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at").eq("owner_id", j.id).is("removed_at", null);
+            var pr = await db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,imported_from_phone,created_at").eq("owner_id", j.id).is("removed_at", null);
             if (pr.error) { if (/permission denied/i.test(pr.error.message || "")) throw new Error("Your sign-in expired. Sign in again and retry."); throw pr.error; }
             if (!pr.data.length) throw new Error("no photos (they may have been removed in a clean-up)");
             var ordered = PackLogic.orderPhotos(rules, pr.data), bad = 0, authBad = 0;

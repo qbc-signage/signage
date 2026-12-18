@@ -30,6 +30,7 @@
     { key: "photo_rules", label: "Photo rules (types + minimum)", hash: "#photorules", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "photo_stamp", label: "Photo stamp (time, place, logo)", hash: "#photostamp", roles: ["head_manager"], grey: true, group: "Settings" },
     { key: "work_hours", label: "Working hours", hash: "#hoursettings", roles: ["office", "head_manager"], grey: true, group: "Settings" },
+    { key: "survey_photo_import", label: "Phone photo access", hash: "#survey-photo-import", roles: ["head_manager"], fixed: true, grey: true, group: "Settings" },
     { key: "wording", label: "Wording", hash: "#wording", roles: ["head_manager"], fixed: true, grey: true, group: "Settings" },
     { key: "users", label: "Users", hash: "#users", roles: ["office", "head_manager"], fixed: true }
   ];
