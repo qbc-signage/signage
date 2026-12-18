@@ -44,6 +44,32 @@ function circle(m,key){const N=m.N,arr=m[key],b=bbox(arr,N);if(b.h<48||b.w<48||b
  const mid=interior(arr,N,b,.22),corner=[];for(const [x,y] of [[.08,.08],[.92,.08],[.08,.92],[.92,.92]]){let n=0,k=0;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++){const xx=clamp(Math.round(b.x1+x*b.w)+i,0,N-1),yy=clamp(Math.round(b.y1+y*b.h)+j,0,N-1);k++;n+=arr[yy*N+xx];}corner.push(n/k);}
  if(corner.some(k=>k>.53)|| (key==='red'&&mid>.17) || (key==='blue'&&mid<.24))return null;
  const p=[b.x1/N,b.y1/N,b.w/N,b.h/N];return {box:p,frame:b};}
+// R207 is a black P on a light face with a red ring and a single top-left slash.
+// A red border alone, a diagonal alone, or another crossed glyph is not a match.
+function parkingProhibition(source,m0){
+ if(source.width/source.height<.68||source.width/source.height>1.48)return null;
+ const m=m0||masks(source),N=m.N;
+ for(const border of [m.strict,m.red]){
+  const b=bbox(border,N);if(Math.min(b.w,b.h)<N*.59||b.w/b.h<.72||b.w/b.h>1.38)continue;
+  const a=masks(extract(source,[b.x1/N,b.y1/N,b.w/N,b.h/N]),64),mask=a.red;
+  let sectors=0;for(let k=0;k<16;k++){
+   const t=k*Math.PI/8;let ok=false;for(let rr=26;rr<=31;rr++){const x=Math.round(31.5+rr*Math.cos(t)),y=Math.round(31.5+rr*Math.sin(t));if(mask[y*64+x])ok=true;}if(ok)sectors++;}
+  if(sectors<14)continue;
+  let slash=0,opposite=0;for(let p=12;p<=51;p++){
+   if([p-3,p,p+3].some(q=>mask[p*64+q]))slash++;
+   if(Math.abs(p-31.5)>9&&[60-p,63-p,66-p].some(q=>mask[p*64+q]))opposite++;
+  }
+  if(slash<31||opposite>9)continue;
+  let cornerBlue=0,white=0,n=0;const glyph=new Float32Array(64*64);
+  for(let y=10;y<54;y++)for(let x=10;x<54;x++){
+   if((x-31.5)**2+(y-31.5)**2>24**2)continue;const k=y*64+x;if(mask[k])continue;
+   n++;white+=a.v[k]>.62;cornerBlue+=a.blue[k];if(a.v[k]<.43&&a.gray[k]<.38)glyph[k]=1;
+  }
+  if(!n||white/n<.48||cornerBlue/n>.12||sum(glyph)<105||sum(glyph)>880)continue;
+  return glyph;
+ }
+ return null;
+}
 function glyphCircle(im,box){const sign=extract(im,box), a=masks(sign,56),out=new Float32Array(56*56);for(let i=0;i<out.length;i++){const x=i%56,y=(i/56)|0;if((x-28)**2+(y-28)**2<22**2)out[i]=a.pale[i];}return out;}
 function near(a,b,N){let best=1;for(const x of [-3,0,3])for(const y of [-3,0,3]){let s=0;for(let i=0;i<a.length;i++){const u=i%N+x,v=(i/N|0)+y;s+=Math.abs(a[i]-(u>=0&&u<N&&v>=0&&v<N?b[v*N+u]:0));}best=Math.min(best,s/a.length);}return best;}
 const allowed=(s,code)=>String(s.code).replace(/\s+/g,'')===code.replace(/\s+/g,'')&&!s.is_hidden&&!s.sign_categories?.is_hidden&&/^data:image\/(?:png|jpe?g|webp);base64,/i.test(s.photo_data||'');
@@ -65,6 +91,10 @@ function chevrons(im){const m=masks(im,100),a=m.blue;const row=y=>{const r=[];fo
  if(sum(a)/a.length<.19||sum(a)/a.length>.82||Math.min(r1.length,r2.length,r3.length)<6)return null;const shift=r=>r.reduce((s,x)=>s+Math.min(...r2.map(y=>Math.abs(x-y))),0)/r.length;if(Math.max(shift(r1),shift(r3))<1.7)return null;return m;}
 async function classify(source,offered,alive){const aspect=source.width/source.height,m=masks(source),red=sum(m.red)/m.red.length,blue=sum(m.blue)/m.blue.length,hot=sum(m.gold)/m.gold.length;
  if(!alive())return {rows:[]};
+ if(red>.12&&red<.63){const glyph=parkingProhibition(source,m);if(glyph){
+  const r=record(offered,'R207',/^no parking\s*$/i),art=r&&await readArt(r),template=art&&parkingProhibition(art.img);
+  return {rows:template&&near(glyph,template,64)<.068?[r]:[],detail:'noParking'};
+ }}
  // Blue/white chevrons: check for repeated alternating bands in a separate wide-board class.
  if(aspect>=2.45&&chevrons(source)){const r=record(offered,'W300-L/R',/multiple chevron/i);return {rows:r?[r]:[],detail:'board'};}
  // Distinguish red-bordered regulatory circles from blue minimum-speed signs before reading digits.
@@ -106,5 +136,5 @@ async function classify(source,offered,alive){const aspect=source.width/source.h
  if(hot>.17||red>.12||blue<.19)return {rows:[]};
  return {rows:null,detail:'blueFallback'};
 }
-root.SurveySignHybrid={classify,preload,ready};
+root.SurveySignHybrid={classify,preload,ready,parkingProhibition};
 })(window);

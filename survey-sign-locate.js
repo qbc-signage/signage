@@ -88,7 +88,14 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
  const keep=[];
  for(const z of out.sort((a,b)=>b.score-a.score)){if(keep.some(b=>intersect(b,z)>.73))continue;keep.push({x:z.x,y:z.y,w:z.w,h:z.h,score:z.score,family:z.family==='blue'&&z.w/z.h<.62&&suspectFragments.some(a=>intersect(a,z)>.74)?'blueFragment':z.family,plane:z.plane});}
  const norm=z=>({x:z.x/W,y:z.y/H,w:z.w/W,h:z.h/H,score:z.score,family:z.family,plane:z.plane?{x:z.plane.x/W,y:z.plane.y/H,right:z.plane.right/W,h:z.plane.h/H,slope:z.plane.slope*W/H}:null});
- return {strong:keep.filter(z=>z.score>=.745).slice(0,4).map(norm),weak:keep.filter(z=>z.score>=.60).slice(0,7).map(norm)};
+ const ranked=keep.filter(z=>z.score>=.60).slice(0,12).map(norm);
+ // A clearly framed prohibition can outrank wall stains without merging any other region.
+ // Do not drop a separately detected strong sign when promoting this one.
+ if(root.SurveySignHybrid?.parkingProhibition)for(const z of ranked.filter(z=>z.score<.745&&z.family==='red').slice(0,6)){
+  if(root.SurveySignHybrid.parkingProhibition(crop(source,z)))z.score=.79;
+ }
+ ranked.sort((a,b)=>b.score-a.score);
+ return {strong:ranked.filter(z=>z.score>=.745).slice(0,4),weak:ranked.slice(0,7)};
 }
 function crop(source,r,pad=.041){
  if(r.family==='tiltedBlueboard'&&r.plane){
