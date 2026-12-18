@@ -116,7 +116,8 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
   const stamp=++run;inProgress=true;await new Promise(r=>requestAnimationFrame(()=>r()));if(stamp!==run||!pane.isConnected)return;
   let f;try{f=root.SurveySignLocate.find(src);}catch{inProgress=false;status.textContent=T('Match unavailable. Search the catalogue or try another photo.');return;}inProgress=false;focusRegion=null;
   if(!forceTap&&f.strong.length===1){focusRegion=f.strong[0];locate.hidden=true;await doRank();return;}
-  const picks=f.strong.length?f.strong:f.weak;
+  const night=f.strong.some(r=>r.family==='stopOctagon'||r.family==='entryCircle');
+  const picks=forceTap&&night?f.weak:(f.strong.length?f.strong:f.weak);
   if(!picks.length){status.textContent=T('No clear sign found in this frame. Try a closer sign-face photo or use catalogue search.');locate.hidden=true;return;}
   status.textContent=T(f.strong.length>1?'More than one possible sign. Tap the one you mean.':'Tap the sign you want to match.');
   const mini=canvas(Math.max(1,Math.round(src.width*Math.min(1,500/src.width))),Math.max(1,Math.round(src.height*Math.min(1,500/src.width))));mini.getContext('2d').drawImage(src,0,0,mini.width,mini.height);whole.src=mini.toDataURL();locate.hidden=false;markers.replaceChildren();
@@ -128,7 +129,7 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
   inProgress=true;chosen=null;use.disabled=true;adjust.hidden=true;const token=++run;
   const alive=()=>token===run&&pane.isConnected;
   scan.disabled=true;status.textContent=T('Comparing with the catalogue on this phone…');
-  try {const cut=mode?root.SurveySignLocate.crop(src,focusRegion):warp(src,corners), check=root.SurveySignHybrid?await root.SurveySignHybrid.classify(cut,rows,alive):{rows:null};const found=check.rows===null?await rank(cut,rows,alive):check.rows;
+  try {const cut=mode?root.SurveySignLocate.crop(src,focusRegion):warp(src,corners), check=root.SurveySignHybrid?await root.SurveySignHybrid.classify(cut,rows,alive,mode?focusRegion.family:null):{rows:null};const found=check.rows===null?await rank(cut,rows,alive):check.rows;
     if(!alive())return;
     choices.replaceChildren();readout.hidden=true;caption.textContent=T(!found.length?'No catalogue suggestion':check.detail==='speed'?'Catalogue family (example only)':'Catalogue suggestions');compare.src=cut.toDataURL();result.hidden=false;frame.hidden=true;scan.hidden=true;adjust.hidden=false;
     if(!found.length){status.textContent=T(check.detail==='reader'?'Text reader unavailable. Search the catalogue or download for offline use.':check.detail==='speedUnclear'?'Could not confirm the number. Check the sign and search the catalogue.':mode?'No reliable suggestion. Check the sign area or use catalogue search.':'No reliable suggestion. Adjust the crop, retake the photo, or search the catalogue.');use.hidden=true;return;}

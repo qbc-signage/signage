@@ -46,6 +46,23 @@ function circle(m,key){const N=m.N,arr=m[key],b=bbox(arr,N);if(b.h<48||b.w<48||b
  const p=[b.x1/N,b.y1/N,b.w/N,b.h/N];return {box:p,frame:b};}
 // R207 is a black P on a light face with a red ring and a single top-left slash.
 // A red border alone, a diagonal alone, or another crossed glyph is not a match.
+function noEntry(source){
+ const aspect=source.width/source.height;if(aspect<.62||aspect>1.34)return false;
+ const c=C(64,64),ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0,64,64);const d=ctx.getImageData(0,0,64,64).data;
+ const red=new Uint8Array(4096),lum=new Uint8Array(4096);for(let i=0;i<red.length;i++){const p=i*4,r=d[p],g=d[p+1],b=d[p+2];red[i]=r>13&&r>g*1.36+6&&r>b*1.24+3;lum[i]=Math.round(.299*r+.587*g+.114*b);}
+ const b=bbox(red,64);if(Math.min(b.h,b.w)<43||b.w/b.h<.65||b.w/b.h>1.35)return false;
+ function sample(x,y){return Math.round(b.y1+(b.h-1)*y)*64+Math.round(b.x1+(b.w-1)*x);}
+ const shape=[];let q=0;for(let a=0;a<16;a++){const t=a*Math.PI/8,u=Math.cos(t),v=Math.sin(t);if(Math.abs(v)<.29)continue;let hit=false;for(const rr of [.38,.42,.46])hit ||= !!red[sample(.5+rr*u,.5+rr*v)];shape.push(hit);}
+ if(shape.filter(Boolean).length<shape.length-2||[[.06,.06],[.94,.06],[.06,.94],[.94,.94]].filter(([x,y])=>red[sample(x,y)]).length>1)return false;
+ for(const slope of [-.22,-.15,-.08,0,.08,.15,.22])for(const y0 of [.43,.49,.55]){
+  let ok=0,strip=0;for(let xx=0;xx<26;xx++){const x=.10+.80*xx/25,y=y0+slope*(x-.5);
+   const b0=sample(x,y),a=sample(x,y-.18),z=sample(x,y+.18),lit=lum[b0];
+   if(!red[b0]&&!red[sample(x,y+.034)]&&!red[sample(x,y-.034)]&&lit>Math.max(20,lum[a]+10,lum[z]+10))strip++;
+   if(red[a]&&red[z])ok++;
+  }
+  if(strip>=24&&ok>=19)return true;
+ }return false;
+}
 function parkingProhibition(source,m0){
  if(source.width/source.height<.68||source.width/source.height>1.48)return null;
  const m=m0||masks(source),N=m.N;
@@ -89,8 +106,24 @@ async function readText(crops,type,alive){if(!navigator.onLine&&!await ready())r
  try {const rows=await Promise.race([op(),new Promise((_,no)=>{timer=setTimeout(()=>no(Error('OCR timed out')),35000);})]);return {rows};}catch{return {unavailable:true,rows:[]};}finally{expired=true;clearTimeout(timer);if(w)w.terminate().catch(()=>{});}}
 function chevrons(im){const m=masks(im,100),a=m.blue;const row=y=>{const r=[];for(let i=1;i<99;i++)if(a[100*y+i]!==a[100*y+i-1])r.push(i);return r;};const r1=row(33),r2=row(53),r3=row(72);
  if(sum(a)/a.length<.19||sum(a)/a.length>.82||Math.min(r1.length,r2.length,r3.length)<6)return null;const shift=r=>r.reduce((s,x)=>s+Math.min(...r2.map(y=>Math.abs(x-y))),0)/r.length;if(Math.max(shift(r1),shift(r3))<1.7)return null;return m;}
-async function classify(source,offered,alive){const aspect=source.width/source.height,m=masks(source),red=sum(m.red)/m.red.length,blue=sum(m.blue)/m.blue.length,hot=sum(m.gold)/m.gold.length;
+function stopBands(source){
+ const picks=[[.15,.51,.72,.31],[.10,.47,.81,.34],[.16,.52,.69,.25],[.18,.48,.65,.27],[.10,.49,.81,.37],[.19,.53,.65,.28]];
+ const target=[];for(const [theta,shape] of [[0,[.12,.53,.76,.30]],[-.10,[.10,.51,.80,.33]],[.10,[.10,.51,.80,.33]]]){
+  const w=source.width,h=source.height,c=C(w,h),x=c.getContext('2d',{willReadFrequently:true});x.translate(w/2,h/2);x.rotate(theta);x.drawImage(source,-w/2,-h/2);x.resetTransform();const a=x.getImageData(0,0,w,h);
+  for(let j=0;j<a.data.length;j+=4){const r=a.data[j],g=a.data[j+1],b=a.data[j+2],neutral=Math.min(g,b),value=Math.max(0,neutral-Math.max(0,r-neutral)*.25);a.data[j]=a.data[j+1]=a.data[j+2]=value;}
+  x.putImageData(a,0,0);target.push(extract(c,shape));
+ }
+ return [...target,...bands(source,picks)];
+}
+async function classify(source,offered,alive,region){const aspect=source.width/source.height,m=masks(source),red=sum(m.red)/m.red.length,blue=sum(m.blue)/m.blue.length,hot=sum(m.gold)/m.gold.length;
  if(!alive())return {rows:[]};
+ if(region==='entryCircle'){const r=record(offered,'R117',/^no entry\s*$/i);return {rows:r&&noEntry(source)?[r]:[],detail:'noEntry'};}
+ if(region==='stopOctagon'){
+  const r=record(offered,'R100',/^stop\s*$/i);if(!r)return {rows:[]};
+  const t=await readText(stopBands(source),'words',alive);
+  if(t.unavailable)return {rows:[],detail:'reader'};
+  return {rows:t.rows.some(s=>s.replace(/\s+/g,'')==='STOP')&&t.rows.filter(s=>/^[IL]?STOP$/.test(s.replace(/\s+/g,''))).length>=2?[r]:[],detail:'stop'};
+ }
  if(red>.12&&red<.63){const glyph=parkingProhibition(source,m);if(glyph){
   const r=record(offered,'R207',/^no parking\s*$/i),art=r&&await readArt(r),template=art&&parkingProhibition(art.img);
   return {rows:template&&near(glyph,template,64)<.068?[r]:[],detail:'noParking'};
@@ -136,5 +169,5 @@ async function classify(source,offered,alive){const aspect=source.width/source.h
  if(hot>.17||red>.12||blue<.19)return {rows:[]};
  return {rows:null,detail:'blueFallback'};
 }
-root.SurveySignHybrid={classify,preload,ready,parkingProhibition};
+root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry};
 })(window);

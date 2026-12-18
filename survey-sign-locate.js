@@ -85,6 +85,32 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
   const leftTop=top,rightTop=top+slope*(right-x),y=Math.max(0,Math.floor(Math.min(leftTop,rightTop))),end=Math.min(H,Math.ceil(Math.max(bottom,bottom+slope*(right-x))));
   out.push({x,y,w:right-x,h:end-y,score:1.06,family:'tiltedBlueboard',plane:{x,y:leftTop,right,h:hh,slope}});
  }
+ // Underexposed STOP background is often darker than the daytime colour cutoff.
+ // Only admit a compact, dark-red octagon; recognition still checks the exact word.
+ const lowRed=new Uint8Array(W*H);let lowCount=0;
+ for(let i=0;i<lowRed.length;i++){const j=i*4,r=d[j],g=d[j+1],b=d[j+2];lowRed[i]=r>27&&r>g*1.24+3.6&&r>b*1.18+3.3;lowCount+=lowRed[i];}
+ if(lowCount>W*H*.001&&lowCount<W*H*.60){
+  const dark=morph(morph(lowRed,W,H,2,2,true),W,H,2,2,false);
+  for(const z of pieces(dark,W,H,Math.max(135,W*H*.0018))){
+   let {x,y,w,h}=z;const area=w*h/(W*H);if(area<.010||area>.58||w/h<.73||w/h>1.40||x<4||y<4||x+w>W-4||y+h>H-4)continue;
+   const c=hull(z.edges),poly=shorthand(c);if(poly.length<6||poly.length>10)continue;
+   const t=stats(c,W,lowRed,paleRed),f=t.n/(w*h); if(f<.65||f>.92||t.col<.51)continue;
+   const frac=(x0,y0,x1,y1)=>{let n=0,r=0;for(let iy=Math.ceil(y+h*y0);iy<y+h*y1;iy++)for(let ix=Math.ceil(x+w*x0);ix<x+w*x1;ix++){n++;r+=lowRed[iy*W+ix];}return r/Math.max(1,n);};
+   const corners=[frac(0,0,.13,.13),frac(.87,0,1,.13),frac(0,.87,.13,1),frac(.87,.87,1,1)];
+   if(corners.slice().sort((a,b)=>a-b)[2]>.32||frac(.27,.19,.73,.81)<.50||frac(.0,.30,.17,.68)<.50||frac(.83,.30,1,.68)<.42)continue;
+   if(w/h>1.04){const add=Math.round(Math.min(w-h,h*.22));h=Math.min(H-y-1,h+add);}
+   out.push({x,y,w,h,score:1.08,family:'stopOctagon'});
+  }
+ }
+ // No Entry is a separately supported dark disc; the pale bar splits its red surface.
+ const entryRed=new Uint8Array(W*H);for(let q=0;q<entryRed.length;q++){const i=q*4,r=d[i],g=d[i+1],b=d[i+2];entryRed[q]=r>13&&r>g*1.36+6&&r>b*1.24+3;}
+ if(root.SurveySignHybrid?.noEntry){
+  const rh=Math.max(4,Math.floor(H*.041)),closed=morph(morph(entryRed,W,H,1,rh,true),W,H,1,rh,false);
+  for(const z of [...pieces(entryRed,W,H,Math.max(140,W*H*.002)),...pieces(closed,W,H,Math.max(140,W*H*.002))]){const {x,y,w,h}=z;
+   if(x<3||y<3||x+w>W-3||y+h>H-3||w/h<.65||w/h>1.33||w*h/(W*H)<.008)continue;
+   if(root.SurveySignHybrid.noEntry(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H})))out.push({...z,score:1.07,family:'entryCircle'});
+  }
+ }
  const keep=[];
  for(const z of out.sort((a,b)=>b.score-a.score)){if(keep.some(b=>intersect(b,z)>.73))continue;keep.push({x:z.x,y:z.y,w:z.w,h:z.h,score:z.score,family:z.family==='blue'&&z.w/z.h<.62&&suspectFragments.some(a=>intersect(a,z)>.74)?'blueFragment':z.family,plane:z.plane});}
  const norm=z=>({x:z.x/W,y:z.y/H,w:z.w/W,h:z.h/H,score:z.score,family:z.family,plane:z.plane?{x:z.plane.x/W,y:z.plane.y/H,right:z.plane.right/W,h:z.plane.h/H,slope:z.plane.slope*W/H}:null});
@@ -95,7 +121,10 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
   if(root.SurveySignHybrid.parkingProhibition(crop(source,z)))z.score=.79;
  }
  ranked.sort((a,b)=>b.score-a.score);
- return {strong:ranked.filter(z=>z.score>=.745).slice(0,4),weak:ranked.slice(0,7)};
+ const stop=ranked.find(z=>z.family==='stopOctagon'||z.family==='entryCircle');
+ let eligible=ranked.filter(z=>z.score>=.745);
+ if(stop)eligible=eligible.filter(z=>z===stop||z.family==='stopOctagon'||z.family==='entryCircle'||(z.family!=='yellow'&&intersect(z,stop)<.2&&z.score>=.76)||z.family==='yellow'&&intersect(z,stop)<.2&&z.w*z.h>.021);
+ return {strong:eligible.slice(0,4),weak:ranked.slice(0,7)};
 }
 function crop(source,r,pad=.041){
  if(r.family==='tiltedBlueboard'&&r.plane){
