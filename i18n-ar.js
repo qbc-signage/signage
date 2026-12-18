@@ -1650,5 +1650,16 @@ window.SignageLanguage.load({
   "Preview selected: {1}. No survey data was changed.":"تمت معاينة المرجع {1}. لم تتغيّر بيانات المسح.",
   "Try the camera and catalogue suggestions. This submitted survey stays read-only. No photo or reference is saved.":"جرّب الكاميرا واقتراحات الدليل. يظلّ هذا المسح المُرسَل للقراءة فقط، ولا تُحفظ صورة أو مرجع.",
   "This existing test survey is unavailable. No new survey was started.":"مسح الاختبار الموجود غير متاح. لم يبدأ مسح جديد.",
-  "Could not confirm the number. Check the sign and search the catalogue.":"تعذّر التحقّق من الرقم. راجع اللوحة وابحث في الدليل."
+  "Could not confirm the number. Check the sign and search the catalogue.":"تعذّر التحقّق من الرقم. راجع اللوحة وابحث في الدليل.",
+  "Find reference in this photo":"البحث عن المرجع في هذه الصورة",
+  "Matching does not upload this photo again.":"المطابقة لا ترفع هذه الصورة مرة أخرى.",
+  "More than one possible sign. Tap the one you mean.":"توجد أكثر من لوحة محتملة. اضغط على اللوحة المقصودة.",
+  "Tap the sign you want to match.":"اضغط على اللوحة التي تريد مطابقتها.",
+  "Looking for a sign in the photo…":"جارٍ البحث عن لوحة في الصورة…",
+  "Original sign photo":"الصورة الأصلية للوحة",
+  "Match sign area {1}":"مطابقة منطقة اللوحة {1}",
+  "No reliable suggestion. Check the sign area or use catalogue search.":"لا توجد مطابقة موثوقة. تحقّق من منطقة اللوحة أو ابحث في الدليل.",
+  "Check the sign area":"التحقّق من منطقة اللوحة",
+  "No clear sign found in this frame. Try a closer sign-face photo or use catalogue search.":"لم تظهر لوحة واضحة في الصورة. جرّب صورة أقرب لوجه اللوحة أو ابحث في الدليل.",
+  "Could not open this saved photo. Try another photo or use catalogue search.":"تعذّر فتح هذه الصورة المحفوظة. جرّب صورة أخرى أو ابحث في الدليل."
 });

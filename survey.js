@@ -468,6 +468,17 @@
 
     // ---- photos (saved on the phone first, uploaded in the background)
     var photoUi = {}, localThumbs = {}, savedDraw = {};
+    // Optional UI pilot only. DB authorization and team scoping remain unchanged.
+    var autoPhotoMatch=!!root.SurveySignLocate&&!readOnly&&await root.SurveySignLocate.allowed(A.getMe(),asset,survey).catch(function(){return false;});
+    if(!currentForm())return;
+    function matchFromSurveyPhoto(input) {
+      if(!autoPhotoMatch||!currentForm())return;
+      Signs.pick(catalogue,useMainReference,{surveyPhoto:true,autoPhoto:true,initialPhoto:input});
+    }
+    function matchPhotoAction(holder,thumb,onMatch) {
+      holder.classList.add('sign-photo-source-actions');
+      holder.appendChild(h('div',{class:'sign-photo-source-item'},thumb,A.btn(T('Find reference in this photo'),onMatch,'grey small')));
+    }
     function waiverFor(cat, n) {
       var post = fields.post_condition ? fields.post_condition() : survey.post_condition;
       return photoWaiver(cat, { post_condition: post }, signVals[n] || {}, catById[slots[n]]);
@@ -513,6 +524,7 @@
       return p;
     }
     function photoControl(cat, n, label) {
+      var reuse=autoPhotoMatch && cat==='survey_full_sign' && !n;
       var k = key(cat, n), plateId = plateRows.some(function (r) { return r.slot_no === n; }) ? rowIds[n] : null;
       var thumbKey = k + "|" + (plateId || ""), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
       var savedWrap = h("div", { class: "thumbs" });
@@ -528,7 +540,7 @@
               drawQueued(); refreshPhotoUi();
             } });
           };
-          thumbs.appendChild(im);
+          if(reuse)matchPhotoAction(thumbs,im,function(){matchFromSurveyPhoto(t.original||t.u);});else thumbs.appendChild(im);
         });
       }
       drawQueued();
@@ -547,7 +559,11 @@
               recount(); refreshPhotoUi();
             } });
           };
-          savedWrap.appendChild(im);
+          if(reuse)matchPhotoAction(savedWrap,im,async function(){
+            if(!currentForm())return;
+            try{const uri=await Photos.dataUrl(db,p.drive_file_id);if(currentForm()&&photoRows.some(function(x){return x.id===p.id;}))matchFromSurveyPhoto(uri);}
+            catch{if(currentForm())text.textContent=T('Could not open this saved photo. Try another photo or use catalogue search.');}
+          });else savedWrap.appendChild(im);
         });
       }
       savedDraw[k] = drawSaved; drawSaved();
@@ -560,7 +576,7 @@
           var blob = await Photos.compress(f, { category: cat, lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() });
           var qid = await PhotoQueue.add({ ownerType: "survey", ownerId: survey.id, folder: objectid, objectid: objectid, category: cat, signNo: n || null, surveySignRowId: plateId,
             lat: lastFix ? lastFix.lat : null, lng: lastFix ? lastFix.lng : null, takenAt: Date.now() }, blob);
-          var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push({ u: u, qid: qid });
+          var u = URL.createObjectURL(blob); (localThumbs[thumbKey] = localThumbs[thumbKey] || []).push({ u: u, qid: qid, original:reuse?f:null });
           drawQueued();
           refreshPhotoUi();
         } catch (e) { saveStatus.className = "note bad"; saveStatus.textContent = window.SignageLanguage.t("Photo failed: {1}",(e.message || e)); }
@@ -580,13 +596,8 @@
     // ---- 2. one main sign; extra refs on the same post are plates (up to 4)
     A.view.appendChild(h("h3", { text: window.SignageLanguage.t("2. Sign at this location") }));
     var slotBox = h("div"), signSections = h("div"), plateBox = h("div");
-    function renderSlots() {
-      slotBox.replaceChildren();
-      var sg = slots[1] ? catById[slots[1]] : null;
-      var line = h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
-        h("div", null, h("b", { text: window.SignageLanguage.t("Main sign") }), h("div", { text: sg ? sg.code + " - " + sg.name : window.SignageLanguage.t("not picked") })));
-      if (!readOnly) {
-        line.appendChild(h("button", { text: sg ? window.SignageLanguage.t("Change") : window.SignageLanguage.t("Pick sign"), class: "small", onclick: function () { Signs.pick(catalogue, async function (sign) {
+    async function useMainReference(sign) {
+      if(readOnly||!currentForm())return;
           if(slots[1]===sign.id)return;
           if(saving||changingMainSign){saveStatus.className="note bad";saveStatus.textContent=window.SignageLanguage.t("Wait for the current save before changing the sign.");return;}
           changingMainSign=true;
@@ -598,7 +609,15 @@
             slots[1] = sign.id; rowIds[1] = r.data.id; renderSlots(); renderSignSections(); renderPlates(); refreshPhotoUi();
             if(needsSave)queueSave();
           }finally{changingMainSign=false;}
-        }); } }));
+
+    }
+    function renderSlots() {
+      slotBox.replaceChildren();
+      var sg = slots[1] ? catById[slots[1]] : null;
+      var line = h("div", { class: "pick" }, sg ? Signs.thumb(sg, 56) : h("div", { class: "thumb none", text: "-", style: "width:56px" }),
+        h("div", null, h("b", { text: window.SignageLanguage.t("Main sign") }), h("div", { text: sg ? sg.code + " - " + sg.name : window.SignageLanguage.t("not picked") })));
+      if (!readOnly) {
+        line.appendChild(h("button", { text: sg ? window.SignageLanguage.t("Change") : window.SignageLanguage.t("Pick sign"), class: "small", onclick: function () { Signs.pick(catalogue,useMainReference); } }));
         if (sg) line.appendChild(h("button", { text: window.SignageLanguage.t("Remove"), class: "small grey", onclick: async function () {
           if (!confirm(window.SignageLanguage.t("Remove the sign and its plates, with their details? Photos already taken stay saved."))) return;
           var r = await db.from("survey_signs").delete().eq("survey_id", survey.id).eq("slot_no", 1);
