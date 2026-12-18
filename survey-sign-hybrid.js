@@ -88,6 +88,39 @@ function parkingProhibition(source,m0){
  return null;
 }
 function glyphCircle(im,box){const sign=extract(im,box), a=masks(sign,56),out=new Float32Array(56*56);for(let i=0;i<out.length;i++){const x=i%56,y=(i/56)|0;if((x-28)**2+(y-28)**2<22**2)out[i]=a.pale[i];}return out;}
+// The white fork can look warm on a dirty sign under street lights. Recover only
+// a connected light Y inside a blue disc, then compare it with the actual R106 art.
+function splitGlyph(source, disc, warmOnly){
+ const N=56,a=masks(extract(source,disc.box),N),mask=new Uint8Array(N*N),levels=[];
+ for(let y=10;y<46;y++)for(let x=10;x<46;x++)if(a.blue[y*N+x])levels.push(a.gray[y*N+x]);
+ if(levels.length<250)return null;levels.sort((x,y)=>x-y);
+ const cut=Math.max(.34,levels[levels.length>>1]+.17);let warm=0,n=0;
+ for(let y=3;y<N-3;y++)for(let x=3;x<N-3;x++){
+  if((x-27.5)**2+(y-27.5)**2>25**2)continue;const i=y*N+x;
+  if(!a.blue[i]&&(a.pale[i]||a.gold[i])&&a.gray[i]>cut){mask[i]=1;n++;warm+=a.gold[i];}
+ }
+ if(n<190||n>1120||warmOnly&&warm<Math.max(100,n*.37))return null;
+ const fill=(x0,y0,x1,y1)=>{let t=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)t+=mask[y*N+x];return t/((x1-x0)*(y1-y0));};
+ const left=fill(10,13,20,24),right=fill(36,13,46,24);
+ if(Math.min(left,right)<.22||fill(24,11,32,24)>.29||fill(24,36,32,48)<.34||fill(22,27,34,35)<.29||
+    fill(8,35,17,48)>.24||fill(39,35,48,48)>.24)return null;
+ // Opposing disconnected arrows, scattered highlights and blank sign faces are not a fork.
+ const seen=new Uint8Array(N*N);let largest=0;
+ for(let i=0;i<mask.length;i++)if(mask[i]&&!seen[i]){const q=[i];seen[i]=1;
+  for(let j=0;j<q.length;j++){const p=q[j],x=p%N;for(const k of [x?p-1:-1,x<N-1?p+1:-1,p-N,p+N])if(k>=0&&k<mask.length&&mask[k]&&!seen[k]){q.push(k);seen[k]=1;}}
+  largest=Math.max(largest,q.length);
+ }
+ return largest/n>=.76?mask:null;
+}
+function warmSplitArrow(source){
+ const a=source.width/source.height;if(a<.68||a>1.42)return false;
+ const m=masks(source),d=circle(m,'blue');return !!d&&!!splitGlyph(source,d,true);
+}
+function overlapArrow(a,b){
+ let best=0;const N=56,n=sum(a)+sum(b);
+ for(const dx of [-3,0,3])for(const dy of [-3,0,3]){let same=0;for(let y=4;y<52;y++)for(let x=4;x<52;x++)same+=a[y*N+x]&b[(y+dy)*N+x+dx];best=Math.max(best,same/(n-same));}
+ return best;
+}
 function near(a,b,N){let best=1;for(const x of [-3,0,3])for(const y of [-3,0,3]){let s=0;for(let i=0;i<a.length;i++){const u=i%N+x,v=(i/N|0)+y;s+=Math.abs(a[i]-(u>=0&&u<N&&v>=0&&v<N?b[v*N+u]:0));}best=Math.min(best,s/a.length);}return best;}
 const allowed=(s,code)=>String(s.code).replace(/\s+/g,'')===code.replace(/\s+/g,'')&&!s.is_hidden&&!s.sign_categories?.is_hidden&&/^data:image\/(?:png|jpe?g|webp);base64,/i.test(s.photo_data||'');
 function record(rows,code,name){return rows.find(s=>allowed(s,code)&&name.test(s.name||''));}
@@ -163,11 +196,16 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
   if(t.unavailable)return {rows:[],detail:'reader'}; if(t.rows.filter(s=>/^(?:[A-Z] )?REDUCE SPEED NOW$/.test(s)).length>=2)return {rows:[r],detail:'words',reading:'REDUCE SPEED NOW'};return {rows:[]};}
  // A blue circle with a clear arrow is matched only to its pictured mandatory direction class.
  if(aspect>.63&&aspect<1.58&&blue>.23&&red<.10){const c=circle(m,'blue');if(c){const q=glyphCircle(source,c.box),all=[];
+   const warm=splitGlyph(source,c,true);
+   if(warm){const r=record(offered,'R106',/^multiple diverge$/i),a=r&&await readArt(r),ref=a?.round&&splitGlyph(a.img,a.round,false);
+    return {rows:ref&&overlapArrow(warm,ref)>=.55?[r]:[],detail:'splitArrow'};}
+   // Don't rank mostly absent arrow ink against sparse unrelated blue-circle templates.
+   if(region==='warmSplit'||sum(q)<75)return {rows:[],detail:'blueUnclear'};
    for(const r of offered){if(!/^R10[3456789]|^R11[12]/.test(r.code)||!/^data:image\//i.test(r.photo_data||''))continue;const a=await readArt(r);if(a?.round){const n=near(q,glyphCircle(a.img,a.round.box),56);all.push([n,r]);}}
    all.sort((a,b)=>a[0]-b[0]);return {rows:all.length&&all[0][0]<.124?all.filter(e=>e[0]<=Math.min(.135,all[0][0]+.022)).slice(0,3).map(e=>e[1]):[],detail:'blueCircle'};}}
  // A prominent yellow board isn't sent through the parking matcher or shown a hidden temporary sign.
  if(hot>.17||red>.12||blue<.19)return {rows:[]};
  return {rows:null,detail:'blueFallback'};
 }
-root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry};
+root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry,warmSplitArrow};
 })(window);

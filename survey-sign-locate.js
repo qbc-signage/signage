@@ -35,6 +35,9 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    if(w>W*.86&&h<H*.13||area<.12&&y+h>H*.915&&(x<W*.20||x+w>W*.80)||y<H*.115&&(x<W*.22||x+w>W*.80))continue;
    const c=hull(z.edges),vertices=shorthand(c).length;if(vertices<3||vertices>10)continue;
    const t=stats(c,W,raw,family==='red'?paleRed:pale),shape=t.n/(w*h);if(shape<.41)continue;
+   if(family==='blue'&&t.pale<.14&&t.col>.35&&r>.72&&r<1.38&&vertices>=5&&shape>.61&&shape<.94&&area>.006&&root.SurveySignHybrid?.warmSplitArrow?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){
+    out.push({...z,score:1.06,family:'warmSplit'});continue;
+   }
    if(family==='blue'&&(t.col<.26||t.pale<.043&&(r<2.1||t.col>.88)))continue;
    if(family==='yellow'&&t.col<.27)continue;
    if(family==='red'&&(t.col<.12||r<2&&t.pale<(shape<.66?.18:.12)))continue;
