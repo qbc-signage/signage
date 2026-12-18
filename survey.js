@@ -388,6 +388,11 @@
     function forgetSizeDraft(n){var wasInvalid=invalidSizes.delete(n);delete sizeDrafts[n];delete customSizes[n];return wasInvalid;}
     function signSizeField(n,sign) {
       var vals=signVals[n]=signVals[n]||{}, saved=vals.sign_size==null?"":String(vals.sign_size), mode=Signs.sizeMode(sign), choices=Signs.sizeChoices(sign);
+      // Survey-only fallback for the existing W300-L/R catalogue row. QTMC W300 / W301, issue C, p. 1.
+      // Values are full-panel width × height in mm; bend increments are not full-panel sizes.
+      if(n===1&&mode==='custom'&&sign?.code==='W300-L/R'&&sign.id==='70113ec7-87a8-4922-b371-705779c44964'&&!choices.length){
+        choices=[[1200,400],[1800,600],[2400,400],[2400,800],[3600,600],[4800,800]];
+      }
       var section=h("div",{"aria-label":window.SignageLanguage.t("Sign size")}), dims=/^([1-9][0-9]{0,5})\s*[x×]\s*([1-9][0-9]{0,5})$/i;
       function remember(value){invalidSizes.delete(n);vals.sign_size=value;queueSave();}
       function prior(text){section.appendChild(h("p",{class:"note",text:text}));}
