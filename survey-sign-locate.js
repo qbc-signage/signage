@@ -22,13 +22,13 @@ function stats(p,w,r,light){let n=0,col=0,pale=0; const ys=p.map(y=>y[1]);
  return {n,col:col/Math.max(1,n),pale:pale/Math.max(1,n)};}
 function intersect(a,b){const z=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));return z/Math.max(1,Math.min(a.w*a.h,b.w*b.h));}
 function find(source){const s=Math.min(1,680/Math.max(source.width,source.height)), W=Math.max(1,Math.round(source.width*s)),H=Math.max(1,Math.round(source.height*s)),c=box(W,H),cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(source,0,0,W,H);const d=cx.getImageData(0,0,W,H).data;
- const red=new Uint8Array(W*H),strict=new Uint8Array(W*H),blue=new Uint8Array(W*H),yellow=new Uint8Array(W*H),pale=new Uint8Array(W*H),paleRed=new Uint8Array(W*H);
+ const red=new Uint8Array(W*H),strict=new Uint8Array(W*H),blue=new Uint8Array(W*H),green=new Uint8Array(W*H),yellow=new Uint8Array(W*H),pale=new Uint8Array(W*H),paleRed=new Uint8Array(W*H);
  for(let i=0;i<red.length;i++){const j=i*4,r=d[j]/255,g=d[j+1]/255,b=d[j+2]/255,max=Math.max(r,g,b),min=Math.min(r,g,b),sat=(max-min)/(max+.001);let hue=0;if(max>min)hue=(max===r?((g-b)/(max-min)+6)%6:max===g?(b-r)/(max-min)+2:(r-g)/(max-min)+4)*30;
   red[i]=r>.27&&r>1.30*g+.043&&r>1.20*b+.023&&sat>.34;strict[i]=r>.31&&r>1.74*g+.032&&r>1.37*b+.018&&sat>.56;
-  blue[i]=b>r*1.21+.032&&b>g*1.09&&sat>.2&&max>.22;yellow[i]=hue>=12&&hue<=52&&sat>.27&&max>.27&&r>g*.99&&g>b*1.28;
+  blue[i]=b>r*1.21+.032&&b>g*1.09&&sat>.2&&max>.22;green[i]=g>r*1.11+.025&&g>b*1.18&&g>.32&&sat>.23;yellow[i]=hue>=12&&hue<=52&&sat>.27&&max>.27&&r>g*.99&&g>b*1.28;
   pale[i]=sat<.41&&max>.53;paleRed[i]=sat<.41&&max>.385;}
  const out=[],size=Math.max(1,Math.round(Math.min(W,H)/340));
- for(const [family,raw,filtered] of [['red',red,red],['red',strict,strict],['blue',blue,blue],['yellow',yellow,yellow]]){
+ for(const [family,raw,filtered] of [['red',red,red],['red',strict,strict],['blue',blue,blue],['yellow',yellow,yellow],['green',green,green]]){
   const refined=morph(morph(filtered,W,H,size,size,true),W,H,size,size,false);
   for(const z of pieces(refined,W,H,Math.max(38,W*H*.00030))){const {x,y,w,h}=z,r=w/h,area=w*h/(W*H);
    if(Math.min(w,h)<Math.max(14,Math.min(W,H)*.037)||area<.0020||area>.77||r<.33||r>9.6||y<2||y+h>=H-2||((x<2||x+w>=W-2)&&(family!=='red'||w<W*.5)))continue;
@@ -38,6 +38,15 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    if(family==='blue'&&t.pale<.14&&t.col>.35&&r>.72&&r<1.38&&vertices>=5&&shape>.61&&shape<.94&&area>.006&&root.SurveySignHybrid?.warmSplitArrow?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){
     out.push({...z,score:1.06,family:'warmSplit'});continue;
    }
+   const hybrid=root.SurveySignHybrid;
+   if(hybrid&&area>.006&&w>=32&&h>=33){
+    let feature;
+    if((family==='blue'||family==='green')&&r>.40&&r<.77&&shape>.70&&t.col>.39)feature=hybrid.countdown?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}));
+    if(feature&&!feature.unclear){out.push({...z,score:1.049,family:'countdownPanel'});continue;}
+    if(family==='blue'&&r>.72&&r<1.34&&shape>.57&&shape<.89&&t.col>.33&&hybrid.pathFrame?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){out.push({...z,score:1.05,family:'pathPlate'});continue;}
+    if((family==='yellow'||family==='green')&&r>.41&&r<.80&&shape>.62&&t.col>.24&&hybrid.schoolBoard?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){out.push({...z,score:1.052,family:'schoolBoard'});continue;}
+   }
+   if(family==='green')continue;
    if(family==='blue'&&(t.col<.26||t.pale<.043&&(r<2.1||t.col>.88)))continue;
    if(family==='yellow'&&t.col<.27)continue;
    if(family==='red'&&(t.col<.12||r<2&&t.pale<(shape<.66?.18:.12)))continue;

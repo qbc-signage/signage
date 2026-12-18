@@ -132,8 +132,8 @@ function prepText(source){const c=C(435,Math.max(78,Math.round(435*source.height
 async function readText(crops,type,alive){if(!navigator.onLine&&!await ready())return {unavailable:true,rows:[]};let w,timer,expired=false;
  const op=async()=>{const T=await engine();if(expired||!alive())return [];w=await T.createWorker('eng',1,{workerPath:path(files[1]),corePath:path(files[2]),langPath:path(''),cacheMethod:'none',workerBlobURL:false,errorHandler:()=>{}});if(expired||!alive()){await w.terminate();return [];}
  const out=[];for(let i=0;i<crops.length&&alive();i++){
-  await w.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:type==='speed'?'0123456789':'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz '});
-  let cp=prepText(crops[i]);if(type==='words'&&i%2===1){const cx=cp.getContext('2d'),v=cx.getImageData(0,0,cp.width,cp.height);for(let j=0;j<v.data.length;j+=4)for(let k=0;k<3;k++)v.data[j+k]=255-v.data[j+k];cx.putImageData(v,0,0);}
+  const form=crops[i].form||type;await w.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:form==='speed'?'0123456789':'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz '});
+  let cp=prepText(crops[i].img||crops[i]);if(form==='words'&&i%2===1){const cx=cp.getContext('2d'),v=cx.getImageData(0,0,cp.width,cp.height);for(let j=0;j<v.data.length;j+=4)for(let k=0;k<3;k++)v.data[j+k]=255-v.data[j+k];cx.putImageData(v,0,0);}
   const s=(await w.recognize(cp)).data.text.trim().toUpperCase().replace(/\s+/g,' ');out.push(s);
  }return out;};
  try {const rows=await Promise.race([op(),new Promise((_,no)=>{timer=setTimeout(()=>no(Error('OCR timed out')),35000);})]);return {rows};}catch{return {unavailable:true,rows:[]};}finally{expired=true;clearTimeout(timer);if(w)w.terminate().catch(()=>{});}}
@@ -148,8 +148,99 @@ function stopBands(source){
  }
  return [...target,...bands(source,picks)];
 }
+
+// A vertical separator is required for a separated path; a shared path or
+// a mandatory direction arrow does not pass this gate.
+function pathGlyph(source,disc,template=false){
+ const N=56,m=masks(extract(source,disc.box),N),mask=new Uint8Array(N*N),baseline=[];
+ for(let j=0;j<m.blue.length;j++)if(m.blue[j])baseline.push(m.gray[j]);if(baseline.length<600)return null;
+ baseline.sort((a,b)=>a-b);const cut=Math.max(.34,baseline[baseline.length>>1]+(template?.10:.15));
+ const rgba=m.c.getContext('2d').getImageData(0,0,N,N).data;
+ for(let y=2;y<54;y++)for(let x=2;x<54;x++)if((x-27.5)**2+(y-27.5)**2<26**2){const i=y*N+x,j=i*4,r=rgba[j],g=rgba[j+1],b=rgba[j+2];
+  const warm=r>=g*.96&&r<=g*1.45&&g>b*1.03&&r>b*1.15;mask[i]=!m.blue[i]&&(m.pale[i]||warm)&&m.gray[i]>cut?1:0;}
+ let divider=null;
+ for(const slope of [-.17,-.085,0,.085,.17])for(let at=19;at<=37;at++){
+  let yes=0;for(let y=8;y<=47;y++){const x=Math.round(at+slope*(y-27));yes+=mask[y*N+x-1]||mask[y*N+x]||mask[y*N+x+1];}
+  if(!divider||yes>divider.yes)divider={yes,at,slope};
+ }
+ if(divider.yes<31)return null;
+ let gapL=0,gapR=0,tops=0;
+ for(let y=10;y<44;y++){const x=Math.round(divider.at+divider.slope*(y-27));
+  if(y<22&&(mask[y*N+x-1]||mask[y*N+x]||mask[y*N+x+1]))tops++;
+  gapL+=mask[y*N+x-4]||mask[y*N+x-5];gapR+=mask[y*N+x+4]||mask[y*N+x+5];
+ }
+ if(tops<9||(!template&&Math.max(gapL,gapR)>22))return null;
+ let l=0,r=0;for(let y=11;y<47;y++)for(let x=4;x<52;x++)if(mask[y*N+x]){const d=x-divider.at-divider.slope*(y-27);if(d<-5)l++;if(d>5)r++;}
+ if(Math.min(l,r)<(template?20:50)||Math.max(l,r)/Math.min(l,r)>(template?7:3.9))return null;
+ return mask;
+}
+function pathFrame(source){const a=source.width/source.height;if(a<.70||a>1.42)return false;const m=masks(source),d=circle(m,'blue');return !!d&&!!pathGlyph(source,d);}
+function flipMask(mask,N){return Uint8Array.from(mask,(_,i)=>mask[(i/N|0)*N+N-1-i%N]);}
+function profileOverlap(a,b,N=56){
+ const na=sum(a),nb=sum(b);let best=0;
+ for(const dx of [-4,-2,0,2,4])for(const dy of [-2,0,2])for(const skew of [-.10,0,.10]){
+  let hit=0;for(let y=4;y<N-4;y++)for(let x=5;x<N-5;x++){const bx=x+dx+Math.round(skew*(y-N/2));if(bx>=0&&bx<N)hit+=a[y*N+x]&b[(y+dy)*N+bx];}
+  best=Math.max(best,hit/(na+nb-hit));
+ }return best;
+}
+// Rectangular countdown markers: assess the panel, then count coherent
+// parallel bright strokes at the correct slope, not the largest single glyph.
+function countdown(source){
+ const aspect=source.width/source.height;if(aspect<.43||aspect>.74)return null;
+ const a=masks(source,64),N=a.N;
+ const bg=Uint8Array.from(a.blue,(v,i)=>v||a.green[i]),bounds=bbox(bg,N);if(bounds.w<45||bounds.h<47||bounds.n<N*N*.40)return null;
+ const {x1,y1,w,h}=bounds;const frac=(x0,y0,x2,y2)=>{let n=0,k=0;for(let y=Math.round(y1+y0*h);y<Math.min(N,Math.round(y1+y2*h));y++)for(let x=Math.round(x1+x0*w);x<Math.min(N,Math.round(x1+x2*w));x++){n+=bg[y*N+x];k++;}return n/Math.max(1,k);};
+ if(frac(.07,.14,.20,.86)<.56||frac(.80,.14,.93,.86)<.54||frac(.22,.06,.78,.19)<.56)return null;
+ const m=masks(extract(source,[x1/N,y1/N,w/N,h/N]),N),levels=[];for(let j=0;j<m.blue.length;j++)if(m.blue[j]||m.green[j])levels.push(m.gray[j]);
+ levels.sort((a,b)=>a-b);const cut=Math.max(.46,levels[levels.length>>1]+.15),ink=Uint8Array.from(m.blue,(v,j)=>!v&&!m.green[j]&&(m.pale[j]||m.gold[j])&&m.gray[j]>cut?1:0);
+ const groups=[];
+ for(let sk=-.52;sk<.53;sk+=.035){if(Math.abs(sk)<.14)continue;const sweep=[];
+  for(let y=8;y<58;y++){let hit=0,left=0,right=0;
+   for(let x=13;x<51;x++){const t=y+Math.round((x-31.5)*sk);if(t<4||t>=60)continue;const q=ink[t*N+x];hit+=q;if(x<24)left+=q;if(x>39)right+=q;}
+   if(hit>=25&&left>=5&&right>=5)sweep.push([y,hit]);}
+  const runs=[];for(const [y,hit] of sweep){const z=runs.at(-1);if(z&&z.end+1===y){z.end=y;z.peak=Math.max(z.peak,hit);}else runs.push({start:y,end:y,peak:hit});}
+  if(runs.length<1||runs.length>3||runs.some(z=>z.end-z.start<1||z.end-z.start>10))continue;
+  const centers=runs.map(z=>(z.start+z.end)/2);
+  if(centers.at(-1)<34||centers.at(-1)>52||centers[0]<12||centers.some((v,i)=>i&&v-centers[i-1]<8))continue;
+  if(centers.length===3&&Math.abs(centers[2]-2*centers[1]+centers[0])>4)continue;
+  groups.push({n:runs.length,sk,runs,score:runs.reduce((v,z)=>v+z.peak*(z.end-z.start+1),0)});
+ }
+ groups.sort((x,y)=>y.score-x.score);const best=groups[0];if(!best||best.score<75)return null;
+ const conflict=groups.find(g=>(g.n!==best.n||Math.sign(g.sk)!==Math.sign(best.sk))&&g.score>=best.score*.82);
+ let stray=0,n=0;for(let x=13;x<51;x++)for(let y=9;y<57;y++)if(ink[y*N+x]){n++;const aligned=y-Math.round((x-31.5)*best.sk);if(!best.runs.some(z=>aligned>=z.start-2&&aligned<=z.end+2))stray++;}
+ return conflict||stray>n*.26?{unclear:true}:{bars:best.n,variant:'W'+(112-best.n),lean:best.sk<0?'risesRight':'fallsRight'};
+}
+// School zone board: an upper red-ring speed sign and a separate pale, lettered
+// plaque on a yellow-green backing. Other speed limits don't use this branch.
+function schoolBoard(source){
+ const aspect=source.width/source.height;if(aspect<.43||aspect>.81)return null;
+ const m=masks(source,64),N=m.N,mat=Uint8Array.from(m.gold,(v,i)=>v||m.green[i]),b=bbox(mat,N);
+ if(b.n<.16*N*N||b.w<41||b.h<47||b.n>.78*N*N)return null;
+ const c=extract(source,[b.x1/N,b.y1/N,b.w/N,b.h/N]),a=masks(c,64),bg=Uint8Array.from(a.gold,(v,i)=>v||a.green[i]);
+ const fill=(mask,x0,y0,x1,y1)=>{let n=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)n+=mask[y*N+x];return n/((x1-x0)*(y1-y0));};
+ const red=bbox(a.red,N);if(red.w<35||red.w>59||red.h<21||red.h>35||red.y1>11||red.y2>39||red.x1>15||red.x2<47)return null;
+ if(fill(a.red,23,12,41,28)>.22||fill(a.red,9,8,17,33)<.16||fill(a.red,47,8,55,33)<.16||
+    fill(bg,3,30,8,59)<.31||fill(bg,56,30,61,59)<.31||fill(a.pale,13,45,52,60)<.28)return null;
+ return c;
+}
+async function schoolRead(c,alive){
+ return readText([...bands(c,[[.24,.12,.52,.31],[.25,.14,.49,.26],[.21,.11,.57,.32]]).map(img=>({img,form:'speed'})),
+  ...bands(c,[[.13,.77,.75,.18],[.17,.76,.70,.20],[.20,.78,.63,.17]]).map(img=>({img,form:'words'}))], 'school',alive);
+}
 async function classify(source,offered,alive,region){const aspect=source.width/source.height,m=masks(source),red=sum(m.red)/m.red.length,blue=sum(m.blue)/m.blue.length,hot=sum(m.gold)/m.gold.length;
  if(!alive())return {rows:[]};
+ const expanded=typeof region==='string';
+ const board=expanded&&schoolBoard(source);
+ if(board){const r=record(offered,'R400',/^school zone posted speed$/i);if(!r)return {rows:[],detail:'schoolUnknown'};
+  const read=await schoolRead(board,alive);if(read.unavailable)return {rows:[],detail:'reader',familyCode:'R400'};
+  const digits=read.rows.slice(0,3).map(t=>t.replace(/\s/g,'')),same=digits.find(x=>/^[1-9]0$/.test(x)&&digits.filter(y=>y===x).length>=2);
+  const word=read.rows.slice(3).filter(x=>x.replace(/\s/g,'')==='SCHOOL').length;
+  return word>=2&&same?{rows:[r],detail:'schoolSpeed',reading:same,familyCode:'R400'}:{rows:[],detail:'schoolUnknown',familyCode:'R400'};
+ }
+ const marker=expanded&&(blue>.20||sum(m.green)/m.green.length>.25)?countdown(source):null;
+ if(marker){const key='W109-L/R W110-L/R W111-L/R',r=record(offered,key,/^countdown markers$/i);
+  return r&&!marker.unclear?{rows:[r],detail:'countdown',reading:marker,familyCode:'W110'}:{rows:[],detail:'countdownUnclear',familyCode:r?'W110':null};
+ }
  if(region==='entryCircle'){const r=record(offered,'R117',/^no entry\s*$/i);return {rows:r&&noEntry(source)?[r]:[],detail:'noEntry'};}
  if(region==='stopOctagon'){
   const r=record(offered,'R100',/^stop\s*$/i);if(!r)return {rows:[]};
@@ -170,7 +261,7 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
    const art=(await readArt(r))?.tri;const ok=art?.down&&sum(tr.fg)>22&&near(tr.fg,art.fg,112)<.058;
    return {rows:ok?[r]:[],detail:'triangle'};}
   if(tr&&!tr.down){
-   const codes=[['W410',/speed hump/i],['W103-L/R',/side intersection/i],['W104-L/R',/staggered intersection/i],['W105-L/R',/no through roadway/i],['W438',/speed humps.*school/i]];
+   const codes=[...(expanded?[['W108',/^roundabout$/i]]:[]),['W410',/speed hump/i],['W103-L/R',/side intersection/i],['W104-L/R',/staggered intersection/i],['W105-L/R',/no through roadway/i],['W438',/speed humps.*school/i]];
    const scores=[];for(const [id,n] of codes){const r=record(offered,id,n);if(!r)continue;const x=(await readArt(r))?.tri;if(!x||x.down)continue;
     if(id==='W438'&&tr.green<.034||id==='W410'&&tr.green>.052)continue;
     let score=near(tr.fg,x.fg,112);if(id==='W105-L/R'&&tr.redSign<35)score+=.006;scores.push([score,r]);}
@@ -196,16 +287,29 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
   if(t.unavailable)return {rows:[],detail:'reader'}; if(t.rows.filter(s=>/^(?:[A-Z] )?REDUCE SPEED NOW$/.test(s)).length>=2)return {rows:[r],detail:'words',reading:'REDUCE SPEED NOW'};return {rows:[]};}
  // A blue circle with a clear arrow is matched only to its pictured mandatory direction class.
  if(aspect>.63&&aspect<1.58&&blue>.23&&red<.10){const c=circle(m,'blue');if(c){const q=glyphCircle(source,c.box),all=[];
+   const path=expanded&&pathGlyph(source,c);
+   if(path){const r=record(offered,'R306-L/R',/^separated path$/i),a=r&&await readArt(r),ref=a?.round&&pathGlyph(a.img,a.round,true);
+    if(r&&ref){const l=profileOverlap(path,ref),rr=profileOverlap(path,flipMask(ref,56)),best=Math.max(l,rr);
+     if(best>=.29&&Math.abs(l-rr)>=(best<.35?.135:.08))return {rows:[r],detail:'pathSide',reading:l>rr?'left':'right',familyCode:'R306-L/R'};
+     if(best>=.29)return {rows:[],detail:'pathUnclear',familyCode:'R306-L/R'};
+    }
+    if(region==='pathPlate'&&r&&ref&&Math.max(profileOverlap(path,ref),profileOverlap(path,flipMask(ref,56)))>=.24)return {rows:[],detail:'pathUnclear',familyCode:'R306-L/R'};
+   }
    const warm=splitGlyph(source,c,true);
    if(warm){const r=record(offered,'R106',/^multiple diverge$/i),a=r&&await readArt(r),ref=a?.round&&splitGlyph(a.img,a.round,false);
     return {rows:ref&&overlapArrow(warm,ref)>=.55?[r]:[],detail:'splitArrow'};}
    // Don't rank mostly absent arrow ink against sparse unrelated blue-circle templates.
    if(region==='warmSplit'||sum(q)<75)return {rows:[],detail:'blueUnclear'};
    for(const r of offered){if(!/^R10[3456789]|^R11[12]/.test(r.code)||!/^data:image\//i.test(r.photo_data||''))continue;const a=await readArt(r);if(a?.round){const n=near(q,glyphCircle(a.img,a.round.box),56);all.push([n,r]);}}
-   all.sort((a,b)=>a[0]-b[0]);return {rows:all.length&&all[0][0]<.124?all.filter(e=>e[0]<=Math.min(.135,all[0][0]+.022)).slice(0,3).map(e=>e[1]):[],detail:'blueCircle'};}}
+   all.sort((a,b)=>a[0]-b[0]);
+   // Dedicated separated-path checks must not turn a shared path into a blue arrow.
+   if(expanded&&all[0]?.[0]<.124){const shared=record(offered,'R305',/^shared path$/i),art=shared&&await readArt(shared);
+    if(art?.round&&near(q,glyphCircle(art.img,art.round.box),56)+.022<all[0][0])return {rows:[],detail:'sharedPathUnclear',familyCode:'R305'};
+   }
+   return {rows:all.length&&all[0][0]<.124?all.filter(e=>e[0]<=Math.min(.135,all[0][0]+.022)).slice(0,3).map(e=>e[1]):[],detail:'blueCircle'};}}
  // A prominent yellow board isn't sent through the parking matcher or shown a hidden temporary sign.
  if(hot>.17||red>.12||blue<.19)return {rows:[]};
  return {rows:null,detail:'blueFallback'};
 }
-root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry,warmSplitArrow};
+root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry,warmSplitArrow,pathFrame,countdown,schoolBoard};
 })(window);

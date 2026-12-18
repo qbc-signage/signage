@@ -115,7 +115,7 @@
       if(options?.surveyPhoto&&root.SurveySignPhoto){
         var manualFields=h('div',{class:'sign-photo-manual'},search,groupField,list);
         var heading=h('div',{class:'sign-photo-picker-title'},h('b',{text:window.SignageLanguage.t('Choose the Survey sign')}),A.btn(window.SignageLanguage.t('Close'),close,'grey small'));
-        inner.append(heading,root.SurveySignPhoto.mount(offered,{onPick:choose,previewOnly:options.trialPreviewOnly,autoPhoto:options.autoPhoto,initialPhoto:options.initialPhoto,photoMode:function(v){manualFields.hidden=v;},manual:function(){search.focus();}}),manualFields);
+        inner.append(heading,root.SurveySignPhoto.mount(offered,{onPick:choose,previewOnly:options.trialPreviewOnly,autoPhoto:options.autoPhoto,initialPhoto:options.initialPhoto,photoMode:function(v){manualFields.hidden=v;},manual:function(code){search.value=code||'';if(code)group.value='';render();search.focus();}}),manualFields);
       }else{
         inner.appendChild(search); inner.appendChild(groupField); inner.appendChild(list);
         inner.appendChild(A.btn(window.SignageLanguage.t("Close"), close, "grey"));
