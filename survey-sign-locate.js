@@ -51,12 +51,53 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
   if(w/h<2.6||w>W*.89||y<H*.13||h<H*.045||end>H*.90||x<2||r>=W-2)continue;
   let n=0;for(let i=y;i<end;i++)for(let j=x;j<r;j++)n+=blue[i*W+j];if(n/(w*h)<.22||n/(w*h)>.79)continue;
   const runs=[.3,.52,.73].map(f=>{let count=0,k=(y+Math.floor(h*f))*W;for(let j=x+1;j<r;j++)if(blue[k+j]!==blue[k+j-1])count++;return count;});if(Math.min(...runs)<6)continue;out.push({x,y,w,h,score:.852,family:'blueboard'});}
+ // A continuous chevron board can look tall and have staggered arrows in a slanted photograph.
+ // Require four blue parts of one repeated series, plus neutral material bridging each pair.
+ const suspectFragments=[];
+ const tiltParts=pieces(blue,W,H,35).filter(a=>a.h>=H*.076&&a.h<=H*.44&&a.w/a.h>=.14&&a.w/a.h<=.82&&a.n>a.w*a.h*.23&&a.y>H*.09&&a.y+a.h<H*.89&&a.x>W*.025&&a.x+a.w<W*.975).sort((a,b)=>a.x-b.x);
+ for(let i=0;i<tiltParts.length;i++){
+  const g=tiltParts.slice(i,i+4);if(g.length<4)break;
+  const xs=g.map(a=>a.x+a.w/2),ys=g.map(a=>a.y+a.h/2),xm=xs.reduce((a,b)=>a+b)/4,ym=ys.reduce((a,b)=>a+b)/4;
+  const height=g.reduce((s,a)=>s+a.h,0)/4, slope=xs.reduce((s,x,j)=>s+(x-xm)*(ys[j]-ym),0)/Math.max(1,xs.reduce((s,x)=>s+(x-xm)**2,0));
+  const x=g[0].x,right=Math.max(...g.map(a=>a.x+a.w));if(right-x<height*.86||right-x>height*3.6||Math.abs(slope)<.16||Math.abs(slope)>1.35)continue;
+  if(g.some((a,j)=>Math.abs(ys[j]-ym-slope*(xs[j]-xm))>.076*height||Math.abs(a.h-height)>.18*height||j&& (xs[j]-xs[j-1]<height*.14||xs[j]-xs[j-1]>height*.59||a.x-(g[j-1].x+g[j-1].w)>height*.23)))continue;
+  const ends=g.map(a=>{let low=Infinity,high=-Infinity;for(const [px,py] of a.edges){const dy=py-slope*(px-x);low=Math.min(low,dy);high=Math.max(high,dy);}return [low,high];});
+  const top=ends.reduce((s,v)=>s+v[0],0)/4,bottom=ends.reduce((s,v)=>s+v[1],0)/4,hh=bottom-top;
+  if(hh<.58*height||ends.some(a=>Math.abs(a[0]-top)>.065*height||Math.abs(a[1]-bottom)>.065*height))continue;
+  // Neutral/blue pixels must continue in the material between the bands, never just on the components.
+  let bridged=true;for(let k=0;k<3;k++){
+   const a=g[k],b=g[k+1],l=Math.max(0,a.x+Math.floor(a.w*.73)),r0=Math.min(W-1,b.x+Math.floor(b.w*.20));let n=0,light=0,neutralOrBlue=0;
+   for(let px=l;px<=r0;px++)for(let j=2;j<=8;j++){
+    const py=Math.floor(top+hh*j/10+slope*(px-x));if(py<0||py>=H)continue;const q=py*W+px;n++;light+=paleRed[q];neutralOrBlue+=paleRed[q]||blue[q];}
+   if(!n||light/n<.39||neutralOrBlue/n<.78)bridged=false;}
+  // A neutral background can sit between separate products. Require a shared, consistent backing
+  // across the seams rather than accepting a dark slit as part of the board.
+  const profile=[];for(let px=x;px<right;px++){
+   const greys=[];for(let j=2;j<=8;j++){
+    const py=Math.floor(top+hh*j/10+slope*(px-x)), q=py*W+px;if(py<0||py>=H||blue[q])continue;
+    const i=q*4,R=d[i],G=d[i+1],B=d[i+2],mx=Math.max(R,G,B);if(mx-Math.min(R,G,B)<mx*.23)greys.push((R+G+B)/3);
+   }profile.push(greys.length>=4?greys.sort((a,b)=>a-b)[greys.length>>1]:null);
+  }
+  const tones=profile.filter(v=>v!==null).sort((a,b)=>a-b),base=tones[Math.floor(tones.length*.76)]||0;
+  let darkRun=0;for(const v of profile){darkRun=v!==null&&v<base-17?darkRun+1:0;if(darkRun>=Math.max(5,Math.round(height*.041)))bridged=false;}
+  const transitions=f=>{let n=0,prev=0;for(let px=x;px<right;px++){const py=Math.round(top+hh*f+slope*(px-x)),v=py>=0&&py<H?blue[py*W+px]:0;if(px>x&&v!==prev)n++;prev=v;}return n;};
+  if(!bridged||tones.length<(right-x)*.11||Math.min(transitions(.33),transitions(.53),transitions(.72))<6){suspectFragments.push(...g);continue;}
+  const leftTop=top,rightTop=top+slope*(right-x),y=Math.max(0,Math.floor(Math.min(leftTop,rightTop))),end=Math.min(H,Math.ceil(Math.max(bottom,bottom+slope*(right-x))));
+  out.push({x,y,w:right-x,h:end-y,score:1.06,family:'tiltedBlueboard',plane:{x,y:leftTop,right,h:hh,slope}});
+ }
  const keep=[];
- for(const z of out.sort((a,b)=>b.score-a.score)){if(keep.some(b=>intersect(b,z)>.73))continue;keep.push({x:z.x,y:z.y,w:z.w,h:z.h,score:z.score,family:z.family});}
- const norm=z=>({x:z.x/W,y:z.y/H,w:z.w/W,h:z.h/H,score:z.score,family:z.family});
+ for(const z of out.sort((a,b)=>b.score-a.score)){if(keep.some(b=>intersect(b,z)>.73))continue;keep.push({x:z.x,y:z.y,w:z.w,h:z.h,score:z.score,family:z.family==='blue'&&z.w/z.h<.62&&suspectFragments.some(a=>intersect(a,z)>.74)?'blueFragment':z.family,plane:z.plane});}
+ const norm=z=>({x:z.x/W,y:z.y/H,w:z.w/W,h:z.h/H,score:z.score,family:z.family,plane:z.plane?{x:z.plane.x/W,y:z.plane.y/H,right:z.plane.right/W,h:z.plane.h/H,slope:z.plane.slope*W/H}:null});
  return {strong:keep.filter(z=>z.score>=.745).slice(0,4).map(norm),weak:keep.filter(z=>z.score>=.60).slice(0,7).map(norm)};
 }
-function crop(source,r,pad=.041){const x0=clamp(r.x-r.w*pad,0,1),y0=clamp(r.y-r.h*pad,0,1),x1=clamp(r.x+r.w*(1+pad),0,1),y1=clamp(r.y+r.h*(1+pad),0,1),w=(x1-x0)*source.width,h=(y1-y0)*source.height,s=Math.min(1,640/Math.max(w,h)),c=box(Math.max(16,Math.round(w*s)),Math.max(16,Math.round(h*s)));c.getContext('2d').drawImage(source,x0*source.width,y0*source.height,w,h,0,0,c.width,c.height);return c;}
+function crop(source,r,pad=.041){
+ if(r.family==='tiltedBlueboard'&&r.plane){
+  const p=r.plane,ow=420,oh=132,c=box(ow,oh),ctx=c.getContext('2d'),left=p.x*source.width,w=(p.right-p.x)*source.width;
+  // Deskew brightness/color samples in strips, then use the same whole-board matcher.
+  for(let j=0;j<ow;j+=2){const f=j/ow, xx=left+f*w, yy=(p.y+p.slope*(p.right-p.x)*f)*source.height;
+    ctx.drawImage(source,xx,yy,Math.max(.7,2*w/ow),p.h*source.height,j,0,2,oh);}
+  return c;
+ }const x0=clamp(r.x-r.w*pad,0,1),y0=clamp(r.y-r.h*pad,0,1),x1=clamp(r.x+r.w*(1+pad),0,1),y1=clamp(r.y+r.h*(1+pad),0,1),w=(x1-x0)*source.width,h=(y1-y0)*source.height,s=Math.min(1,640/Math.max(w,h)),c=box(Math.max(16,Math.round(w*s)),Math.max(16,Math.round(h*s)));c.getContext('2d').drawImage(source,x0*source.width,y0*source.height,w,h,0,0,c.width,c.height);return c;}
 async function allowed(me,asset,survey){
  const claim='81926e60efd61c70493554ee21bf63ce8328bfd57dd7241e6b5f2c0666c4837c';
  if(!root.crypto?.subtle||me?.role!=='survey'||typeof me.email!=='string'||!me.team||me.team!==asset?.team||me.team!==survey?.team||survey?.status!=='in_progress'||asset?.objectid!==survey?.objectid)return false;

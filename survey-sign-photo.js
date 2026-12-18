@@ -124,6 +124,7 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
  }
  function select(row,btn){if(!pane.isConnected)return;chosen=row;choices.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));use.disabled=false;}
  async function doRank(){if(!src||(mode?!focusRegion:!proper(corners))||inProgress||!pane.isConnected)return;
+  if(mode&&focusRegion.family==='blueFragment'){status.textContent=T('No reliable suggestion. Check the sign area or use catalogue search.');adjust.hidden=false;return;}
   inProgress=true;chosen=null;use.disabled=true;adjust.hidden=true;const token=++run;
   const alive=()=>token===run&&pane.isConnected;
   scan.disabled=true;status.textContent=T('Comparing with the catalogue on this phone…');
