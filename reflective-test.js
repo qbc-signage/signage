@@ -106,8 +106,8 @@ function format(r){const h=App.h;const line=h('div',{class:'reflective-values'})
  angles.forEach((a,i)=>line.append(h('span',null,h('small',{text:a}),h('strong',{text:Number(r[['r02','r05','r1'][i]]).toFixed(1)}))));
  const details=[r.temperature_c!=null?[r.temperature_c+' °C','ltr']:null,r.humidity_pct!=null?[r.humidity_pct+' %RH','ltr']:null,r.setup_angle!=null?[trans('Tester angle: {1}',String(r.setup_angle)+'°'),'auto']:null,r.machine_time?[trans('Tester clock: {1}',String(r.machine_time).replace('T',' ')),'auto']:null].filter(Boolean);
  return h('div',{class:'reflective-result'},h('b',{text:trans(r.colour),dir:'auto'}),line,details.length?h('div',{class:'reflective-meta note'},...details.map(([text,dir])=>h('small',{text,dir}))):null);}
-function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card=h('section',{class:'reflective-card','aria-label':trans('Reflective test')}), list=h('div',{class:'reflective-list'}), section=h('div',{class:'reflective-edit',hidden:''}), sticky=h('p',{class:'note',role:'status'});
- const open=App.btn(trans('Add reflective test'),()=>{if(!cfg.canEdit())return;cfg.setOpen(true);section.hidden=false;open.hidden=true;file.focus();},'grey small');
+function mount(cfg){const colourTrial=cfg.colourTrial===true, grading=root.ReflectivityGrade;const h=App.h, card=h('section',{class:'reflective-card','aria-label':trans('Reflective test')}), list=h('div',{class:'reflective-list'}), section=h('div',{class:'reflective-edit',hidden:''}), sticky=h('p',{class:'note',role:'status'});
+ const open=App.btn(trans('Add reflective test'),()=>{if(!cfg.canEdit())return;chooseColours();cfg.setOpen(true);section.hidden=false;syncStart();open.hidden=true;file.focus();},'grey small');
  const file=h('input',{type:'file',accept:'image/*',capture:'environment','aria-label':trans('Tester photo')});
  const photoLabel=h('span',{text:trans('Take tester photo')}),pick=h('label',{class:'reflective-pick'},photoLabel,file);
  const note=h('p',{class:'note',text:trans('Take a tester photo straight on and avoid reflections.')});
@@ -132,10 +132,58 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
  const r=['r02','r05','r1'].map(DecField), hints=r.map(()=>h('small',{class:'note'}));
  const confirmBox=h('input',{type:'checkbox'});
  const temp=DecField('temperature_c'), humid=DecField('humidity_pct'), angle=DecField('setup_angle'), time=h('input',{type:'datetime-local',step:'1',dir:'ltr'});
- const meta=h('details',null,h('summary',{text:trans('More tester values (optional)')}),label('Temperature (°C)',temp),label('Humidity (%RH)',humid),label('Tester angle (°)',angle),label('Tester clock (as shown)',time),h('small',{class:'note',text:trans('The tester clock is separate from the photo time.')}));
+ const angleField=label('Tester angle (°)',angle),gradeAngle=h('div',{class:'reflective-grade-angle',hidden:''});
+ const meta=h('details',null,h('summary',{text:trans('More tester values (optional)')}),label('Temperature (°C)',temp),label('Humidity (%RH)',humid),angleField,label('Tester clock (as shown)',time),h('small',{class:'note',text:trans('The tester clock is separate from the photo time.')}));
  const save=App.btn(trans('Confirm and save test'),commit);
  const cancel=App.btn(trans('Cancel test'),()=>{if(working)return;if(original&&!root.confirm(trans('Discard this unsaved test?')))return;reset();},'grey small');
+ const grad=h('div',{class:'reflective-thresholds reflective-grade-block',hidden:''});
+ const gs=h('div',{'role':'status'}), gradeMessage=h('p',{class:'note','role':'status'}), roster=h('div',{class:'reflective-roster',hidden:''});
+ const checks=(grading?.colours||[]).map(c=>{const b=h('input',{type:'checkbox',value:c});return [c,b];});
+ const verify=h('input',{type:'checkbox'});let startRequest=null,starting=false,latestTestRows=[],latestQueued=[],latestCanEdit=false,editingRoster=false;
+ const getGrade=()=>cfg.grade?.get?.()||null, session=()=>getGrade()?.session||null;
+ const flag=(name,state)=>h('strong',{class:'reflective-grade-'+state,text:trans(name)});
+ function lockedColours(v){const out=new Set();for(const x of v?.grades||[])if(x.scopeId===v.session?.id)out.add(x.colour);
+  for(const it of latestQueued){const z=it.meta.reflective;if(z?.gradingSession===v?.session?.id)out.add(z.test.colour);}return out;}
+ function chooseColours(){const gr=getGrade(), state=gr?.session, used=lockedColours(gr), raw=colour.value;
+  const modes=state?state.colours:colourTrial?['White','Yellow','Red','Green','Blue','Other']:['White','Red','Blue','Other'];
+  colour.replaceChildren(h('option',{value:'',text:trans('Select colour')}),...modes.map(c=>h('option',{value:c,text:trans(c),...(used.has(c)?{disabled:''}:{})})));
+  colour.value=modes.includes(raw)&&!used.has(raw)?raw:'';
+  const dst=state?gradeAngle:meta;if(angleField.parentNode!==dst)dst.append(angleField);gradeAngle.hidden=!state;
+ }
+ async function startRoster(){const v=getGrade(), cells=checks.filter(c=>c[1].checked).map(c=>c[0]);if(starting||!section.hidden||!v||v.session&&!editingRoster||!v.active&&!v.session||!verify.checked||!cells.length||!cfg.canEdit()||editingRoster&&lockedColours(v).size)return;
+  if(!startRequest)startRequest=crypto.randomUUID();starting=true;start.disabled=true;checks.forEach(x=>x[1].disabled=true);verify.disabled=true;
+  gradeMessage.textContent=trans('Starting the versioned sign test…');
+  try{await cfg.grade.start((v.session||v.active).revision,cells,startRequest,editingRoster?v.session.id:null);startRequest=null;editingRoster=false;gradeMessage.textContent='';chooseColours();drawGrade();}
+  catch(e){gradeMessage.textContent=trans(e?.code==='40001'?'The active limits changed. Reopen this job before starting.':'Could not confirm the sign test. Retry without changing its colours or reopen the job.');}
+  finally{starting=false;checks.forEach(x=>x[1].disabled=false);verify.disabled=false;syncStart();}
+ }
+ const start=App.btn(trans('Confirm colours and start test'),startRoster,'grey small');
+ const cancelRoster=App.btn(trans('Cancel'),()=>{if(!starting){editingRoster=false;startRequest=null;gradeMessage.textContent='';drawGrade();}},'grey small');cancelRoster.hidden=true;
+ function syncStart(){start.disabled=starting||!section.hidden||!verify.checked||!checks.some(x=>x[1].checked)||!latestCanEdit;}
+ checks.forEach(x=>x[1].onchange=()=>{verify.checked=false;startRequest=null;syncStart();});verify.onchange=syncStart;
+ roster.append(h('b',{text:trans('Which reflective colours are on this sign?')}),h('div',{class:'reflective-roster-options'},...checks.map(([c,b])=>h('label',{},b,h('span',{text:trans(c)})))),h('label',{class:'reflective-confirm'},verify,h('span',{text:trans('I checked these are all the reflective colours on this sign and this table applies.')})),start,cancelRoster);
+ grad.append(gs,roster,gradeMessage);
+ function drawGrade(){const v=getGrade(), ss=v?.session;
+  grad.hidden=!v; if(!v)return;
+  if(!ss){const version=v.active?.revision;gs.replaceChildren(h('b',{text:trans('Installation Pass / Fail')}),h('p',{class:'note',text:!v.single?trans('A whole-sign grade needs one identified installed sign.'):version?trans('Active limits · Version {1}',version):trans('No active limits for a new sign test.')}));
+   roster.hidden=!(v.single&&version&&latestCanEdit);start.textContent=trans('Confirm colours and start test');cancelRoster.hidden=true;open.textContent=trans('Add an ungraded reading');open.hidden=!section.hidden;syncStart();return;}
+  const used=lockedColours(v);roster.hidden=!editingRoster||used.size>0;cancelRoster.hidden=roster.hidden;start.textContent=trans('Confirm corrected colours');open.textContent=trans('Add graded spot');open.hidden=!section.hidden||editingRoster||ss.colours.every(c=>used.has(c));const byId=new Set(latestTestRows.map(t=>t.photo_id));
+  const records=(v.grades||[]).filter(r=>r.scopeId===ss.id&&byId.has(r.id)).map(r=>({...r,photoId:r.id,jobId:cfg.grade.jobId,committed:true}));
+  const overall=grading.sign({...ss,jobId:cfg.grade.jobId,scopeId:ss.id},records);
+  gs.replaceChildren(h('b',{text:trans('Installation Pass / Fail')}),h('div',{class:'reflective-grade-result'},flag(overall.status==='pass'?'Sign: Pass':overall.status==='fail'?'Sign: Fail':'Sign: Pending',overall.status),h('small',{class:'note',text:trans('Limits version {1}',ss.revision)})),
+   h('p',{class:'note',text:trans('One saved spot per colour. All three readings must meet the minimums.')}),h('ul',{},...ss.colours.map(c=>{const t=records.find(r=>r.colour===c);return h('li',{},h('span',{text:trans(c)}),flag(t?t.status==='pass'?'Pass':'Fail':'Not graded',t?.status||'pending'));})),h('small',{class:'note',text:trans('This result grades reflectivity only. It does not approve or submit the work order.')}));
+  if(!used.size&&!editingRoster&&latestCanEdit&&section.hidden)gs.append(App.btn(trans('Correct sign colours'),()=>{checks.forEach(([c,b])=>b.checked=ss.colours.includes(c));verify.checked=false;startRequest=null;editingRoster=true;drawGrade();syncStart();},'grey small'));
+ }
  function refresh(){otherBox.hidden=colour.value!=='Other';save.disabled=working||!providedPhoto||!confirmBox.checked||r.some(i=>!check(dec(i.value)))||!colour.value||(colour.value==='Other'&&!other.value.trim());
+  const pinned=session();
+  if(pinned){
+   const z=grading.spot(pinned,{colour:colour.value,confirmed:confirmBox.checked,setup_angle:angle.value,r02:r[0].value,r05:r[1].value,r1:r[2].value});
+   const allowed=pinned.colours.includes(colour.value)&&!lockedColours(getGrade()).has(colour.value);
+   save.disabled=save.disabled||!allowed||z.status==='pending';comparison.hidden=!providedPhoto;comparison.replaceChildren(flag(z.status==='pass'?'Spot: Pass':z.status==='fail'?'Spot: Fail':'Spot: Pending',z.status),h('p',{class:'note',text:trans('Limits version {1}',pinned.revision)}));
+   if(!compatibleAngle(angle.value))comparison.append(h('small',{class:'note',text:trans('Confirm the tester shows −4° to use this table.')}));
+   if(z.limits){const grid=h('div',{class:'reflective-values'});angles.forEach((a,i)=>grid.append(h('span',{},h('small',{text:a}),h('strong',{text:check(dec(r[i].value))?dec(r[i].value):'—'}),h('small',{text:trans('Card minimum: {1}',z.limits[i])}),...(z.angles[i]?[flag(z.angles[i].passes?'Pass':'Fail',z.angles[i].passes?'pass':'fail')]:[]))));comparison.append(grid);}
+   return;
+  }
   const c=meetsCard(colour.value,r.map(i=>i.value),dec(angle.value),confirmBox.checked); // Card comparison only, not a grade.
   comparison.hidden=!colourTrial||!providedPhoto;if(!colourTrial)return;comparison.replaceChildren(h('b',{text:trans('Needs review')}),h('p',{class:'note',text:trans('Installation reflectivity photo only. Take one reading photo per sign colour. Each colour must meet all three card minimums. No sign grade until the sign colours and limits are verified.')}));
   if(angle.value)comparison.append(h('small',{class:'note',text:compatibleAngle(angle.value)?trans('This tester shows −4°. Compare with the card’s 4° entrance limits.'):trans('Tester shows {1}°. No verified mapping to this card.',dec(angle.value))}));
@@ -180,14 +228,14 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
   const payload={confirmed:true,colour:(colour.value==='Other'?other.value.trim():colour.value),r02:dec(r[0].value),r05:dec(r[1].value),r1:dec(r[2].value),machine_time:time.value||null};
   nums.forEach(el=>payload[el.dataset.reading]=dec(el.value)||null);
   working=true;scan.disabled=cancel.disabled=file.disabled=true;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=true);refresh();message.textContent=trans('Saving the confirmed test and photo…');
-  try{await cfg.save(original,at,payload,imported);reset();sticky.textContent=trans('Test and photo saved on this phone. They sync together when online.');}
+  try{await cfg.save(original,at,payload,imported,session()?.id||null);reset();sticky.textContent=trans('Test and photo saved on this phone. They sync together when online.');}
   catch{message.textContent=trans('Test was not saved. The readings are still on this screen. Try again.');}
   finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=false);refresh();}}
  const layout=h('div',{class:'reflective-compare'},zoom,h('div',null,label('Colour',colour),colourProof,otherBox,...r.map((el,i)=>h('div',null,label(angles[i],el),hints[i]))));
  const choices=colourTrial&&cfg.phoneImport?cfg.phoneImport.attach(pick,document.createTextNode(''),loadPhoto,'Tester photo'):pick;
- section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),framing,crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
- card.append(h('b',{text:trans('Reflective test')}),h('small',{class:'note',text:trans('Optional. One test per tester photo.') }), list,sticky);if(cfg.editable)card.append(open,section);refresh();
- return {node:card,draw:(synced,queued,canEdit)=>{open.disabled=!canEdit;list.replaceChildren();synced.forEach(p=>{const e=format(p);e.append(cfg.syncedPhoto(p));list.append(e);});queued.forEach(it=>{const e=format(it.meta.reflective.test);if(cfg.queuedPhoto){const b=cfg.queuedPhoto(it);if(b)e.append(b);}
+ section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),framing,crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,gradeAngle,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
+ card.append(h('b',{text:trans('Reflective test')}),h('small',{class:'note',text:trans('Optional. One test per tester photo.') }), grad,list,sticky);if(cfg.editable)card.append(open,section);refresh();
+ return {node:card,draw:(synced,queued,canEdit)=>{open.disabled=!canEdit;latestTestRows=synced;latestQueued=queued;latestCanEdit=canEdit;drawGrade();list.replaceChildren();synced.forEach(p=>{const e=format(p),v=getGrade(),res=v?.grades?.find(g=>g.id===p.photo_id);if(res)e.append(h('div',{class:'reflective-grade-result'},flag(res.status==='pass'?'Spot: Pass':'Spot: Fail',res.status),h('small',{class:'note',text:trans('Limits version {1}',res.revision)})));else if(v)e.append(h('small',{class:'note',text:trans('Not graded')}));e.append(cfg.syncedPhoto(p));list.append(e);});queued.forEach(it=>{const e=format(it.meta.reflective.test);if(cfg.queuedPhoto){const b=cfg.queuedPhoto(it);if(b)e.append(b);}
   if(it.meta.importedFromPhone===true)e.append(h('small',{class:'note',text:trans('Imported from phone')}));
   e.append(h('div',{class:it.status==='stuck'?'bad note':'note',text:trans(it.status==='stuck'?'Needs attention. Still on this phone.':'Waiting to upload')}));
   if(cfg.canRecover() && it.status==='stuck'){e.append(App.btn(trans('Retry test upload'),()=>cfg.retry(it),'grey small'),App.btn(trans('Discard local test'),()=>cfg.discard(it),'grey small'));}list.append(e);});}};

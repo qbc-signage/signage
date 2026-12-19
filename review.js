@@ -81,7 +81,7 @@
     var factory=A.getMe().role==="factory";
     var cm = decodeURIComponent(hash.slice("#review/".length));
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") }); A.view.appendChild(status);
-    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [], tests = null;   // fitems: factory lines (post / foundation quantities)
+    var job, asset = {}, prop = null, signs = [], items = [], photos = [], rules = [], catById = {}, fitems = [], tests = null, chromaTests = null;   // fitems: factory lines (post / foundation quantities)
     try {
       var jr = await db.from("install_jobs").select("*").eq("cm_no", cm).maybeSingle(); if (jr.error) throw jr.error; if (!jr.data) throw new Error("CM not found."); job = jr.data;
       var res = await Promise.all([
@@ -91,9 +91,10 @@
         db.from("photos").select("id,category,sign_no,drive_file_id,taken_at,imported_from_phone,lat,lng,owner_type").eq("owner_id", job.id).is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false),
-        root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",job.id).order("verified_at"):null]);
+        root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",job.id).order("verified_at"):null,
+        root.ChromaticityTest?db.from("install_chromaticity_tests").select(root.ChromaticityTest.columns).eq("job_id",job.id).order("verified_at"):null]);
       var failure=res.slice(0,6).find(function(r){return r?.error;});if(failure)throw failure.error;
-      tests=res[6]&&!res[6].error?res[6].data:null;
+      tests=res[6]&&!res[6].error?res[6].data:null;chromaTests=res[7]&&!res[7].error?res[7].data:null;
       if(factory){asset=res[0].data.asset||{};prop=res[0].data.proposal;signs=res[0].data.signs||[];}
       else {asset=res[0].data||{};prop=res[1].data;}
       items = res[2].data || []; photos = res[3].data || []; rules = res[4].data || []; res[5].forEach(function (s) { catById[s.id] = s; });
@@ -183,6 +184,12 @@
         tests.forEach(function(t){var p=photos.find(function(q){return q.id===t.photo_id;});
           var box=root.ReflectiveTest.format(t);box.prepend(h('small',{class:'note',text:T('Sign {1}',t.sign_no)}));
           if(p)box.append(cell(p,true));else box.append(h('small',{class:'note',text:T('Tester photo unavailable')}));reflect.append(box);});card.append(reflect);
+      }
+      if(g[1]==='size_test'&&root.ChromaticityTest&&Array.isArray(chromaTests)&&chromaTests.length){
+        any=true;var chroma=h('section',{class:'reflective-card','aria-label':T('Chromaticity test')},h('b',{text:T('Chromaticity test')}));
+        chromaTests.forEach(function(t){var p=photos.find(function(q){return q.id===t.photo_id;});
+          var box=root.ChromaticityTest.format(t);box.prepend(h('small',{class:'note',text:T('Sign {1}',t.sign_no)}));
+          if(p)box.append(cell(p,true));else box.append(h('small',{class:'note',text:T('Tester photo unavailable')}));chroma.append(box);});card.append(chroma);
       }
       if(g[1]==='size_test'&&root.ReflectiveTest&&tests===null)card.append(h('small',{class:'note',text:T('Reflective tests unavailable. Reload to check.') }));
       if (!any) card.appendChild(h("p", { class: "note", text: g[1] === "scrap" ? window.SignageLanguage.t("Nothing was removed.") : window.SignageLanguage.t("No photos.") }));

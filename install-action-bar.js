@@ -64,13 +64,19 @@
         root.ReflectiveTest ? db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at") : null,
         root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_install_reflective_enabled") : null,
         root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_reflectivity_preview_access") : null]);
+      var chroma=null, chromaEnabled=false;
+      if(root.ChromaticityTest&&res[8]?.data===true&&res[9]?.data==='install')try{
+        var gate=await db.rpc("signage_install_chromaticity_enabled");chromaEnabled=gate?.data===true&&!gate.error;
+        if(chromaEnabled){const r=await db.from("install_chromaticity_tests").select(root.ChromaticityTest.columns).eq("job_id",jobId).order("verified_at");if(!r.error&&Array.isArray(r.data))chroma=r.data;}
+      }catch{}
+      var grade=null;if(res[8]?.data===true&&res[9]?.data==="install"&&root.ReflectivityGrade){try{var gr=await db.rpc("signage_reflectivity_grade_context",{p_job:jobId});grade=gr.error?null:gr.data;}catch{}}
       var prop = res[1].data; if (!prop) throw new Error("Proposal not available.");
       var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no");
       if (ps.error) throw ps.error;
       var fitems = res[2].data ? (await db.from("factory_items").select("*").eq("factory_id", res[2].data.id)).data || [] : [];
       var counts = {}; (res[4].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       var catById = {}; res[6].forEach(function (s) { catById[s.id] = { id: s.id, code: s.code, name: s.name, photo_data: s.photo_data }; });
-      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, reflectiveColourTrial:res[9]?.data==="install"&&!res[9]?.error, at: Date.now() };
+      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, reflectiveColourTrial:res[9]?.data==="install"&&!res[9]?.error, reflectiveGrade:grade, chromaticity:chroma, chromaticityEnabled:chromaEnabled, chromaticityLoadedFor:A.getMe()?.email||null, at: Date.now() };
       await kvSet("jobdetail:" + jobId, d); return d;
     } catch (e) {
       var c = await kvGet("jobdetail:" + jobId);
@@ -91,7 +97,7 @@
     items.forEach(function (it) { var k = it.meta.category + "|" + (it.meta.signNo || 0); m[k] = (m[k] || 0) + 1; m.total++; });
     return m;
   }
-  async function pendingFor(jobId) {var who=A.getMe()?.email;return pendingCounts(queueFor(await PhotoQueue.all(),jobId).filter(function(it){return !it.meta.reflective||it.meta.reflective.actor===who;}));}
+  async function pendingFor(jobId) {var who=A.getMe()?.email;return pendingCounts(queueFor(await PhotoQueue.all(),jobId).filter(function(it){const m=it.meta.reflective||it.meta.chromaticity;return !m||m.actor===who;}));}
 
   // sign quantity comes from the proposal; post and foundation quantities come from the FACTORY (0 when the factory entered none)
   function expected(detail, slot) {
@@ -475,8 +481,10 @@
     if (!draft) detail.items.forEach(function (it) { form.items[it.sign_no] = { sign_qty: it.sign_qty, post_qty: it.post_qty, foundation_qty: it.foundation_qty, sign_size_mm: it.sign_size_mm, sign_thickness_mm: it.sign_thickness_mm, post_height_mm: it.post_height_mm, post_mounting_height_mm: it.post_mounting_height_mm, post_thickness_mm: it.post_thickness_mm, fnd_l_mm: it.fnd_l_mm, fnd_w_mm: it.fnd_w_mm, fnd_h_mm: it.fnd_h_mm, scrap_sign_size: it.scrap_sign_size, scrap_post_size: it.scrap_post_size, scrap_foundation_size: it.scrap_foundation_size, remarks: it.remarks }; });
     var counts = detail.counts, photoRows = detail.photos || [], photoUi = {}, saveTimer = null;
     var canEditPhotos = !locked || isOfficeUser;
-    var reflectiveCards=new Map(), reflectiveEditors=new Set(), reflectiveSubmitting=false, reflectiveQueued=!!draft?.submitRequested;
+    var reflectiveCards=new Map(), chromaCards=new Map(), reflectiveEditors=new Set(), reflectiveSubmitting=false, reflectiveQueued=!!draft?.submitRequested;
     function ownReflective(it){return it?.meta?.reflective?.actor===me.email && it.meta.ownerId===jobId;}
+    function ownChroma(it){return it?.meta?.chromaticity?.actor===me.email&&it.meta.ownerId===jobId;}
+    function canChroma(){return detail.chromaticityEnabled===true&&detail.chromaticityLoadedFor===me.email&&reflectiveCurrent();}
     function reflectiveCanRecover(){return !locked && me.role==='install' && !reflectiveSubmitting && location.hash===hash && status.isConnected && A.getMe()?.email===me.email;}
     function reflectiveCurrent(){return detail.reflectiveEnabled && reflectiveCanRecover() && !reflectiveQueued;}
     function reflectivePhoto(test){
@@ -493,12 +501,24 @@
     function addReflective(sign){
       if(!root.ReflectiveTest||!Array.isArray(detail.reflective)||detail.reflectiveLoadedFor!==me.email)return null;
       if(!detail.reflectiveEnabled&&!detail.reflective.some(t=>t.proposal_sign_id===sign.id)&&!ownReflectiveQueued.some(it=>it.meta.reflective.proposalSignId===sign.id))return null;
-      var entry=root.ReflectiveTest.mount({editable:!locked&&detail.reflectiveEnabled&&me.role==='install',colourTrial:!detail.offline&&detail.reflectiveColourTrial===true&&detail.reflectiveEnabled===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email,phoneImport:phoneImport,canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
+      var scopedGrade=detail.reflectiveColourTrial===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email&&root.ReflectivityGrade;
+      var grade=scopedGrade?{jobId:jobId,get:function(){const g=detail.reflectiveGrade;if(!g)return null;return {single:Number(sign.qty)===1,active:g.active,session:g.sessions?.find(x=>x.signId===sign.id),grades:g.grades||[]};},start:async function(rev,roster,request,replaces){
+        if(!reflectiveCurrent()||navigator.onLine===false||Number(sign.qty)!==1||(await getDraft(jobId))?.submitRequested)throw Error('Grading not available');
+        if(replaces&&(await PhotoQueue.all()).some(x=>ownReflective(x)&&x.meta.reflective.gradingSession===replaces))throw Error('Wait for this measurement to sync before changing the roster');
+        const answer=await db.rpc('signage_reflectivity_grade_start',{p_job:jobId,p_sign:sign.id,p_team:job.team,p_returned_at:job.returned_at||null,p_revision:rev,p_roster:roster,p_request:request,p_replace:replaces});
+        if(answer.error||!answer.data)throw answer.error||Error('Not confirmed');
+        if(!reflectiveCurrent())return;
+        detail.reflectiveGrade.sessions=[...(detail.reflectiveGrade.sessions||[]).filter(x=>x.signId!==sign.id),answer.data];
+        await kvSet('jobdetail:'+jobId,detail);refresh();
+      }}:null;
+      var entry=root.ReflectiveTest.mount({grade:grade,editable:!locked&&detail.reflectiveEnabled&&me.role==='install',colourTrial:!detail.offline&&detail.reflectiveColourTrial===true&&detail.reflectiveEnabled===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email,phoneImport:phoneImport,canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
         queuedPhoto:function(it){var thumb=localThumbs.get(it.id);return thumb?A.btn(T('View tester photo'),function(){if(root.Viewer)Viewer.open({url:thumb.u,canRemove:false});},'grey small'):null;},
         setOpen:function(open){if(open)reflectiveEditors.add(sign.id);else reflectiveEditors.delete(sign.id);refresh();},
-        save:async function(original,takenAt,test,imported){
+        save:async function(original,takenAt,test,imported,gradingSession){
           if(!reflectiveCurrent())throw Error('Job not editable');
           var current=await getDraft(jobId);if(current?.submitRequested)throw Error('Review already queued');
+          if(gradingSession&&(grade?.get()?.session?.id!==gradingSession||Number(sign.qty)!==1))throw Error('Sign grade changed');
+          if(gradingSession&&(await PhotoQueue.all()).some(x=>ownReflective(x)&&x.meta.reflective.gradingSession===gradingSession&&x.meta.reflective.test.colour===test.colour))throw Error('This colour is already queued');
           // Use the photo evidence pipeline, but OCR reads the original before stamping and compression.
           if(imported===true){if(!phoneImport||!await phoneImport.canChoose())throw Error('Choose from phone unavailable');}
           else {try{await getPosition();}catch{}}
@@ -506,11 +526,27 @@
           var blob=await Photos.compress(original,{category:root.ReflectiveTest.category,lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,imported:imported===true});
           if(!reflectiveCurrent()||(await getDraft(jobId))?.submitRequested)throw Error('Job not editable');
           return PhotoQueue.add({ownerType:'install_reflective_v1',ownerId:jobId,folder:job.cm_no,objectid:job.objectid,cmNo:job.cm_no,category:root.ReflectiveTest.category,signNo:sign.slot_no,
-            lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,importedFromPhone:imported===true,reflective:{actor:me.email,team:job.team,returnedAt:job.returned_at||null,proposalSignId:sign.id,test:test}},blob);
+            lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,importedFromPhone:imported===true,reflective:{actor:me.email,team:job.team,returnedAt:job.returned_at||null,proposalSignId:sign.id,test:test,...(gradingSession?{gradingSession}: {})}},blob);
         }, retry:async function(it){if(reflectiveCanRecover()&&ownReflective(it))await PhotoQueue.retry(it.id);},
         discard:async function(it){if(!reflectiveCanRecover()||!ownReflective(it)||!confirm(T('Discard this local test and photo?')))return;
            try{await PhotoQueue.discardReflective(it.id,me.email);refresh();}catch{msg.textContent=T('Photo sync is running. Wait and try again.');}}
       });reflectiveCards.set(sign.id,entry);return entry.node;
+    }
+    function addChroma(sign){
+      if(!root.ChromaticityTest||!Array.isArray(detail.chromaticity)||detail.chromaticityLoadedFor!==me.email)return null;
+      var c=root.ChromaticityTest.mount({editable:detail.chromaticityEnabled&&!locked&&me.role==='install',phoneImport:phoneImport,canEdit:canChroma,canRecover:reflectiveCanRecover,
+        syncedPhoto:reflectivePhoto,queuedPhoto:function(it){var thumb=localThumbs.get(it.id);return thumb?A.btn(T('View tester photo'),function(){if(root.Viewer)Viewer.open({url:thumb.u,canRemove:false});},'grey small'):null;},
+        setOpen:function(open){var id='chromaticity|'+sign.id;if(open)reflectiveEditors.add(id);else reflectiveEditors.delete(id);refresh();},
+        save:async function(original,takenAt,test,imported){
+          if(!canChroma()||(await getDraft(jobId))?.submitRequested)throw Error('Job not editable');
+          if(imported===true){if(!phoneImport||!await phoneImport.canChoose())throw Error('Choose from phone unavailable');}else{try{await getPosition();}catch{}}
+          var fix=imported===true?null:lastFix;
+          var blob=await Photos.compress(original,{category:root.ChromaticityTest.category,lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,imported:imported===true});
+          if(!canChroma()||(await getDraft(jobId))?.submitRequested)throw Error('Job not editable');
+          return PhotoQueue.add({ownerType:'install_chromaticity_v1',ownerId:jobId,folder:job.cm_no,objectid:job.objectid,cmNo:job.cm_no,category:root.ChromaticityTest.category,signNo:sign.slot_no,lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,importedFromPhone:imported===true,
+            chromaticity:{actor:me.email,team:job.team,returnedAt:job.returned_at||null,proposalSignId:sign.id,test:test}},blob);
+        },retry:async it=>{if(reflectiveCanRecover()&&ownChroma(it))await PhotoQueue.retry(it.id);},discard:async it=>{if(!reflectiveCanRecover()||!ownChroma(it)||!confirm(T('Discard this local test and photo?')))return;try{await PhotoQueue.discardReflective(it.id,me.email);refresh();}catch{msg.textContent=T('Photo sync is running. Wait and try again.');}}
+      });chromaCards.set(sign.id,c);return c.node;
     }
     function photoRemoved(p) {
       photoRows = photoRows.filter(function (x) { return x.id !== p.id; }); detail.photos = photoRows;
@@ -666,10 +702,11 @@
     function have(k) { return (counts[k] || 0) + (pend[k] || 0); }
     async function refresh() {
       var stamp=++viewTick, view=await Promise.all([PhotoQueue.all(),getDraft(jobId)]);if(stamp!==viewTick || !status.isConnected || location.hash!==hash)return;
-      var queuedRows=queueFor(view[0],jobId,photoRows).filter(function(it){return !it.meta.reflective||ownReflective(it);});updateQueued(queuedRows);
+      var queuedRows=queueFor(view[0],jobId,photoRows).filter(function(it){return it.meta.reflective?ownReflective(it):it.meta.chromaticity?ownChroma(it):true;});updateQueued(queuedRows);
       reflectiveQueued=!!view[1]?.submitRequested;
       phoneImport?.paint();
       reflectiveCards.forEach(function(entry,id){entry.draw((detail.reflective||[]).filter(function(t){return t.proposal_sign_id===id;}),queuedRows.filter(function(it){return it.meta.reflective?.proposalSignId===id;}),reflectiveCurrent());});
+      chromaCards.forEach(function(entry,id){entry.draw((detail.chromaticity||[]).filter(function(t){return t.proposal_sign_id===id;}),queuedRows.filter(function(it){return it.meta.chromaticity?.proposalSignId===id;}),canChroma());});
       pend=pendingCounts(queuedRows); var current=view[1];
       Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); ui.drawQueued(); });
       queueNote.textContent = pend.total ? window.SignageLanguage.t("{1} photo(s) waiting to upload. They upload by themselves when there is signal.",(pend.total)) : "";
@@ -679,7 +716,7 @@
         actionStatus.textContent=localSaveFailed?window.SignageLanguage.t("Draft not saved on this phone"):localWritePending?window.SignageLanguage.t("Saving draft on this phone…"):current?.lastError?window.SignageLanguage.t("Needs attention"):current?.dirty?(offline?window.SignageLanguage.t("Saved on this phone"):window.SignageLanguage.t("Draft waiting to sync")):current?window.SignageLanguage.t("Draft saved to server"):offline?window.SignageLanguage.t("Showing the copy on this phone"):window.SignageLanguage.t("No unsaved edits");
         actionDetail.textContent=localSaveFailed?window.SignageLanguage.t("Try Save draft again before leaving this job."):displayDraftError(current?.lastError)|| (queued?(pend.total?window.SignageLanguage.t("Review request queued. Waiting for photos to upload."):window.SignageLanguage.t("Review request queued. Not submitted yet.")):miss.length?miss[0]:pend.total?window.SignageLanguage.t("Photos are waiting to upload."):window.SignageLanguage.t("All required items are recorded."));
         actionNext.textContent=miss.length?window.SignageLanguage.t("Review {1} missing item{2}",(miss.length),(miss.length===1?"":"s")):queued?window.SignageLanguage.t("Review request queued"):offline||pend.total?window.SignageLanguage.t("Queue for review"):window.SignageLanguage.t("Submit for review");
-        if(reflectiveEditors.size)actionDetail.textContent=T('Save or cancel the open reflective test before submitting.');
+        if(reflectiveEditors.size)actionDetail.textContent=T('Save or cancel the open meter test before submitting.');
         actionNext.disabled=!!queued&&!miss.length || localSaveFailed || localWritePending || reflectiveEditors.size>0 || reflectiveSubmitting;
         actionNext.onclick=miss.length?function(){ var target=fieldTargets[targets[0]];if(!target || !target.isConnected)target=checklist;target.scrollIntoView({block:"center"});target.focus({preventScroll:true});}:function(){submitButton.click();};
       }
@@ -713,6 +750,7 @@
       card.appendChild(textInput(s.slot_no, "sign_thickness_mm", T("Sign thickness (mm)")));
       detail.rules.filter(function (r) { return r.per === "sign" && r.part === "sign"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       var reflectiveCard=addReflective(s);if(reflectiveCard)card.appendChild(reflectiveCard);
+      var chromaCard=addChroma(s);if(chromaCard)card.appendChild(chromaCard);
       if (ex.post > 0) {
         card.appendChild(h("b", { text: window.SignageLanguage.t("Post") })); card.appendChild(numInput(s.slot_no, "post_qty", window.SignageLanguage.t("Installed post qty"), "of " + ex.post));
         card.appendChild(numInput(s.slot_no, "post_height_mm", window.SignageLanguage.t("Post height (mm)"))); card.appendChild(numInput(s.slot_no, "post_mounting_height_mm", window.SignageLanguage.t("Mounting height (mm)"))); card.appendChild(textInput(s.slot_no, "post_thickness_mm", window.SignageLanguage.t("Post thickness (mm)")));
@@ -831,9 +869,11 @@
       if (typeof navigator !== "undefined" && navigator.onLine === false) { refresh(); return; }
       var fetched=++photoFetch;
       Promise.all([db.from("photos").select("id,category,sign_no,owner_type,drive_file_id,taken_at,imported_from_phone,client_id").eq("owner_id", jobId).is("removed_at", null),
-        root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at"):null]).then(function (rows) {
-        if(fetched!==photoFetch || !status.isConnected || location.hash!==hash)return;
-        var [r,tests]=rows;if(tests&&!tests.error){detail.reflective=tests.data;detail.reflectiveLoadedFor=me.email;}
+        root.ReflectiveTest?db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at"):null,
+        root.ChromaticityTest&&detail.chromaticityEnabled?db.from("install_chromaticity_tests").select(root.ChromaticityTest.columns).eq("job_id",jobId).order("verified_at"):null,
+        root.ReflectivityGrade&&detail.reflectiveColourTrial&&me.role==="install"?db.rpc("signage_reflectivity_grade_context",{p_job:jobId}):null]).then(function (rows) {
+        if(fetched!==photoFetch || !status.isConnected || location.hash!==hash||A.getMe()?.email!==me.email)return;
+        var [r,tests,chromaTests,gradeUpdate]=rows;if(gradeUpdate&&!gradeUpdate.error)detail.reflectiveGrade=gradeUpdate.data;if(chromaTests&&!chromaTests.error&&Array.isArray(chromaTests.data)){detail.chromaticity=chromaTests.data;detail.chromaticityLoadedFor=me.email;}if(tests&&!tests.error){detail.reflective=tests.data;detail.reflectiveLoadedFor=me.email;}
         if (r && r.data) { counts = {}; r.data.forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; }); detail.counts = counts; photoRows = detail.photos = r.data; kvSet("jobdetail:" + jobId, detail); }
         refresh(); syncJob(jobId);
       }, function () { refresh(); });

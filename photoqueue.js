@@ -43,7 +43,7 @@
         if (running || returning) throw new Error('Photo sync busy');
         returning=true;
         try {var it=(await Store.obAll()).find(function(row){return row.id===id;});
-          if (it?.status==='stuck' && it.meta.reflective?.actor===actor && root.App.getMe()?.email===actor) {await Store.obDel(id);emit();}}
+          if (it?.status==='stuck' && (it.meta.reflective||it.meta.chromaticity)?.actor===actor && root.App.getMe()?.email===actor) {await Store.obDel(id);emit();}}
         finally {returning=false;schedule(0);}
       }
       return root.navigator?.locks ? root.navigator.locks.request('signage-photo-outbox',{ifAvailable:true},function(lock){if(!lock)throw new Error('Photo sync busy');return discardStuck();}):discardStuck();
@@ -77,19 +77,19 @@
       try {
         var items = (await Store.obAll()).sort(function (a, b) { return a.created - b.created; });
         for (var i = 0; i < items.length; i++) {
-          var it = items[i], m = it.meta;
+          var it = items[i], m = it.meta, meter=m.reflective||m.chromaticity;
           if (it.status === "stuck") continue;
-          if (m.reflective && (root.navigator?.onLine===false || root.App.getMe()?.email!==m.reflective.actor || root.App.getMe()?.role!=="install")) continue;
+          if (meter && (root.navigator?.onLine===false || root.App.getMe()?.email!==meter.actor || root.App.getMe()?.role!=="install")) continue;
           try {
             if (m.ownerType === "survey" && !it.drive_file_id) {
               var current = await db.from("surveys").select("id").eq("id",m.ownerId).eq("objectid",m.objectid).maybeSingle();
               if (current.error) throw current.error;
               if (!current.data) throw new Error("This survey no longer exists or is not accessible. Review the photo with Office.");
             }
-            if (!it.drive_file_id && m.reflective) {
-              var t0=m.reflective, gate=await db.rpc('signage_install_reflective_enabled');
+            if (!it.drive_file_id && meter) {
+              var t0=meter, gate=await db.rpc(m.chromaticity?'signage_install_chromaticity_enabled':'signage_install_reflective_enabled');
               if(gate.error)throw gate.error;
-              if(gate.data!==true)throw {code:'42501',message:'Reflective pilot is not enabled for this account.'};
+              if(gate.data!==true)throw {code:'42501',message:'The meter test is not enabled for this account.'};
               if(m.importedFromPhone===true){
                 const access=await db.rpc('signage_reflectivity_preview_access');
                 if(access.error)throw access.error;
@@ -104,7 +104,7 @@
                   || root.App.getMe()?.email!==t0.actor)throw {code:'42501',message:'This installation assignment changed. Test kept on this phone.'};
             }
             if (!it.drive_file_id) {
-              var up = await Photos.upload(db, { type: m.reflective ? 'install' : m.ownerType, id: m.ownerId, folder: m.folder }, it.blob, m.category + "_" + it.id + ".jpg");
+              var up = await Photos.upload(db, { type: meter ? 'install' : m.ownerType, id: m.ownerId, folder: m.folder }, it.blob, m.category + "_" + it.id + ".jpg");
               it.drive_file_id = up.file_id; await Store.obPut(it);
             }
             var row = {
@@ -115,10 +115,10 @@
             };
             if(m.importedFromPhone===true){row.imported_from_phone=true;row.taken_at=null;row.lat=null;row.lng=null;}
             if (m.surveySignRowId) row.survey_sign_row_id = m.surveySignRowId;
-            if (m.reflective) {
-              const t=m.reflective;
+            if (meter) {
+              const t=meter;
               if(root.App.getMe()?.email!==t.actor)continue;
-              var saved=await db.rpc('signage_install_save_reflective_test',{p_job:m.ownerId,p_sign:t.proposalSignId,p_team:t.team,p_returned_at:t.returnedAt||null,
+              var saved=await db.rpc(m.chromaticity?'signage_install_save_chromaticity_test':t.gradingSession?'signage_reflectivity_grade_save':'signage_install_save_reflective_test',{...(!m.chromaticity&&t.gradingSession?{p_session:t.gradingSession}:{}),p_job:m.ownerId,p_sign:t.proposalSignId,p_team:t.team,p_returned_at:t.returnedAt||null,
                 p_client:it.id,p_drive:it.drive_file_id,p_taken_at:row.taken_at,p_lat:row.lat,p_lng:row.lng,p_test:m.importedFromPhone===true?{...t.test,imported_from_phone:true}:t.test});
               if(saved.error||!saved.data)throw saved.error||Error('The test receipt could not be confirmed.');
             } else {
@@ -132,7 +132,7 @@
               it.lastError = msg; await Store.obPut(it); emit(); retryLater = true; break;
             }
             it.tries = (it.tries || 0) + 1; it.lastError = msg;
-            if (PERMANENT.test(msg) || (m.reflective && ["42501","22023","23514","22008"].includes(e?.code)) || it.tries >= MAX_TRIES) it.status = "stuck";
+            if (PERMANENT.test(msg) || (meter && ["42501","22023","23514","22008"].includes(e?.code)) || it.tries >= MAX_TRIES) it.status = "stuck";
             await Store.obPut(it); emit();
             if (isNetwork(e)) { retryLater = true; break; }
             if (it.status !== "stuck") retryLater = true;
