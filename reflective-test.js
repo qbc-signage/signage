@@ -6,7 +6,19 @@ const trans=(...args)=>root.SignageLanguage.t(...args);
 const dec=v=>String(v).trim().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0) & 15)).replace(/[٫,]/g,'.').replace(/−/g,'-');
 const check=v=>/^[0-9]{1,5}[.][0-9]$/.test(v);
 const columns='photo_id,proposal_sign_id,sign_no,colour,r02,r05,r1,temperature_c,humidity_pct,setup_angle,machine_time,verified_at';
-const angles=['0.2°','0.5°','1°'];
+const angles=['0.2°','0.5°','1.0°'];
+const REVIEW_METER_DISPLAY='-4', REVIEW_CARD_ENTRANCE='4';
+const CARD_MIN=Object.freeze({White:Object.freeze([430,250,80]),Yellow:Object.freeze([350,200,65]),Red:Object.freeze([110,60,20]),Green:Object.freeze([45,25,10]),Blue:Object.freeze([20,10,4])});
+const colorWord=s=>{ const m=/^(white|yellow|red|green|blue)$/i.exec(s.trim());return m?m[1][0].toUpperCase()+m[1].slice(1).toLowerCase():''; };
+// The sign on the angle is evidence. Never take its absolute value.
+const entranceWord=s=>{const m=/^([+−-]?)(\d{1,2}(?:\.\d)?)\s*°?$/.exec(s.trim());return m?m[1].replace('−','-')+m[2]:'';};
+const compatibleAngle=angle=>/^-4(?:\.0)?$/.test(dec(angle));
+const meetsCard=(colour,vals,entrance,confirmed)=>{
+ const mins=Object.hasOwn(CARD_MIN,colour)?CARD_MIN[colour]:null;
+ const diffs=mins?mins.map((v,i)=>check(dec(vals?.[i]))?Math.round((+dec(vals[i])-v)*10)/10:null):null;
+ const ready=confirmed===true&&compatibleAngle(entrance)&&diffs?.every(d=>d!==null)&&vals.length===3;
+ return {mins,diffs,cardCheck:!ready?null:diffs.every(d=>d>=0)};
+};
 function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 const convex=p=>p.every(([x,y],i)=>{const [b,c]=p[(i+1)%4],[d,e]=p[(i+2)%4];return (b-x)*(e-c)-(c-y)*(d-b)>100;});
@@ -27,6 +39,12 @@ function prep(src,[x,y,w,h]){const p=canvas(w+30,h+30),ctx=p.getContext('2d'),se
  for(let i=0;i<a.length;i+=4){const v=clamp((a[i]-low)*255/Math.max(1,high-low),0,255);a[i]=a[i+1]=a[i+2]=inv?255-v:v;a[i+3]=255;}
  ctx.fillStyle='white';ctx.fillRect(0,0,p.width,p.height);ctx.putImageData(seg,15,15);return p;
 }
+function prepBadge(src,[x,y,w,h],angle=false){
+ const a=src.getContext('2d').getImageData(x,y,w,h),c=canvas(w,h),out=canvas(w*3+30,h*3+30);const cx=c.getContext('2d'),ox=out.getContext('2d');
+ for(let j=0;j<a.data.length;j+=4){const [r,g,b]=a.data.subarray(j,j+3),hi=Math.max(r,g,b),lo=Math.min(r,g,b),mean=(r+g+b)/3;
+  const ink=angle?mean<=120:lo>155&&hi-lo<110&&mean>192;a.data[j]=a.data[j+1]=a.data[j+2]=ink?0:255;a.data[j+3]=255;}
+ cx.putImageData(a,0,0);ox.fillStyle='white';ox.fillRect(0,0,out.width,out.height);ox.drawImage(c,15,15,w*3,h*3);return out;
+}
 let library;
 async function ready(){if(!root.caches)return false;try{const cache=await caches.open(CACHE); return (await Promise.all(files.map(f=>cache.match(url(f))))).every(Boolean);}catch{return false;}}
 async function prepare(){if(!root.caches||!navigator.serviceWorker?.controller)throw Error('Offline storage not ready.');const cache=await caches.open(CACHE);
@@ -34,17 +52,25 @@ async function prepare(){if(!root.caches||!navigator.serviceWorker?.controller)t
  if(!await ready())throw Error('Missing OCR files.');}
 function getLibrary(){if(root.Tesseract)return Promise.resolve(root.Tesseract);if(library)return library;
  library=new Promise((resolve,reject)=>{const tag=document.createElement('script');tag.src=url('tesseract.min.js');tag.onload=()=>root.Tesseract?resolve(root.Tesseract):reject(Error('OCR unavailable'));tag.onerror=()=>reject(Error('OCR unavailable'));document.head.append(tag);}).catch(e=>{library=null;throw e;});return library;}
-async function recognize(image,corners){let worker,timer,expired=false;const panel=rectify(image,corners);
+async function recognize(image,corners,labels=false){let worker,timer,expired=false;const panel=rectify(image,corners);
  const op=async()=>{const T=await getLibrary();if(expired)throw Error('Expired');
  worker=await T.createWorker('eng',1,{workerPath:url('worker.min.js'),corePath:url('tesseract-core-lstm.wasm.js'),langPath:url(''),cacheMethod:'none',workerBlobURL:false,errorHandler:()=>{}});
  if(expired){await worker.terminate();throw Error('Expired');}
  await worker.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:'0123456789.'});
  const col=(await worker.recognize(prep(panel,[218,340,305,435]))).data.text.trim().split(/\s+/);
- if(col.length!==3)return ['','',''];
- await worker.setParameters({tessedit_pageseg_mode:'7'});
- const found=[];for(const [i,y] of [[0,351],[1,479],[2,616]]){
-   const row=(await worker.recognize(prep(panel,[218,y,302,130]))).data.text.trim();found.push(check(row)&&row===col[i]?row:'');}return found;};
- try{const found=await Promise.race([op(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('OCR timed out')),30000);})]);return {panel,found};}
+ const found=[];
+ if(col.length===3){await worker.setParameters({tessedit_pageseg_mode:'7'});for(const [i,y] of [[0,351],[1,479],[2,616]]){
+   const row=(await worker.recognize(prep(panel,[218,y,302,130]))).data.text.trim();found.push(check(row)&&row===col[i]?row:'');}}
+ else found.push('','','');
+ if(!labels)return {found};
+ await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'});
+ const recognized=[];for(const box of [[374,105,144,66],[374,215,144,63]])recognized.push(colorWord((await worker.recognize(prepBadge(panel,box))).data.text));
+ const colour=recognized[0]&&recognized[0]===recognized[1]?recognized[0]:'';
+ await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789-+.'});
+ const reads=[];for(const box of [[231,219,70,65],[228,218,70,68]])reads.push(entranceWord((await worker.recognize(prepBadge(panel,box,true))).data.text));
+ const meterAngle=/^[+-]/.test(reads[0])&&reads[0]===reads[1]?reads[0]:'';
+ return {found,colour,meterAngle};};
+ try{const out=await Promise.race([op(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('OCR timed out')),30000);})]);return {panel,...out};}
  finally{expired=true;clearTimeout(timer);if(worker)worker.terminate().catch(()=>{});}}
 function label(text,control){return App.h('label',{class:'fld'},App.h('span',{text:trans(text)}),control);}
 function DecField(key){const a=App.h('input',{inputmode:'decimal',type:'text',placeholder:'0.0',maxlength:'7',autocomplete:'off',dir:'ltr'});a.dataset.reading=key;return a;}
@@ -52,7 +78,7 @@ function format(r){const h=App.h;const line=h('div',{class:'reflective-values'})
  angles.forEach((a,i)=>line.append(h('span',null,h('small',{text:a}),h('strong',{text:Number(r[['r02','r05','r1'][i]]).toFixed(1)}))));
  const details=[r.temperature_c!=null?[r.temperature_c+' °C','ltr']:null,r.humidity_pct!=null?[r.humidity_pct+' %RH','ltr']:null,r.setup_angle!=null?[trans('Tester angle: {1}',String(r.setup_angle)+'°'),'auto']:null,r.machine_time?[trans('Tester clock: {1}',String(r.machine_time).replace('T',' ')),'auto']:null].filter(Boolean);
  return h('div',{class:'reflective-result'},h('b',{text:trans(r.colour),dir:'auto'}),line,details.length?h('div',{class:'reflective-meta note'},...details.map(([text,dir])=>h('small',{text,dir}))):null);}
-function mount(cfg){const h=App.h, card=h('section',{class:'reflective-card','aria-label':trans('Reflective test')}), list=h('div',{class:'reflective-list'}), section=h('div',{class:'reflective-edit',hidden:''}), sticky=h('p',{class:'note',role:'status'});
+function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card=h('section',{class:'reflective-card','aria-label':trans('Reflective test')}), list=h('div',{class:'reflective-list'}), section=h('div',{class:'reflective-edit',hidden:''}), sticky=h('p',{class:'note',role:'status'});
  const open=App.btn(trans('Add reflective test'),()=>{if(!cfg.canEdit())return;cfg.setOpen(true);section.hidden=false;open.hidden=true;file.focus();},'grey small');
  const file=h('input',{type:'file',accept:'image/*',capture:'environment','aria-label':trans('Tester photo')});
  const photoLabel=h('span',{text:trans('Take tester photo')}),pick=h('label',{class:'reflective-pick'},photoLabel,file);
@@ -71,7 +97,8 @@ function mount(cfg){const h=App.h, card=h('section',{class:'reflective-card','ar
   catch{message.textContent=trans('Offline scanning not ready. Enter readings by hand or try again when connected.');}
   finally{offline.disabled=false;}
  },'grey small');ready().then(v=>{if(v)offline.hidden=true;});
- const colour=h('select');['','White','Red','Blue','Other'].forEach(c=>colour.append(h('option',{value:c,text:trans(c||'Select colour')})));
+ const colour=h('select');(colourTrial?['','White','Yellow','Red','Green','Blue','Other']:['','White','Red','Blue','Other']).forEach(c=>colour.append(h('option',{value:c,text:trans(c||'Select colour')})));
+ const colourProof=h('small',{class:'note'}), comparison=h('div',{class:'reflective-thresholds','aria-live':'polite'});
  const other=h('input',{type:'text',maxlength:'40'}), otherBox=label('Colour name',other);otherBox.hidden=true;
  const r=['r02','r05','r1'].map(DecField), hints=r.map(()=>h('small',{class:'note'}));
  const confirmBox=h('input',{type:'checkbox'});
@@ -79,9 +106,15 @@ function mount(cfg){const h=App.h, card=h('section',{class:'reflective-card','ar
  const meta=h('details',null,h('summary',{text:trans('More tester values (optional)')}),label('Temperature (°C)',temp),label('Humidity (%RH)',humid),label('Tester angle (°)',angle),label('Tester clock (as shown)',time),h('small',{class:'note',text:trans('The tester clock is separate from the photo time.')}));
  const save=App.btn(trans('Confirm and save test'),commit);
  const cancel=App.btn(trans('Cancel test'),()=>{if(working)return;if(original&&!root.confirm(trans('Discard this unsaved test?')))return;reset();},'grey small');
- function refresh(){otherBox.hidden=colour.value!=='Other';save.disabled=working||!providedPhoto||!confirmBox.checked||r.some(i=>!check(dec(i.value)))||!colour.value||(colour.value==='Other'&&!other.value.trim());}
+ function refresh(){otherBox.hidden=colour.value!=='Other';save.disabled=working||!providedPhoto||!confirmBox.checked||r.some(i=>!check(dec(i.value)))||!colour.value||(colour.value==='Other'&&!other.value.trim());
+  const c=meetsCard(colour.value,r.map(i=>i.value),dec(angle.value),confirmBox.checked); // Card comparison only, not a grade.
+  comparison.hidden=!colourTrial||!providedPhoto;if(!colourTrial)return;comparison.replaceChildren(h('b',{text:trans('Needs review')}),h('p',{class:'note',text:trans('Installation reflectivity photo only. Take one reading photo per sign colour. Each colour must meet all three card minimums. No sign grade until the sign colours and limits are verified.')}));
+  if(angle.value)comparison.append(h('small',{class:'note',text:compatibleAngle(angle.value)?trans('This tester shows −4°. Compare with the card’s 4° entrance limits.'):trans('Tester shows {1}°. No verified mapping to this card.',dec(angle.value))}));
+  if(c.cardCheck!==null)comparison.append(h('p',{class:'note',text:trans(c.cardCheck?'This spot: all three readings meet the card minimums.':'This spot: at least one reading is below the card minimum.')}));
+  if(c.mins){const g=h('div',{class:'reflective-values'});angles.forEach((a,i)=>g.append(h('span',null,h('small',{text:a}),h('strong',{text:check(dec(r[i].value))?dec(r[i].value):'—'}),h('small',{text:trans('Card minimum: {1}',c.mins[i])}))));comparison.append(g);}
+ }
  [colour,other,...r,temp,humid,angle,time].forEach(el=>el.addEventListener('input',()=>{confirmBox.checked=false;const i=r.indexOf(el);if(i>=0)hints[i].textContent=trans('Entered by hand');refresh();}));confirmBox.onchange=refresh;
- function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
+ function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
  function draw(){const cx=crop.getContext('2d');cx.drawImage(image,0,0);cx.lineWidth=Math.max(4,image.width/135);cx.strokeStyle='#60ffe3';cx.beginPath();corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.stroke();corners.forEach(([x,y])=>{cx.beginPath();cx.arc(x,y,Math.max(10,image.width/70),0,Math.PI*2);cx.fillStyle='#60ffe3';cx.fill();});}
  function pos(e){const b=crop.getBoundingClientRect();return [clamp((e.clientX-b.x)*crop.width/b.width,0,crop.width-1),clamp((e.clientY-b.y)*crop.height/b.height,0,crop.height-1)];}
  crop.onpointerdown=e=>{if(working)return;const [x,y]=pos(e);drag=corners.map(([a,b],i)=>[Math.hypot(a-x,b-y),i]).sort((a,b)=>a[0]-b[0])[0][1];crop.setPointerCapture(e.pointerId);};
@@ -95,15 +128,18 @@ function mount(cfg){const h=App.h, card=h('section',{class:'reflective-card','ar
    if(w<20||hh<20)throw Error('Unreadable photo');
    image=canvas(w,hh);image.getContext('2d').drawImage(im,0,0,w,hh);original=f;at=Date.now();providedPhoto=true;photoLabel.textContent=trans('Replace tester photo');photoReady.hidden=false;
    crop.width=w;crop.height=hh;const wide=w>hh,cx=wide?.27:.08,cy=wide?.12:.06;corners=[[w*cx,hh*cy],[w*(1-cx),hh*cy],[w*(1-cx),hh*(1-cy)],[w*cx,hh*(1-cy)]];
-   r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';confirmBox.checked=false;zoom.hidden=true;sample.removeAttribute('src');adjust.hidden=true;scan.hidden=crop.hidden=false;draw();
+   r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;zoom.hidden=true;sample.removeAttribute('src');adjust.hidden=true;scan.hidden=crop.hidden=false;draw();
    message.textContent=trans('Drag the four dots to the screen corners, then scan, or enter the readings by hand.');
   }catch{message.textContent=trans('Could not open the photo. Try another photo.');}
   finally{URL.revokeObjectURL(u);working=false;refresh();}};
  async function doScan(){if(!image||working||!cfg.canEdit()||!convex(corners))return;
   if(r.some(i=>i.value)&&!root.confirm(trans('Replace current readings with scan suggestions?')))return;
   working=true;confirmBox.checked=false;scan.disabled=cancel.disabled=file.disabled=true;r.forEach(el=>el.disabled=true);refresh();message.textContent=trans('Reading the tester on this phone…');
-  try{const out=await recognize(image,corners);if(!cfg.canEdit())return;
+  try{const out=await recognize(image,corners,colourTrial);if(!cfg.canEdit())return;
    out.found.forEach((v,i)=>{r[i].value=v;hints[i].textContent=trans(v?'Suggested. Check against the photo.':'Enter from the tester photo.');});
+   if(out.colour&&!colour.value)colour.value=out.colour;
+   if(colourTrial)colourProof.textContent=trans(out.colour?'Tester labels agree. Confirm the measured colour.':'Could not confirm the colour from the tester. Choose it manually.');
+   if(out.meterAngle&&!angle.value)angle.value=out.meterAngle;
    sample.src=out.panel.toDataURL();zoom.hidden=adjust.hidden=false;crop.hidden=scan.hidden=true;
    message.textContent=trans('Check each reading and choose the colour. Type any missing readings.');
   }catch{message.textContent=trans('Scan unavailable. Enter readings by hand or try another photo.');}
@@ -117,8 +153,8 @@ function mount(cfg){const h=App.h, card=h('section',{class:'reflective-card','ar
   try{await cfg.save(original,at,payload);reset();sticky.textContent=trans('Test and photo saved on this phone. They sync together when online.');}
   catch{message.textContent=trans('Test was not saved. The readings are still on this screen. Try again.');}
   finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=false);refresh();}}
- const layout=h('div',{class:'reflective-compare'},zoom,h('div',null,label('Colour',colour),otherBox,...r.map((el,i)=>h('div',null,label(angles[i],el),hints[i]))));
- section.append(note,h('div',{class:'reflective-capture'},pick,photoReady),crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans('I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
+ const layout=h('div',{class:'reflective-compare'},zoom,h('div',null,label('Colour',colour),colourProof,otherBox,...r.map((el,i)=>h('div',null,label(angles[i],el),hints[i]))));
+ section.append(note,h('div',{class:'reflective-capture'},pick,photoReady),crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
  card.append(h('b',{text:trans('Reflective test')}),h('small',{class:'note',text:trans('Optional. One test per tester photo.') }), list,sticky);if(cfg.editable)card.append(open,section);refresh();
  return {node:card,draw:(synced,queued,canEdit)=>{open.disabled=!canEdit;list.replaceChildren();synced.forEach(p=>{const e=format(p);e.append(cfg.syncedPhoto(p));list.append(e);});queued.forEach(it=>{const e=format(it.meta.reflective.test);if(cfg.queuedPhoto){const b=cfg.queuedPhoto(it);if(b)e.append(b);}
   e.append(h('div',{class:it.status==='stuck'?'bad note':'note',text:trans(it.status==='stuck'?'Needs attention. Still on this phone.':'Waiting to upload')}));

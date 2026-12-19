@@ -31,6 +31,7 @@
     { key: "photo_stamp", label: "Photo stamp (time, place, logo)", hash: "#photostamp", roles: ["head_manager"], grey: true, group: "Settings" },
     { key: "work_hours", label: "Working hours", hash: "#hoursettings", roles: ["office", "head_manager"], grey: true, group: "Settings" },
     { key: "survey_photo_import", label: "Phone photo access", hash: "#survey-photo-import", roles: ["head_manager"], fixed: true, grey: true, group: "Settings" },
+    { key: "reflectivity_limits", label: "Reflectivity limits", hash: "#reflectivity-limits", roles: ["head_manager"], fixed: true, grey: true, group: "Settings" },
     { key: "wording", label: "Wording", hash: "#wording", roles: ["head_manager"], fixed: true, grey: true, group: "Settings" },
     { key: "users", label: "Users", hash: "#users", roles: ["office", "head_manager"], fixed: true }
   ];
@@ -59,6 +60,7 @@
       return keys.some(function (k) {
         var p = CATALOG.filter(function (x) { return x.key === k; })[0];
         if (!p || p.roles.indexOf(me.role) < 0) return false;
+        if (k === "reflectivity_limits") return A.canEditReflectivityLimits();
         if (k === "team_shift") return !me.pages || me.pages.indexOf(me.role) >= 0;
         if (p.fixed && isOfficeRole(me.role)) return true;
         if(k==="review" && me.role==="factory" && me.pages?.includes("factory"))return true;

@@ -2,13 +2,15 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-ui-survey-four-family-review-1";
+var VERSION = "signage-ui-reflectivity-draft-1";
 var OCR_CACHE = "signage-reflective-ocr-v1";
 var OCR_FILES = new Set(["tesseract.min.js","worker.min.js","tesseract-core-lstm.wasm.js","eng.traineddata.gz"].map(function(f){return new URL("reflective-ocr-v1/"+f,self.registration.scope).href;}));
 var CORE = [
   "./",
-  "reflective-test.css?v=reflective-test-pilot-1",
-  "reflective-test.js?v=reflective-test-pilot-1",
+  "reflectivity-limits.css?v=reflectivity-draft-1",
+  "reflectivity-limits.js?v=reflectivity-draft-1",
+  "reflective-test.css?v=reflective-colour-pilot-1",
+  "reflective-test.js?v=reflective-colour-pilot-1",
   "index.html",
   "survey-sign-photo.css?v=survey-full-photo-chevron-review-1",
   "survey-sign-photo.js?v=survey-four-family-review-1",
@@ -17,7 +19,7 @@ var CORE = [
   "survey-photo-trial.js?v=survey-full-photo-chevron-review-1",
   "config.js?v=bilingual-38e5f15cc799-map-priority-1",
   "i18n.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "i18n-ar.js?v=survey-four-family-review-1",
+  "i18n-ar.js?v=reflective-colour-pilot-1",
   "i18n-catalogue.js?v=bilingual-38e5f15cc799-map-priority-1",
   "import_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
   "export_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
@@ -30,10 +32,10 @@ var CORE = [
   "photoviewer.js?v=bilingual-38e5f15cc799-map-priority-1",
   "store-save-revision.js?v=bilingual-38e5f15cc799-map-priority-1",
   "photoqueue.js?v=phone-evidence-review-2",
-  "app.js?v=phone-evidence-review-2",
+  "app.js?v=reflectivity-draft-1",
   "work-list.js?v=bilingual-38e5f15cc799-map-priority-1",
   "form-cues.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "pages.js?v=phone-evidence-review-2",
+  "pages.js?v=reflectivity-draft-1",
   "wording.js?v=bilingual-38e5f15cc799-map-priority-1",
   "route-order.js?v=bilingual-38e5f15cc799-map-priority-1",
   "team-shifts.js?v=bilingual-38e5f15cc799-map-priority-1",
@@ -48,7 +50,7 @@ var CORE = [
   "factory.js?v=bilingual-38e5f15cc799-map-priority-1",
   "tracker.js?v=bilingual-38e5f15cc799-map-priority-1",
   "users.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "install-action-bar.js?v=phone-evidence-review-2",
+  "install-action-bar.js?v=reflective-colour-pilot-1",
   "review.js?v=phone-evidence-review-2",
   "lists.js?v=bilingual-38e5f15cc799-map-priority-1",
   "photorules.js?v=bilingual-38e5f15cc799-map-priority-1",

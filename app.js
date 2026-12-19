@@ -4,6 +4,7 @@
   var db = supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY);
   var view = document.getElementById("view");
   var T=window.SignageLanguage.t;
+  var reflectivityManager = false;
   var ME = null; // { email, name, role, team }
 
   // ---------- small helpers (text only, never innerHTML) ----------
@@ -25,6 +26,7 @@
   function csvCell(v) { var s = String(v == null ? "" : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }
 
   window.App = { db: db, h: h, clear: clear, row: row, btn: btn, view: view, routes: [],
+    canEditReflectivityLimits: function () { return ME?.role==="head_manager" && reflectivityManager; },
     getMe: function () { return ME; }, isOffice: isOffice, backBtn: function () { return backBtn(); } };
 
   async function signOut() { await db.auth.signOut(); location.hash = ""; location.reload(); }
@@ -122,7 +124,7 @@
       {title:T("Teams and locations"),keys:["team_locations","tracker","work_map"],tab:"teams"},
       {title:T("Reports and closeout"),keys:["reports","packs","object_export"],tab:"reports"},
       {title:T("Catalogue and imports"),keys:["import_assets","import_signs","workflow_import","sign_pics","sign_admin","lists"],fold:true,tab:"more"},
-      {title:T("Administration"),keys:["users","audit","cleanup","photo_rules","photo_stamp","survey_photo_import","work_hours","photo_test","wording"],fold:true,tab:"more"},
+      {title:T("Administration"),keys:["users","audit","cleanup","photo_rules","photo_stamp","survey_photo_import","reflectivity_limits","work_hours","photo_test","wording"],fold:true,tab:"more"},
       {title:T("Other tools"),rest:true,fold:true,tab:"more"}
     ];
     var summaries={survey:T("Open surveys and record what you find"),awaiting:T("Surveyed objects waiting for a proposal"),proposals:awaiting?T("Start drafts, edit proposals and record decisions"):T("Edit proposals and record decisions"),factory:T("Production records and handovers"),install:T("Assigned jobs, photos and drafts"),installation_entry:T("Enter installation work and send it for review"),review:T("Check submitted and returned installations"),tracker:T("Look up a CM and follow its progress"),work_map:T("See work locations by stage"),packs:T("Download completed job PDFs and photos"),reports:T("Build daily and weekly reports"),team_locations:T("See team locations and choose a team route")};
@@ -486,6 +488,9 @@
     }
     ME = { email: email, name: r.data.name, role: r.data.role, team: r.data.team, pages: r.data.pages || null };
     window.SignageLanguage.bindAccount(ME.email);
+    if (ME.role==="head_manager" && navigator.onLine!==false) {
+      try { var reflectivityAccess=await db.rpc("signage_reflectivity_preview_access"); reflectivityManager=!reflectivityAccess.error&&reflectivityAccess.data==="head_manager"; } catch(e) { /* no pilot UI if access cannot be verified */ }
+    }
     try { await Store.kvSet("profile", ME); } catch (e) { /* ignore */ }
     PhotoQueue.init(db);
     if (window.Stamp) { window.Stamp.load(db); } // cache the photo-stamp settings on this phone (offline stamping)

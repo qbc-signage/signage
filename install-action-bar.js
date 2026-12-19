@@ -62,14 +62,15 @@
         db.from("photo_rules").select("category,label,min_count,per,part,owner_type,sort_order,pdf_group").in("owner_type", ["install", "scrap"]).order("sort_order"),
         Signs.load(db, false),
         root.ReflectiveTest ? db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at") : null,
-        root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_install_reflective_enabled") : null]);
+        root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_install_reflective_enabled") : null,
+        root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_reflectivity_preview_access") : null]);
       var prop = res[1].data; if (!prop) throw new Error("Proposal not available.");
       var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no");
       if (ps.error) throw ps.error;
       var fitems = res[2].data ? (await db.from("factory_items").select("*").eq("factory_id", res[2].data.id)).data || [] : [];
       var counts = {}; (res[4].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       var catById = {}; res[6].forEach(function (s) { catById[s.id] = { id: s.id, code: s.code, name: s.name, photo_data: s.photo_data }; });
-      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, at: Date.now() };
+      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, reflectiveColourTrial:res[9]?.data==="install"&&!res[9]?.error, at: Date.now() };
       await kvSet("jobdetail:" + jobId, d); return d;
     } catch (e) {
       var c = await kvGet("jobdetail:" + jobId);
@@ -491,7 +492,7 @@
     function addReflective(sign){
       if(!root.ReflectiveTest||!Array.isArray(detail.reflective)||detail.reflectiveLoadedFor!==me.email)return null;
       if(!detail.reflectiveEnabled&&!detail.reflective.some(t=>t.proposal_sign_id===sign.id)&&!ownReflectiveQueued.some(it=>it.meta.reflective.proposalSignId===sign.id))return null;
-      var entry=root.ReflectiveTest.mount({editable:!locked&&detail.reflectiveEnabled&&me.role==='install',canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
+      var entry=root.ReflectiveTest.mount({editable:!locked&&detail.reflectiveEnabled&&me.role==='install',colourTrial:!detail.offline&&detail.reflectiveColourTrial===true&&detail.reflectiveEnabled===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email,canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
         queuedPhoto:function(it){var thumb=localThumbs.get(it.id);return thumb?A.btn(T('View tester photo'),function(){if(root.Viewer)Viewer.open({url:thumb.u,canRemove:false});},'grey small'):null;},
         setOpen:function(open){if(open)reflectiveEditors.add(sign.id);else reflectiveEditors.delete(sign.id);refresh();},
         save:async function(original,takenAt,test){
