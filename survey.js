@@ -241,7 +241,7 @@
     A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Survey {1}",(objectid)) }));
     A.view.appendChild(status);
 
-    var asset, survey, signsRows, counts = {}, rules = {}, options, catalogue, catById;
+    var asset, survey, signsRows, counts = {}, rules = {}, options, catalogue, catById, formContract, controls=root.FormContract;
     try {
       var a = await db.from("assets").select("*").eq("objectid", objectid).maybeSingle();
       if (!currentForm())return;
@@ -277,11 +277,11 @@
         db.from("survey_signs").select("id,slot_no,sign_id,face_condition,back_condition,sign_size,back_clip,is_plate").eq("survey_id", survey.id),
         db.from("photos").select("id,category,sign_no,survey_sign_row_id,drive_file_id,taken_at,imported_from_phone").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null),
         db.from("photo_rules").select("category,label,min_count,per").eq("owner_type", "survey"),
-        loadOptions(), Signs.load(db, true)
+        loadOptions(), Signs.load(db, true), controls?.load("survey",survey.id,A.getMe()?.email)
       ]);
       signsRows = rest[0].data || [];
       var photoRows = rest[1].data || [];
-      (rest[2].data || []).forEach(function (r) { rules[r.category] = r; });
+      formContract=rest[5]||null; const effectiveRules=controls?.photoRules(formContract,rest[2].data||[])??rest[2].data??[]; effectiveRules.forEach(function (r) { rules[r.category] = r; });
       options = rest[3]; catalogue = rest[4]; catById = Signs.byId(catalogue);
     } catch (e) { if(currentForm()){status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(backToList());} return; }
     if(!currentForm())return;
@@ -377,16 +377,19 @@
     }
     function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: T(label) }), input); }
     function surveyField(key, label, listName) {
+      if(controls?.visible(formContract,"field:"+key)===false)return document.createDocumentFragment();
       var cur = survey[key] || null;
       fields[key] = function () { return cur; };
-      return fld(label, inputFor(listName, cur, function (v) { cur = v; queueSave(); if (key === "post_condition") refreshPhotoUi(); }));
+      return fld(controls?.required(formContract,"field:"+key)?T("{1} (required)",T(label)):label, inputFor(listName, cur, function (v) { cur = v; queueSave(); if (key === "post_condition") refreshPhotoUi(); }));
     }
     function signField(n, key, label) {
+      if(controls?.visible(formContract,"field:"+key)===false)return document.createDocumentFragment();
       var vals = signVals[n] = signVals[n] || {};
-      return fld(label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); if (key === "face_condition" || key === "back_condition") refreshPhotoUi(); }));
+      return fld(controls?.required(formContract,"field:"+key)?T("{1} (required)",T(label)):label, inputFor("survey." + key, vals[key], function (v) { vals[key] = v; queueSave(); if (key === "face_condition" || key === "back_condition") refreshPhotoUi(); }));
     }
     function forgetSizeDraft(n){var wasInvalid=invalidSizes.delete(n);delete sizeDrafts[n];delete customSizes[n];return wasInvalid;}
     function signSizeField(n,sign) {
+      if(controls?.visible(formContract,"field:sign_size")===false)return document.createDocumentFragment();
       var vals=signVals[n]=signVals[n]||{}, saved=vals.sign_size==null?"":String(vals.sign_size), mode=Signs.sizeMode(sign), choices=Signs.sizeChoices(sign);
       // Survey-only fallback for the existing W300-L/R catalogue row. QTMC W300 / W301, issue C, p. 1.
       // Values are full-panel width × height in mm; bend increments are not full-panel sizes.
@@ -458,7 +461,8 @@
       if (!r.error) {
         for (var n = 1; n <= 5 && !r.error; n++) {
           if (!slots[n]) continue;
-          var patch = {}; SIGN_KEYS.forEach(function (k) { patch[k] = (signVals[n] || {})[k] || null; });
+          var patch = {}; SIGN_KEYS.forEach(function (k) { if(controls?.visible(formContract,"field:"+k)!==false)patch[k] = (signVals[n] || {})[k] || null; });
+          if(!Object.keys(patch).length)continue;
           r = await db.from("survey_signs").update(patch).eq("survey_id", survey.id).eq("id", rowIds[n]).select("id").maybeSingle();
           if (!r.error && !r.data) r.error = { message: "This sign is no longer editable. Reopen the survey list." };
         }
@@ -492,7 +496,7 @@
     function key(cat, n) { return cat + "|" + (n || 0); }
     function validPhoto(cat, slot, rowId) {
       var plate = plateRows.some(function (r) { return r.slot_no === Number(slot); });
-      if (cat !== "survey_face" && cat !== "survey_back") return true;
+      if (cat !== "survey_face" && cat !== "survey_back" && !(formContract&&rules[cat]?.per==="sign")) return true;
       return plate ? !!rowId && rowId === rowIds[slot] : !rowId;
     }
     function recount() {
@@ -530,6 +534,7 @@
     }
     var phoneImport=!readOnly&&A.SurveyPhoneImport?.form(me,function(){return currentForm()&&A.getMe()?.email===me.email;});
     function photoControl(cat, n, label) {
+      if(formContract&&!rules[cat])return document.createDocumentFragment();
       var fullSign=cat==='survey_full_sign' && !n, reuse=autoPhotoMatch && fullSign;
       var k = key(cat, n), plateId = plateRows.some(function (r) { return r.slot_no === n; }) ? rowIds[n] : null;
       var thumbKey = k + "|" + (plateId || ""), thumbs = h("div", { class: "thumbs" }), text = h("div", { class: "note" });
@@ -671,10 +676,11 @@
     }
     function renderSignSections() {
       signSections.replaceChildren();
-      Object.keys(photoUi).forEach(function (k) { if (/^survey_(face|back)\|/.test(k)) delete photoUi[k]; });
+      Object.keys(photoUi).forEach(function (k) { if (/^survey_(face|back)\|/.test(k)||(formContract&&rules[k.split("|")[0]]?.per==="sign")){delete photoUi[k];delete savedDraw[k];} });
       [1].concat(plateRows.map(function (pr) { return pr.slot_no; })).forEach(function (n) {
         if (!slots[n]) return;
         var sg = catById[slots[n]], isPlate = n !== 1;
+        var extra=formContract?Object.values(rules).filter(r=>r.per==="sign"&&!['survey_face','survey_back'].includes(r.category)).map(r=>photoControl(r.category,n,r.label)):[];
         signSections.appendChild(h("div", { class: "card2" },
           h("b", { text: window.SignageLanguage.t("{1} - sign face",((isPlate ? "Plate" : "Sign " + n) + (sg ? ": " + sg.code : ""))) }),
           signField(n, "face_condition", window.SignageLanguage.t("Sign face condition")),
@@ -682,7 +688,7 @@
           signField(n, "back_condition", window.SignageLanguage.t("Back of sign condition")),
           signField(n, "back_clip", window.SignageLanguage.t("Back clip")),
           photoControl("survey_face", n, window.SignageLanguage.t("sign face")),
-          photoControl("survey_back", n, window.SignageLanguage.t("back of sign"))));
+          photoControl("survey_back", n, window.SignageLanguage.t("back of sign")),...extra));
       });
       if (!slots[1]) signSections.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Pick a sign above. It then gets its own condition, size and photos.") }));
     }
@@ -703,6 +709,7 @@
         surveyField(part.size[0], part.size[1], "survey." + part.size[0]),
         photoControl(part.cat, 0, part.title.toLowerCase())));
     });
+    if(formContract){const standard=new Set(['survey_full_sign','survey_post','survey_base_plate','survey_anchor_bolts','survey_foundation']);Object.values(rules).filter(r=>r.per==='job'&&!standard.has(r.category)).forEach(r=>A.view.appendChild(photoControl(r.category,0,r.label)));}
     A.view.appendChild(queueNote);
     unsubForm = PhotoQueue.onChange(function () {
       db.from("photos").select("id,category,sign_no,survey_sign_row_id,drive_file_id,taken_at,imported_from_phone").eq("owner_id", survey.id).eq("owner_type", "survey").is("removed_at", null).then(function (r) {
@@ -717,10 +724,10 @@
     [["fixing_type", "Fixing type"], ["cap", "Cap"], ["grouting", "Grouting"]].forEach(function (x) { A.view.appendChild(surveyField(x[0], x[1], "survey." + x[0])); });
     var rem = h("textarea", { rows: "3", class: "full" }); rem.value = survey.remarks || ""; if (readOnly) rem.disabled = true;
     rem.oninput = queueSave; fields.remarks = function () { return rem.value.trim() === "" ? null : rem.value.trim(); };
-    A.view.appendChild(fld(window.SignageLanguage.t("Remarks"), rem));
+    if(controls?.visible(formContract,"field:remarks")!==false)A.view.appendChild(fld(controls?.required(formContract,"field:remarks")?T("{1} (required)",T("Remarks")):T("Remarks"),rem));else delete fields.remarks;
     var dateIn = h("input", { type: "date" }); dateIn.value = survey.inspection_date || ""; if (readOnly) dateIn.disabled = true;
     dateIn.onchange = queueSave; fields.inspection_date = function () { return dateIn.value || null; };
-    A.view.appendChild(fld(window.SignageLanguage.t("Inspection date"), dateIn));
+    if(controls?.visible(formContract,"field:inspection_date")!==false)A.view.appendChild(fld(window.SignageLanguage.t("Inspection date"), dateIn));else delete fields.inspection_date;
 
     var actions=h("section",{"aria-label":window.SignageLanguage.t("Survey save and submit")});
     actions.appendChild(saveStatus);
@@ -729,6 +736,11 @@
     function missingList(p) {
       var miss = [];
       if (!Object.keys(slots).length) miss.push(window.SignageLanguage.t("Pick at least one sign."));
+      if(formContract){
+       const bindings=Object.keys(fields).map(k=>({key:'field:'+k,label:k.replaceAll('_',' '),value:fields[k]()}));
+       Object.keys(slots).forEach(n=>SIGN_KEYS.forEach(k=>bindings.push({key:'field:'+k,label:T('Sign {1}: {2}',n,k.replaceAll('_',' ')),value:signVals[n]?.[k],applies:k!=='sign_size'||Signs.sizeMode(catById[slots[n]])!=='none'})));
+       controls.missing(formContract,bindings).forEach(x=>miss.push(T('Required: {1}',x.label)));
+      }
       Object.keys(rules).forEach(function (cat) {
         var r = rules[cat];
         if (r.per === "job") { if ((counts[key(cat, 0)] || 0) + (p[key(cat, 0)] || 0) < minFor(cat, 0)) miss.push(window.SignageLanguage.t("Photo: {1}.",(r.label))); }

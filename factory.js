@@ -1,7 +1,7 @@
 /* Factory Manager (PC): CMs ready for the factory, the production form, and hand-over to ONE installation team. */
 (function (root) {
   "use strict";
-  var A = root.App, h = A.h, db = A.db,T=root.SignageLanguage.t,S=root.SignageLanguage.status;
+  var A = root.App, h = A.h, db = A.db,T=root.SignageLanguage.t,S=root.SignageLanguage.status,controls=root.FormContract;
   var flash = null;   // message kept across the re-draw after saving
 
   function allowed() {
@@ -52,7 +52,7 @@
     try {
       var r = await db.from("proposals").select("id,objectid,zone,batch,cm_no,status,stage,early_start,early_start_approved_by").in("stage", ["ready_for_factory", "factory_cm"]).order("cm_no").range(0, 999);
       if (r.error) throw r.error; props = r.data;
-      var f = await db.from("factory_records").select("cm_no,s_no,cm_status").order("cm_no").range(0, 4999);
+      var f = await db.from("factory_records").select("cm_no,s_no,cm_status,updated_at").order("cm_no").range(0, 4999);
       if (f.error) throw f.error; f.data.forEach(function (x) { recs[x.cm_no] = x; });
       options = await loadOptions();
       var t = await db.from("teams").select("code,name,type,active").eq("type", "install");
@@ -126,7 +126,10 @@
           var what = [status ? "status '" + status + "'" : null, fab.value ? "fabrication date " + fab.value : null, ins.value ? "installation date " + ins.value : null].filter(Boolean).join(", ");
           confirmBox("Confirm", ["Set " + what + " for " + withRec.length + " CM(s)." ].concat(noRec ? [noRec + " selected CM(s) will be skipped (no factory record yet)."] : []), "Confirm: change " + withRec.length + " CM(s)", function () {
             var patch = {}; if (status) patch.cm_status = status; if (fab.value) patch.fabrication_date = fab.value; if (ins.value) patch.installation_date = ins.value;
-            runBulk("Update", withRec, function (p) { return db.from("factory_records").update(patch).eq("cm_no", p.cm_no); });
+            runBulk("Update", withRec, function (p) {
+              if(root.TeamFormPolicySource)return db.rpc("signage_factory_bulk_status",{p_proposal:p.id,p_updated:recs[p.cm_no]?.updated_at||null,p_patch:patch});
+              return db.from("factory_records").update(patch).eq("cm_no", p.cm_no);
+            });
           });
         }), noRec ? h("p", { class: "note", text: window.SignageLanguage.t("{1} of the selected have no factory record and will be skipped.",(noRec)) }) : null));
 
@@ -156,7 +159,7 @@
     var id = hash.slice("#factory/".length);
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
     A.view.appendChild(status);
-    var p, asset, psigns, catById, rec = null, items = [], job = null, teams = [], options, nextS = 1;
+    var p, asset, psigns, catById, rec = null, items = [], job = null, teams = [], options, nextS = 1, configured=null;
     try {
       var r = await db.from("proposals").select("*").eq("id", id).maybeSingle();
       if (r.error) throw r.error; if (!r.data) throw new Error("This CM is not available to you (not approved, or already given to a team).");
@@ -170,13 +173,15 @@
         db.from("install_jobs").select("team,status").eq("cm_no", p.cm_no).maybeSingle(),
         db.from("teams").select("code,name,type,active").eq("type", "install"),
         loadOptions(),
-        db.from("factory_records").select("s_no").order("s_no", { ascending: false }).limit(1)]);
+        db.from("factory_records").select("s_no").order("s_no", { ascending: false }).limit(1),
+        controls?.load("factory",p.id,A.getMe()?.email)]);
       if (rest[1].error) throw rest[1].error;
       if (rest[3].error) throw rest[3].error;
       if (rest[4].error) throw rest[4].error;
       asset = rest[0].data || {}; psigns = (rest[1].data || []).slice().sort(function (a, b) { return a.slot_no - b.slot_no; });
       catById = Signs.byId(rest[2]); rec = rest[3].data; job = rest[4].data;
       teams = (rest[5].data || []).filter(function (t) { return t.active !== false; }); options = rest[6];
+      configured=rest[8]||null;
       nextS = ((rest[7].data && rest[7].data[0] && rest[7].data[0].s_no) || 0) + 1;
       if (rec) { var it = await db.from("factory_items").select("*").eq("factory_id", rec.id); if (it.error) throw it.error; items = it.data || []; }
     } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(backBtn()); return; }
@@ -190,6 +195,7 @@
     A.workMaps?.detail(asset,p.objectid,"Factory work location");
     if (!approved && !early) A.view.appendChild(h("p", { class: "bad", text: window.SignageLanguage.t("This CM is not approved. Factory work is blocked until it is approved.") }));
 
+    function control(key,label,input){return controls?.visible(configured,'field:'+key)===false?document.createDocumentFragment():fld(controls?.required(configured,'field:'+key)?T("{1} (required)",T(label)):T(label),input);}
     // ---- header fields
     var sIn = h("input", { type: "number", min: "0" }); sIn.value = rec && rec.s_no != null ? rec.s_no : nextS;
     var cmIn = h("input", { type: "text" }); cmIn.value = p.cm_no; cmIn.disabled = true;
@@ -201,8 +207,8 @@
     var pwaIn = h("input", { type: "text" }); pwaIn.value = (rec && rec.pwa_eng) || asset.pwa_eng_app || "";
     var fabIn = h("input", { type: "date" }); fabIn.value = (rec && rec.fabrication_date) || "";
     var insIn = h("input", { type: "date" }); insIn.value = (rec && rec.installation_date) || "";
-    [fld(window.SignageLanguage.t("S.No"), sIn), fld(window.SignageLanguage.t("CM No"), cmIn), fld(window.SignageLanguage.t("OBJECTID"), oidIn), fld(window.SignageLanguage.t("CM status"), stSel), fld(window.SignageLanguage.t("Zone"), zoneIn), fld(window.SignageLanguage.t("Latitude"), latIn), fld(window.SignageLanguage.t("Longitude"), lngIn),
-     fld(window.SignageLanguage.t("PWA Eng."), pwaIn), fld(window.SignageLanguage.t("Fabrication date"), fabIn), fld(window.SignageLanguage.t("Installation date"), insIn)].forEach(function (n) { A.view.appendChild(n); });
+    [['s_no','S.No',sIn],['cm_no','CM No',cmIn],['objectid','OBJECTID',oidIn],['cm_status','CM status',stSel],['zone','Zone',zoneIn],['lat','Latitude',latIn],['lng','Longitude',lngIn],['pwa_eng','PWA Eng.',pwaIn],['fabrication_date','Fabrication date',fabIn],['installation_date','Installation date',insIn]].forEach(([k,l,i])=>A.view.appendChild(control(k,l,i)));
+
 
     // ---- lines per proposal sign: sign face, post, foundation
     function proposedOption(name, value) {
@@ -236,7 +242,7 @@
       var propNote = "Proposal: " + (ps.sign_action || "install") + " " + ps.qty + " sign " + (sg.code || "?") + (plateCodes.length ? " and " + plateCodes.join(" and ") : "") + propSize + ". Posts and foundations are entered below by the factory.";
       A.view.appendChild(h("div", { class: "card2" }, h("div", { class: "pick", style: "cursor:default" }, Signs.thumb(sg, 56),
         h("div", null, h("b", { text: window.SignageLanguage.t("Sign {1}: {2} - {3}{4}",(ps.slot_no),(sg.code || "?"),(sg.name || ""),(plateCodes.length ? " (plates: " + plateCodes.join(", ") + ")" : "")) }), h("div", { class: "note", text: propNote }))),
-        fld(window.SignageLanguage.t("Sign face ref"), face), fld(window.SignageLanguage.t("Shape"), shape), fld(window.SignageLanguage.t("Material"), mat), fld(window.SignageLanguage.t("Type"), typ), fld(window.SignageLanguage.t("Size (mm)"), size), fld(window.SignageLanguage.t("Qty"), q)));
+        control("sign.face_ref","Sign face ref",face), control("sign.shape","Shape",shape), control("sign.material","Material",mat), control("sign.type","Type",typ), control("sign.size_mm","Size (mm)",size), control("sign.qty","Qty",q)));
       lines.push({ kind: "sign", slot: ps.slot_no, label: "Sign " + ps.slot_no, propQty: ps.qty, get: function () {
         var n = int(q.value); if (!(n > 0)) throw new Error("Sign " + ps.slot_no + ": quantity must be 1 or more.");
         return { kind: "sign", slot_no: ps.slot_no, sign_id: ps.sign_id, face_ref: txt(face), shape: txt(shape), material: txt(mat), type: txt(typ), size_mm: txt(size), qty: n };
@@ -252,7 +258,7 @@
       var ht = h("input", { type: "number", min: "0" }); ht.value = pe.height_mm != null ? pe.height_mm : "";
       var pq = h("input", { type: "number", min: "0" }); pq.value = pe.qty != null ? pe.qty : (postPlan ? positiveOrBlank(ps.post_qty) : ""); pq.placeholder = window.SignageLanguage.t("0 = no post");
       var postNote = (ps.post_action || ps.post_type || ps.post_size_mm) ? h("p", { class: "note", text: window.SignageLanguage.t("Proposal: {1}{2}{3}{4}{5}. The factory quantity below is what the installer gets.",(ps.post_action || "install"),(p.shared_supports && ps.post_action !== "none" ? " " + ps.post_qty : ""),(p.shared_supports && ps.post_qty !== 1 ? " posts" : " post"),(ps.post_type ? " type " + ps.post_type : ""),(ps.post_size_mm ? " mounting height " + ps.post_size_mm : "")) }) : null;
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? window.SignageLanguage.t("Shared post") : window.SignageLanguage.t("Post for sign {1}",(ps.slot_no)) }), postNote, h("p", { class: "note", text: window.SignageLanguage.t("Enter a quantity only if the factory makes a post. Leave it empty for none.") }), fld(window.SignageLanguage.t("Qty"), pq), fld(window.SignageLanguage.t("Post type"), pt), fld(window.SignageLanguage.t("Mounting height (mm)"), mh), fld(window.SignageLanguage.t("Height (mm)"), ht)));
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? window.SignageLanguage.t("Shared post") : window.SignageLanguage.t("Post for sign {1}",(ps.slot_no)) }), postNote, h("p", { class: "note", text: window.SignageLanguage.t("Enter a quantity only if the factory makes a post. Leave it empty for none.") }), control("post.qty","Qty",pq), control("post.post_type","Post type",pt), control("post.mounting_height_mm","Mounting height (mm)",mh), control("post.height_mm","Height (mm)",ht)));
       lines.push({ kind: "post", slot: ps.slot_no, label: "Post " + ps.slot_no, propQty: null, get: function () {
         var n = int(pq.value), a = int(mh.value), b = int(ht.value);
         if (Number.isNaN(n)) throw new Error("Post " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
@@ -267,7 +273,7 @@
       var fh = h("input", { type: "number", min: "0" }); fh.value = fe.fnd_h_mm != null ? fe.fnd_h_mm : (fndPlan ? positiveOrBlank(ps.fnd_h_mm) : "");
       var fq = h("input", { type: "number", min: "0" }); fq.value = fe.qty != null ? fe.qty : (fndPlan ? positiveOrBlank(ps.foundation_qty) : ""); fq.placeholder = window.SignageLanguage.t("0 = no foundation");
       var fndNote = (ps.foundation_action || ps.fnd_l_mm) ? h("p", { class: "note", text: window.SignageLanguage.t("Proposal: {1}{2}{3}{4}. The factory quantity below is what the installer gets.",(ps.foundation_action || "install"),(p.shared_supports && ps.foundation_action !== "none" ? " " + ps.foundation_qty : ""),(p.shared_supports && ps.foundation_qty !== 1 ? " foundations" : " foundation"),(ps.fnd_l_mm && ps.fnd_w_mm && ps.fnd_h_mm ? " size " + ps.fnd_l_mm + "x" + ps.fnd_w_mm + "x" + ps.fnd_h_mm : "")) }) : null;
-      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? window.SignageLanguage.t("Shared foundation") : window.SignageLanguage.t("Foundation for sign {1}",(ps.slot_no)) }), fndNote, h("p", { class: "note", text: window.SignageLanguage.t("Enter a quantity only if the factory makes a foundation. Leave it empty for none.") }), fld(window.SignageLanguage.t("Qty"), fq), fld(window.SignageLanguage.t("Length L (mm)"), fl), fld(window.SignageLanguage.t("Width W (mm)"), fw), fld(window.SignageLanguage.t("Height H (mm)"), fh)));
+      A.view.appendChild(h("div", { class: "card2" }, h("b", { text: p.shared_supports && primary ? window.SignageLanguage.t("Shared foundation") : window.SignageLanguage.t("Foundation for sign {1}",(ps.slot_no)) }), fndNote, h("p", { class: "note", text: window.SignageLanguage.t("Enter a quantity only if the factory makes a foundation. Leave it empty for none.") }), control("foundation.qty","Qty",fq), control("foundation.fnd_l_mm","Length L (mm)",fl), control("foundation.fnd_w_mm","Width W (mm)",fw), control("foundation.fnd_h_mm","Height H (mm)",fh)));
       lines.push({ kind: "foundation", slot: ps.slot_no, label: "Foundation " + ps.slot_no, propQty: null, get: function () {
         var n = int(fq.value), l = int(fl.value), w = int(fw.value), hh = int(fh.value);
         if (Number.isNaN(n)) throw new Error("Foundation " + ps.slot_no + ": quantity must be a whole number, or empty for none.");
@@ -285,6 +291,10 @@
         if ((lat !== null && !Number.isFinite(lat)) || (lng !== null && !Number.isFinite(lng))) throw new Error("Latitude and longitude must be numbers.");
         var sno = int(sIn.value); if (Number.isNaN(sno)) throw new Error("S.No must be a whole number.");
         var head = { s_no: sno, cm_status: txt(stSel), zone: txt(zoneIn), lat: lat, lng: lng, pwa_eng: txt(pwaIn), fabrication_date: fabIn.value || null, installation_date: insIn.value || null };
+      if(configured){
+       for(const row of rows){for(const k of Object.keys(row))if(controls.visible(configured,'field:'+row.kind+'.'+k)===false)delete row[k];}
+       head=controls.visiblePatch(configured,head);
+      }
       return {rows:rows,diffs:diffs,head:head};
     }
     function checkPreview(){
@@ -314,15 +324,22 @@
           }
         }
         var fid;
-        if (rec) {
+        if(configured){
+          var applied=await db.rpc("signage_factory_save_configured",{p_proposal:p.id,p_revision:configured.revision,
+            p_updated:rec?.updated_at||null,p_header:head,p_lines:rows});
+          if(applied.error||!applied.data)throw applied.error||Error(T("Factory save did not finish"));
+          fid=applied.data;
+        } else if (rec) {
           var u = await db.from("factory_records").update(head).eq("id", rec.id); if (u.error) throw u.error; fid = rec.id;
         } else {
           var ins = await db.from("factory_records").insert(Object.assign({ cm_no: p.cm_no, objectid: p.objectid }, head)).select("id");
           if (ins.error) throw ins.error; fid = ins.data[0].id;
         }
-        var del = await db.from("factory_items").delete().eq("factory_id", fid); if (del.error) throw del.error;
-        if (rows.length) {
-          var ii = await db.from("factory_items").insert(rows.map(function (x) { return Object.assign({ factory_id: fid }, x); })); if (ii.error) throw ii.error;
+        if(!configured){
+          var del = await db.from("factory_items").delete().eq("factory_id", fid); if (del.error) throw del.error;
+          if (rows.length) {
+            var ii = await db.from("factory_items").insert(rows.map(function (x) { return Object.assign({ factory_id: fid }, x); })); if (ii.error) throw ii.error;
+          }
         }
         flash = { cls: "ok", text: window.SignageLanguage.t("Saved.{1}",(diffs.length ? " Note: quantity differs from the proposal for " + diffs.join(", ") + "." : "")) };
         if(started!==edit) flash.text += " Later edits were not included in that save.";
@@ -345,7 +362,13 @@
       give.appendChild(teamSel);
       give.appendChild(A.btn(window.SignageLanguage.t("Give to this team"), async function () {
         if (!teamSel.value) { msg.className = "msg bad"; msg.textContent = window.SignageLanguage.t("Choose a team."); return; }
-        if (!confirm(window.SignageLanguage.t("Give CM {1} to {2}? Only that team will see it.",(p.cm_no),(teamSel.value)))) return;
+        if(configured){
+        if(edit){msg.className='msg bad';msg.textContent=T('Save Factory changes before handover.');return;}
+        const bindings=Object.entries(rec).map(([key,value])=>({key:'field:'+key,label:key.replaceAll('_',' '),value}));
+        items.forEach(it=>Object.entries(it).forEach(([key,value])=>bindings.push({key:'field:'+it.kind+'.'+key,label:T('Sign {1}: {2}',it.slot_no,key.replaceAll('_',' ')),value})));
+        const need=controls.missing(configured,bindings);if(need.length){msg.className='msg bad';msg.textContent=need.map(e=>T('Required: {1}',e.label)).join(' ');return;}
+      }
+      if (!confirm(window.SignageLanguage.t("Give CM {1} to {2}? Only that team will see it.",(p.cm_no),(teamSel.value)))) return;
         var r2 = await db.from("install_jobs").insert({ cm_no: p.cm_no, objectid: p.objectid, team: teamSel.value });
         if (r2.error) { msg.className = "msg bad"; msg.textContent = r2.error.message; return; }
         location.hash = "#factory";

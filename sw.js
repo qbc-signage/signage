@@ -2,7 +2,7 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-ui-survey-closest-20261219-1";
+var VERSION = "signage-ui-team-form-controls-20261219-1";
 var OCR_CACHE = "signage-reflective-ocr-v1";
 var OCR_FILES = new Set(["tesseract.min.js","worker.min.js","tesseract-core-lstm.wasm.js","eng.traineddata.gz"].map(function(f){return new URL("reflective-ocr-v1/"+f,self.registration.scope).href;}));
 var CORE = [
@@ -23,7 +23,7 @@ var CORE = [
   "survey-photo-trial.js?v=survey-full-photo-chevron-review-1",
   "config.js?v=bilingual-38e5f15cc799-map-priority-1",
   "i18n.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "i18n-ar.js?v=survey-closest-20261219-1",
+  "i18n-ar.js?v=team-form-controls-20261219-1",
   "i18n-catalogue.js?v=bilingual-38e5f15cc799-map-priority-1",
   "import_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
   "export_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
@@ -45,19 +45,24 @@ var CORE = [
   "team-shifts.js?v=bilingual-38e5f15cc799-map-priority-1",
   "signs.js?v=survey-closest-20261219-1",
   "survey-phone-import.js?v=reflectivity-gallery-1",
-  "survey.js?v=phone-evidence-review-2",
+  "survey.js?v=team-form-controls-20261219-1",
   "asset-proximity.js?v=bilingual-38e5f15cc799-map-priority-1",
   "unassigned-assets.js?v=bilingual-38e5f15cc799-map-priority-1",
   "proposals.js?v=phone-evidence-review-2",
   "surveyview.js?v=phone-evidence-review-2",
   "exportproposal.js?v=phone-evidence-review-2",
-  "factory.js?v=bilingual-38e5f15cc799-map-priority-1",
+  "factory.js?v=team-form-controls-20261219-1",
   "tracker.js?v=bilingual-38e5f15cc799-map-priority-1",
   "users.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "install-action-bar.js?v=meter-pilot-20261219-1",
+  "install-action-bar.js?v=team-form-controls-20261219-1",
   "review.js?v=meter-pilot-20261219-1",
   "lists.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "photorules.js?v=bilingual-38e5f15cc799-map-priority-1",
+  "form-contract.js?v=team-form-controls-20261219-1",
+  "form-contract-source.js?v=team-form-controls-20261219-1",
+  "form-control-catalogue.js?v=team-form-controls-20261219-1",
+  "form-controls-preview.js?v=team-form-controls-20261219-1",
+  "form-controls-preview.css?v=team-form-controls-20261219-1",
+  "photorules.js?v=team-form-controls-20261219-1",
   "photostamp.js?v=bilingual-38e5f15cc799-map-priority-1",
   "hoursettings.js?v=bilingual-38e5f15cc799-map-priority-1",
   "audit.js?v=bilingual-38e5f15cc799-map-priority-1",

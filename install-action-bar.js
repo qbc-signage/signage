@@ -1,7 +1,8 @@
 /* Installation team (phone): own jobs, job page with required photos, offline drafts, submit when everything is recorded. */
 (function (root) {
   "use strict";
-  var A = root.App, h = A.h, db = A.db, T=root.SignageLanguage.t;
+  var A = root.App, h = A.h, db = A.db, T=root.SignageLanguage.t, controls=root.FormContract;
+  const contractFor=d=>d?.formControls&&controls?.read(d.formControls,{phase:"install",caseId:d.job.id});
   var lastFix = null;
   var syncing = {};
   var listeners = [];
@@ -52,7 +53,7 @@
     try {
       var jr = await db.from("install_jobs").select("*").eq("id", jobId).maybeSingle();
       if (jr.error) throw jr.error; if (!jr.data) throw new Error("This job is not available to you.");
-      var job = jr.data;
+      var job = jr.data, actor=A.getMe()?.email;
       var res = await Promise.all([
         db.from("assets").select("objectid,zone,lat,lng,sub_category,defect_type").eq("objectid", job.objectid).maybeSingle(),
         db.from("proposals").select("id,cm_no,proposed_work,batch").eq("cm_no", job.cm_no).maybeSingle(),
@@ -63,12 +64,17 @@
         Signs.load(db, false),
         root.ReflectiveTest ? db.from("install_reflective_tests").select(root.ReflectiveTest.columns).eq("job_id",jobId).order("verified_at") : null,
         root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_install_reflective_enabled") : null,
-        root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_reflectivity_preview_access") : null]);
+        root.ReflectiveTest&&A.getMe()?.role==="install" ? db.rpc("signage_reflectivity_preview_access") : null,
+        controls?.load("install",jobId,actor)]);
       var chroma=null, chromaEnabled=false;
       if(root.ChromaticityTest&&res[8]?.data===true&&res[9]?.data==='install')try{
         var gate=await db.rpc("signage_install_chromaticity_enabled");chromaEnabled=gate?.data===true&&!gate.error;
         if(chromaEnabled){const r=await db.from("install_chromaticity_tests").select(root.ChromaticityTest.columns).eq("job_id",jobId).order("verified_at");if(!r.error&&Array.isArray(r.data))chroma=r.data;}
       }catch{}
+      if(res[10]?.meter?.chromaticity===true&&A.isOffice()&&controls.required(res[10],'test:chromaticity')&&root.ChromaticityTest){
+       const r=await db.from("install_chromaticity_tests").select(root.ChromaticityTest.columns).eq("job_id",jobId).order("verified_at");
+       if(r.error)throw r.error;chroma=Array.isArray(r.data)?r.data:[];
+      }
       var grade=null;if(res[8]?.data===true&&res[9]?.data==="install"&&root.ReflectivityGrade){try{var gr=await db.rpc("signage_reflectivity_grade_context",{p_job:jobId});grade=gr.error?null:gr.data;}catch{}}
       var prop = res[1].data; if (!prop) throw new Error("Proposal not available.");
       var ps = await db.from("proposal_signs").select("id,slot_no,sign_id,qty,post_qty,foundation_qty").eq("proposal_id", prop.id).order("slot_no");
@@ -76,11 +82,12 @@
       var fitems = res[2].data ? (await db.from("factory_items").select("*").eq("factory_id", res[2].data.id)).data || [] : [];
       var counts = {}; (res[4].data || []).forEach(function (p) { var k = p.category + "|" + (p.sign_no || 0); counts[k] = (counts[k] || 0) + 1; });
       var catById = {}; res[6].forEach(function (s) { catById[s.id] = { id: s.id, code: s.code, name: s.name, photo_data: s.photo_data }; });
-      var d = { job: job, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules: res[5].data || [], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, reflectiveColourTrial:res[9]?.data==="install"&&!res[9]?.error, reflectiveGrade:grade, chromaticity:chroma, chromaticityEnabled:chromaEnabled, chromaticityLoadedFor:A.getMe()?.email||null, at: Date.now() };
+      if(A.getMe()?.email!==actor)throw new Error("The active login changed.");
+      var d = { job: job, formControls:res[10]?.toJSON()||null, formControlsLoadedFor:actor, formControlsLoadedTeam:A.getMe()?.team||null, asset: res[0].data || {}, proposal: prop, signs: ps.data || [], factory: fitems, items: res[3].data || [], installItemsConfirmed: !res[3].error && Array.isArray(res[3].data), counts: counts, photos: res[4].data || [], rules:controls?.photoRules(res[10],res[5].data||[])??res[5].data??[], catalogue: catById, reflective: res[7]&&!res[7].error ? res[7].data : null, reflectiveLoadedFor:A.getMe()?.email||null, reflectiveEnabled:res[8]?.data===true&&!res[8]?.error, reflectiveColourTrial:res[9]?.data==="install"&&!res[9]?.error, reflectiveGrade:grade, chromaticity:chroma, chromaticityEnabled:chromaEnabled, chromaticityLoadedFor:A.getMe()?.email||null, at: Date.now() };
       await kvSet("jobdetail:" + jobId, d); return d;
     } catch (e) {
       var c = await kvGet("jobdetail:" + jobId);
-      if (c) { c.offline = true; return c; }
+      if (c&&(!root.TeamFormPolicySource||((navigator.onLine===false||isNetErr(e))&&c.formControlsLoadedFor===A.getMe()?.email&&c.formControlsLoadedTeam===(A.getMe()?.team||null)))) { c.offline = true; return c; }
       throw e;
     }
   }
@@ -138,7 +145,7 @@
 
   // ---------- the rules (same as the database): what is still missing? ----------
   function problems(detail, form, counts, pend, targets) {
-    var miss = [];
+    var miss = [], configured=contractFor(detail);
     function missing(text,key){miss.push(text);if(targets)targets.push(key);}
     detail.signs.forEach(function (s) {
       var ef = effective(detail, form, s.slot_no), ex = expected(detail, s.slot_no), code = (detail.catalogue[s.sign_id] || {}).code || ("slot " + s.slot_no);
@@ -166,6 +173,20 @@
     if (form.job.scrap_sign && !txt(f1.scrap_sign_size)) missing("Scrap sign size is missing.", "field|"+first+"|scrap_sign_size");
     if (form.job.scrap_post && !txt(f1.scrap_post_size)) missing("Scrap post size is missing.", "field|"+first+"|scrap_post_size");
     if (form.job.scrap_foundation && !txt(f1.scrap_foundation_size)) missing("Scrap foundation size is missing.", "field|"+first+"|scrap_foundation_size");
+    if(configured){
+      const lines=[{key:'field:notes',label:T('Notes'),value:form.job.notes}];
+      detail.signs.forEach(s=>{
+        const slot=s.slot_no, ex=expected(detail,slot), vals=form.items[slot]||{};
+        const labels={sign_size_mm:'Sign size (mm)',sign_thickness_mm:'Sign thickness (mm)',post_height_mm:'Post height (mm)',post_mounting_height_mm:'Mounting height (mm)',post_thickness_mm:'Post thickness (mm)',fnd_l_mm:'Length L (mm)',fnd_w_mm:'Width W (mm)',fnd_h_mm:'Height H (mm)'};
+        for(const [k,label] of Object.entries(labels))lines.push({key:'field:'+k,label:T('Sign {1}: {2}',slot,T(label)),target:'field|'+slot+'|'+k,value:vals[k],applies:k.startsWith('post_')?ex.post>0:k.startsWith('fnd_')?ex.foundation>0:true});
+        for(const [k,label,allowed,rows] of [['reflectivity','Reflective test',detail.reflectiveEnabled===true,detail.reflective],['chromaticity','Chromaticity test',detail.chromaticityEnabled===true,detail.chromaticity]]){
+          const verified=(rows||[]).some(t=>t.proposal_sign_id===s.id&&(detail.photos||[]).some(p=>p.id===t.photo_id));
+          const applies=configured.meter?configured.meter[k]===true:allowed;
+          lines.push({key:'test:'+k,label:T('Sign {1}: {2}',slot,T(label)),allowed:applies,verifiedPhotoReceipt:verified});
+        }
+      });
+      controls.missing(configured,lines).forEach(x=>missing(T('Required: {1}',x.label),x.target));
+    }
     return miss;
   }
 
@@ -176,10 +197,18 @@
     try {
       var d=await getDraft(jobId);if(!d||(!d.dirty&&!d.submitRequested))return;
       var detail = await kvGet("jobdetail:" + jobId); if (!detail) detail = await loadDetail(jobId);
-      var me = A.getMe();
+      var me = A.getMe(), configured=contractFor(detail);
+      if(root.TeamFormPolicySource){
+        if(detail.formControlsLoadedFor!==me?.email||detail.formControlsLoadedTeam!==(me?.team||null))throw Error("Reopen this job to verify the team rules before syncing.");
+        const latest=await controls.load("install",jobId,me.email);
+        if(A.getMe()?.email!==me.email||A.getMe()?.team!==me.team)throw Error("The active login changed.");
+        if((latest||configured)&&(!controls.sameStamp(controls.stamp(latest,me.email,detail.job.team),controls.stamp(configured,me.email,detail.job.team))||
+           !controls.sameStamp(d.formGuard,controls.stamp(configured,me.email,detail.job.team))))throw Error("This draft could not be verified against the current form. Your edits were kept. Reopen the work before syncing.");
+      }
       if (d.dirty) {
         var jobPatch = { scrap_sign: !!d.job.scrap_sign, scrap_post: !!d.job.scrap_post, scrap_foundation: !!d.job.scrap_foundation,
           scrap_sign_qty: d.job.scrap_sign ? scrapQty(d.job, "scrap_sign") : 0, scrap_post_qty: d.job.scrap_post ? scrapQty(d.job, "scrap_post") : 0, scrap_foundation_qty: d.job.scrap_foundation ? scrapQty(d.job, "scrap_foundation") : 0, notes: txt(d.job.notes) };
+        if(configured)jobPatch=controls.visiblePatch(configured,jobPatch);
         if (me.role === "install" && detail.job.status === "not_started") jobPatch.status = "in_progress";
         var u;
         if(d.managerEntry && me.role==="head_manager"){
@@ -200,7 +229,8 @@
             sign_size_mm: txt(v.sign_size_mm), sign_thickness_mm: txt(v.sign_thickness_mm), post_height_mm: v.post_height_mm == null ? null : v.post_height_mm, post_mounting_height_mm: v.post_mounting_height_mm == null ? null : v.post_mounting_height_mm,
             post_thickness_mm: txt(v.post_thickness_mm), fnd_l_mm: v.fnd_l_mm == null ? null : v.fnd_l_mm, fnd_w_mm: v.fnd_w_mm == null ? null : v.fnd_w_mm, fnd_h_mm: v.fnd_h_mm == null ? null : v.fnd_h_mm,
             scrap_sign_size: txt(v.scrap_sign_size), scrap_post_size: txt(v.scrap_post_size), scrap_foundation_size: txt(v.scrap_foundation_size), remarks: txt(v.remarks) };
-          var up = await db.from("install_items").upsert(row, { onConflict: "job_id,proposal_sign_id" });
+          if(configured)row=controls.visiblePatch(configured,row);
+          var up = await db.from("install_items").upsert(row, { onConflict: "job_id,proposal_sign_id",defaultToNull:false });
           if (up.error) throw up.error;
         }
         d=await Store.kvChange(draftKey(jobId),function(latest){if(latest&&d.managerEntry&&me.role==="head_manager"&&latest.managerExpectedAt===d.managerExpectedAt)latest.managerExpectedAt=detail.job.updated_at;if(latest && latest.editId===d.editId){latest.dirty=false;latest.lastError=null;if(me.role==="install")latest.serverSavedAt=detail.job.updated_at;if(d.managerEntry&&me.role==="head_manager")latest.managerSavedAt=detail.job.updated_at;}return latest;});await kvSet("jobdetail:"+jobId,detail);emit();if(!d)return;if(d.dirty){again=true;return;}
@@ -470,11 +500,16 @@
     var detail;
     try { detail = await loadDetail(jobId); } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(backBtn()); return; }
     if(fromManager && (detail.offline || navigator.onLine===false || !["not_started","in_progress"].includes(detail.job.status))){status.textContent=detail.offline||navigator.onLine===false?window.SignageLanguage.t("Connect to open this installation job."):window.SignageLanguage.t("This job has left the entry list. Open Review installations to see submitted work.");A.view.appendChild(A.btn(window.SignageLanguage.t("Back to Installation list"),function(){location.hash="#installation-entry";},"grey"));return;}
-    var job = detail.job, locked = !isOfficeUser && !(job.status === "not_started" || job.status === "in_progress");
+    var configured=contractFor(detail), job = detail.job, locked = !isOfficeUser && !(job.status === "not_started" || job.status === "in_progress");
     status.className = "msg"; status.textContent = detail.offline ? window.SignageLanguage.t("Offline: the job is shown from this phone. Everything you enter is saved here and sent later.") : "";
 
     // ---- form state (from the draft if there is one, else from the database)
     var draft = await getDraft(jobId);
+    const nowGuard=controls?.stamp(configured,me?.email,job.team);
+    if(root.TeamFormPolicySource&&draft&&(configured||draft.formGuard)&&!controls.sameStamp(draft.formGuard,nowGuard)){
+      status.className="msg bad";status.textContent=T("A different login or form version has an unsynced draft for this job. The draft was kept and was not opened or sent.");
+      A.view.appendChild(backBtn());return;
+    }
     var localBeforeReturn=!isOfficeUser && draft && (draft.returnedAtSeen||null)!==(job.returned_at||null);
     if(localBeforeReturn)locked=true;
     var form = draft ? { job: draft.job, items: draft.items } : { job: { scrap_sign: job.scrap_sign, scrap_sign_qty: job.scrap_sign_qty, scrap_post: job.scrap_post, scrap_post_qty: job.scrap_post_qty, scrap_foundation: job.scrap_foundation, scrap_foundation_qty: job.scrap_foundation_qty, notes: job.notes }, items: {} };
@@ -499,6 +534,7 @@
     var ownReflectiveQueued=(await PhotoQueue.all()).filter(ownReflective);
     if(!status.isConnected||location.hash!==hash)return;
     function addReflective(sign){
+      if(controls?.visible(configured,"test:reflectivity")===false)return null;
       if(!root.ReflectiveTest||!Array.isArray(detail.reflective)||detail.reflectiveLoadedFor!==me.email)return null;
       if(!detail.reflectiveEnabled&&!detail.reflective.some(t=>t.proposal_sign_id===sign.id)&&!ownReflectiveQueued.some(it=>it.meta.reflective.proposalSignId===sign.id))return null;
       var scopedGrade=detail.reflectiveColourTrial===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email&&root.ReflectivityGrade;
@@ -533,6 +569,7 @@
       });reflectiveCards.set(sign.id,entry);return entry.node;
     }
     function addChroma(sign){
+      if(controls?.visible(configured,"test:chromaticity")===false)return null;
       if(!root.ChromaticityTest||!Array.isArray(detail.chromaticity)||detail.chromaticityLoadedFor!==me.email)return null;
       var c=root.ChromaticityTest.mount({editable:detail.chromaticityEnabled&&!locked&&me.role==='install',phoneImport:phoneImport,canEdit:canChroma,canRecover:reflectiveCanRecover,
         syncedPhoto:reflectivePhoto,queuedPhoto:function(it){var thumb=localThumbs.get(it.id);return thumb?A.btn(T('View tester photo'),function(){if(root.Viewer)Viewer.open({url:thumb.u,canRemove:false});},'grey small'):null;},
@@ -570,7 +607,7 @@
     function keyboardLayout(){if(!actionBar)return;var el=document.activeElement, v=root.visualViewport;actionBar.classList.toggle('install-action-keyboard',!!v && root.innerHeight-v.height>120 && !!el && el.matches('input:not([type=checkbox]):not([type=file]),textarea'));}
 
     var d0 = draft || { dirty: false, submitRequested: false, lastError: null };
-    function persist(extra) {var body=structuredClone({job:form.job,items:form.items}),editId=PhotoQueue.uuid();return notePersist(Store.kvChange(draftKey(jobId),function(latest){return Object.assign(latest||{submitRequested:false,lastError:null},body,{dirty:true,editId:editId,returnedAtSeen:job.returned_at||null,managerEntry:fromManager,managerExpectedAt:fromManager?(latest?.managerExpectedAt||detail.job.updated_at):null},extra||{});}));}
+    function persist(extra) {var body=structuredClone({job:form.job,items:form.items}),editId=PhotoQueue.uuid();return notePersist(Store.kvChange(draftKey(jobId),function(latest){return Object.assign(latest||{submitRequested:false,lastError:null},body,{dirty:true,editId:editId,formGuard:nowGuard,returnedAtSeen:job.returned_at||null,managerEntry:fromManager,managerExpectedAt:fromManager?(latest?.managerExpectedAt||detail.job.updated_at):null},extra||{});}));}
     function changed() {if(locked)return;clearTimeout(saveTimer);persist().then(function(){savedLine.textContent=window.SignageLanguage.t("Saved on this phone");},function(){savedLine.textContent=window.SignageLanguage.t("Not saved on this phone");});savedLine.className="note";saveTimer=setTimeout(function(){if(!localSaveFailed && navigator.onLine!==false)syncJob(jobId);},500);}
 
 
@@ -617,12 +654,14 @@
 
     function fld(label, input) { return h("label", { class: "fld" }, h("span", { text: window.SignageLanguage.t(label) }), input); }
     function numInput(slot, key, label, ph) {
+      if(controls?.visible(configured,"field:"+key)===false)return document.createDocumentFragment();
       var it = form.items[slot] = form.items[slot] || {}, i = h("input", { type: "number", min: "0", inputmode: "numeric" }); i.value = it[key] == null ? "" : it[key]; if (ph) i.placeholder = ph; if (locked) i.disabled = true;
-      i.oninput = function () { var n = int(i.value); it[key] = Number.isNaN(n) ? null : n; changed(); refresh(); }; fieldTargets["field|"+slot+"|"+key]=i; return fld(label, i);
+      i.oninput = function () { var n = int(i.value); it[key] = Number.isNaN(n) ? null : n; changed(); refresh(); }; fieldTargets["field|"+slot+"|"+key]=i; return fld(controls?.required(configured,"field:"+key)?T("{1} (required)",T(label)):label,i);
     }
     function textInput(slot, key, label) {
+      if(controls?.visible(configured,"field:"+key)===false)return document.createDocumentFragment();
       var it = form.items[slot] = form.items[slot] || {}, i = h("input", { type: "text" }); i.value = it[key] || ""; if (locked) i.disabled = true;
-      i.oninput = function () { it[key] = i.value; changed(); refresh(); }; fieldTargets["field|"+slot+"|"+key]=i; return fld(label, i);
+      i.oninput = function () { it[key] = i.value; changed(); refresh(); }; fieldTargets["field|"+slot+"|"+key]=i; return fld(controls?.required(configured,"field:"+key)?T("{1} (required)",T(label)):label,i);
     }
 
     // ---- photo control (saved on the phone first, uploaded in the background)
@@ -708,7 +747,7 @@
       reflectiveCards.forEach(function(entry,id){entry.draw((detail.reflective||[]).filter(function(t){return t.proposal_sign_id===id;}),queuedRows.filter(function(it){return it.meta.reflective?.proposalSignId===id;}),reflectiveCurrent());});
       chromaCards.forEach(function(entry,id){entry.draw((detail.chromaticity||[]).filter(function(t){return t.proposal_sign_id===id;}),queuedRows.filter(function(it){return it.meta.chromaticity?.proposalSignId===id;}),canChroma());});
       pend=pendingCounts(queuedRows); var current=view[1];
-      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = window.SignageLanguage.t("{1} saved{2} (need {3})",(counts[k] || 0),(w ? ", " + w + " waiting to upload" : ""),(ui.min)); if (ui.drawSaved) ui.drawSaved(); ui.drawQueued(); });
+      Object.keys(photoUi).forEach(function (k) { var ui = photoUi[k], n = have(k), w = pend[k] || 0; ui.text.className = n >= ui.min ? "note ok" : "note bad"; ui.text.textContent = configured&&ui.min===0?T("Optional · {1} saved{2}",counts[k]||0,w?T(", {1} waiting to upload",w):""):T("{1} saved{2} (need {3})",counts[k]||0,w?", "+w+" waiting to upload":"",ui.min); if (ui.drawSaved) ui.drawSaved(); ui.drawQueued(); });
       queueNote.textContent = pend.total ? window.SignageLanguage.t("{1} photo(s) waiting to upload. They upload by themselves when there is signal.",(pend.total)) : "";
       var targets=[], miss = problems(detail, form, counts, pend, targets);
       if(actionBar){
@@ -729,7 +768,8 @@
     // ---- before / during (whole job)
     A.view.appendChild(h("h3", { text: window.SignageLanguage.t("1. Before and during") }));
     var jc = h("div", { class: "card2" });
-    ["before", "during"].forEach(function (c) { if (rulesBy[c]) jc.appendChild(photoControl(rulesBy[c], 0)); });
+    var wholeJob=configured?detail.rules.filter(r=>r.owner_type==='install'&&r.per==='job'):['before','during'].map(c=>rulesBy[c]).filter(Boolean);
+    wholeJob.forEach(r=>jc.appendChild(photoControl(r,0)));
     A.view.appendChild(jc);
 
     // ---- each sign slot
@@ -748,7 +788,7 @@
         fillFactoryBlanks(detail, form, s, factoryMeasurements(fi, s));
       card.appendChild(textInput(s.slot_no, "sign_size_mm", T("Sign size (mm)")));
       card.appendChild(textInput(s.slot_no, "sign_thickness_mm", T("Sign thickness (mm)")));
-      detail.rules.filter(function (r) { return r.per === "sign" && r.part === "sign"; }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
+      detail.rules.filter(function (r) { return r.per === "sign" && (r.part === "sign" || (configured&&!r.part)); }).forEach(function (r) { card.appendChild(photoControl(r, s.slot_no)); });
       var reflectiveCard=addReflective(s);if(reflectiveCard)card.appendChild(reflectiveCard);
       var chromaCard=addChroma(s);if(chromaCard)card.appendChild(chromaCard);
       if (ex.post > 0) {
@@ -788,7 +828,7 @@
     A.view.appendChild(sc);
     var notes = h("textarea", { rows: "2", class: "full" }); notes.value = form.job.notes || ""; if (locked) notes.disabled = true;
     notes.oninput = function () { form.job.notes = notes.value; changed(); };
-    A.view.appendChild(fld(window.SignageLanguage.t("Notes"), notes));
+    if(controls?.visible(configured,"field:notes")!==false)A.view.appendChild(fld(window.SignageLanguage.t("Notes"), notes));
     A.view.appendChild(checklist); A.view.appendChild(queueNote); A.view.appendChild(savedLine);
 
     if (!locked) {

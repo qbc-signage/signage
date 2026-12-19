@@ -25,13 +25,17 @@
   async function show() {
     A.clear();
     var status = h("div", { class: "msg", text: window.SignageLanguage.t("Loading...") });
-    A.view.appendChild(h("h2", { text: window.SignageLanguage.t("Photo rules") })); A.view.appendChild(status);
+    A.view.appendChild(h("h2", { text: window.SignageLanguage.t(['head_manager','office'].includes(A.getMe()?.role)&&root.TeamFormControlsPreview?'Form and photo rules':'Photo rules') })); A.view.appendChild(status);
     var rows = [];
     try {
       var r = await db.from("photo_rules").select("owner_type,per,part,category,label,min_count,pdf_group,sort_order").order("owner_type").order("sort_order").range(0, 999);
       if (r.error) throw r.error; rows = r.data || [];
     } catch (e) { status.className = "msg bad"; status.textContent = window.SignageLanguage.t("Error: {1}",(e.message || e)); A.view.appendChild(A.backBtn()); return; }
     status.textContent = "";
+    if(['head_manager','office'].includes(A.getMe()?.role)&&root.TeamFormControlsPreview){
+      const controls=h('div'); A.view.appendChild(controls); void root.TeamFormControlsPreview.mount(controls,rows);
+      A.view.appendChild(h('h3',{text:root.SignageLanguage.t('Shared photo types and minimums')}));
+    }
     A.view.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("These rules decide which photos the survey and installation checklists ask for, and the minimum number of each. Removing a rule does not delete photos already taken.") }));
     var msg = h("div", { class: "msg" }), body = h("div");
     A.view.appendChild(msg); A.view.appendChild(body);
