@@ -7,13 +7,14 @@ async function ready(){try{const c=await caches.open(cacheName);return (await Pr
 async function preload(){if(!navigator.serviceWorker?.controller)throw Error('Offline cache unavailable');const c=await caches.open(cacheName);await Promise.all(files.map(f=>c.match(path(f)).then(v=>v||c.add(path(f)))));return ready();}
 let lib;function engine(){if(root.Tesseract)return Promise.resolve(root.Tesseract);if(lib)return lib;lib=new Promise((ok,fail)=>{const s=document.createElement('script');s.src=path(files[0]);s.onload=()=>root.Tesseract?ok(root.Tesseract):fail(Error('No reader'));s.onerror=()=>fail(Error('No reader'));document.head.append(s);}).catch(e=>{lib=null;throw e;});return lib;}
 function masks(source,N=128){const c=C(N,N),ctx=c.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,N,N);ctx.drawImage(source,0,0,N,N);const z=ctx.getImageData(0,0,N,N).data;
- const red=new Uint8Array(N*N),strict=new Uint8Array(N*N),blue=new Uint8Array(N*N),green=new Uint8Array(N*N),gold=new Uint8Array(N*N),pale=new Uint8Array(N*N),gray=new Float32Array(N*N),v=new Float32Array(N*N);
+ const red=new Uint8Array(N*N),strict=new Uint8Array(N*N),blue=new Uint8Array(N*N),green=new Uint8Array(N*N),gold=new Uint8Array(N*N),amber=new Uint8Array(N*N),pale=new Uint8Array(N*N),gray=new Float32Array(N*N),v=new Float32Array(N*N);
  for(let j=0;j<v.length;j++){const k=j*4,r=z[k]/255,g=z[k+1]/255,b=z[k+2]/255,m=Math.max(r,g,b),n=Math.min(r,g,b),s=(m-n)/(m+.001);v[j]=m;gray[j]=.299*r+.587*g+.114*b;
  red[j]=r>.29&&s>.37&&r>1.31*g+.042&&r>1.22*b+.02;strict[j]=red[j]&&r>1.74*g+.032&&r>1.37*b+.018&&s>.56;
  blue[j]=b>r*1.19+.035&&b>g*1.1&&s>.20&&m>.21;
  green[j]=g>r*.99&&g>b*1.43&&g>.43&&s>.32;gold[j]=r>.43&&g>.32&&g>r*.61&&b<g*.65&&s>.25;
+ amber[j]=r>.22&&g>r*.55&&r>g*.99&&b<g*.70&&s>.29;
  pale[j]=s<.31&&m>.53;}
- return {N,c,red,strict,blue,green,gold,pale,gray,v};}
+ return {N,c,red,strict,blue,green,gold,amber,pale,gray,v};}
 function bbox(arr,N){let n=0,x1=N,x2=0,y1=N,y2=0;for(let i=0;i<arr.length;i++)if(arr[i]){const x=i%N,y=(i/N)|0;n++;x1=Math.min(x1,x);x2=Math.max(x2,x);y1=Math.min(y1,y);y2=Math.max(y2,y);}return {n,x1,x2,y1,y2,w:x2-x1+1,h:y2-y1+1};}
 const sum=a=>a.reduce((s,v)=>s+v,0);
 function band(m,N,b,lo,hi){let n=0,w=0;for(let y=b.y1+Math.ceil(lo*b.h);y<=Math.min(b.y2,b.y1+hi*b.h);y++){for(let x=b.x1;x<=b.x2;x++){n+=m[y*N+x];w++;}}return n/Math.max(1,w);}
@@ -40,6 +41,27 @@ function tri(m){const {N}=m;for(const mask of [m.strict,m.red]){const b=bbox(mas
  for(const j of draft)if(!a.red[j]&&a.v[j]<cut)fg[j]=1;else if(a.red[j])redSign++;
  return {down,fg,redSign,green:sum(m.green)/m.green.length};
  }return null;}
+// The left/right narrowing row may contain grouped artwork. Check both long
+// strokes across the face: one straight, the other moves outward down the sign.
+// Different triangles (two bent sides, a branch, crossbar) stay in the old checks.
+function narrowingGlyph(tr){
+ if(tr.down||tr.redSign>55)return false;
+ const f=tr.fg,N=112,rr=[];
+ for(let y=47;y<=88;y+=2){const runs=[];
+  for(let x=35;x<=77;x++)if(f[y*N+x]){const a=x;while(x<77&&f[y*N+x+1])x++;runs.push([a,x]);}
+  if(runs.length!==2||runs.some(([a,b])=>b-a<2||b-a>10)||runs[1][0]-runs[0][1]<4)return false;
+  rr.push(runs.map(([a,b])=>(a+b)/2));}
+ let other=0,total=0;for(let y=39;y<=91;y++)for(let x=10;x<102;x++)if(f[y*N+x]){total++;if(x<39||x>73)other++;}
+ if(total<260||other>total*.09)return false;
+ const med=(start,end,k)=>rr.slice(start,end).map(v=>v[k]).sort((a,b)=>a-b)[Math.floor((end-start)/2)];
+ const from=[med(0,5,0),med(0,5,1)],to=[med(15,21,0),med(15,21,1)];
+ if(from[1]-from[0]>17||to[1]-to[0]<from[1]-from[0]+4||to[1]-to[0]>30)return false;
+ for(const fixed of [0,1]){const k=1-fixed,dir=fixed===0?1:-1,move=(to[k]-from[k])*dir,sv=rr.map(q=>q[fixed]),dv=rr.map(q=>q[k]*dir);
+  if(Math.max(...sv)-Math.min(...sv)<=3&&move>=4.5&&move<=12&&dv.slice(1).every((v,j)=>v>=dv[j]-1.5)&&
+    Math.abs(med(5,8,k)-from[k])<=3&&Math.abs(med(12,15,k)-to[k])<=3)return k===0?'left':'right';
+ }
+ return false;
+}
 function circle(m,key){const N=m.N,arr=m[key],b=bbox(arr,N);if(b.h<48||b.w<48||b.n<N*N*.06)return null;
  const mid=interior(arr,N,b,.22),corner=[];for(const [x,y] of [[.08,.08],[.92,.08],[.08,.92],[.92,.92]]){let n=0,k=0;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++){const xx=clamp(Math.round(b.x1+x*b.w)+i,0,N-1),yy=clamp(Math.round(b.y1+y*b.h)+j,0,N-1);k++;n+=arr[yy*N+xx];}corner.push(n/k);}
  if(corner.some(k=>k>.53)|| (key==='red'&&mid>.17) || (key==='blue'&&mid<.24))return null;
@@ -193,7 +215,11 @@ function countdown(source){
  if(frac(.07,.14,.20,.86)<.56||frac(.80,.14,.93,.86)<.54||frac(.22,.06,.78,.19)<.56)return null;
  const m=masks(extract(source,[x1/N,y1/N,w/N,h/N]),N),levels=[];for(let j=0;j<m.blue.length;j++)if(m.blue[j]||m.green[j])levels.push(m.gray[j]);
  levels.sort((a,b)=>a-b);const cut=Math.max(.46,levels[levels.length>>1]+.15),ink=Uint8Array.from(m.blue,(v,j)=>!v&&!m.green[j]&&(m.pale[j]||m.gold[j])&&m.gray[j]>cut?1:0);
- const groups=[];
+ // Confirm the whole pattern against a second, panel-relative mask. A shaded
+ // amber stroke can be below the fixed white/gold cut and still be a real bar.
+ const shadowCut=levels[levels.length>>1]+.145;
+ const relative=Uint8Array.from(ink,(q,j)=>q||(!m.blue[j]&&!m.green[j]&&m.amber[j]&&m.gray[j]>shadowCut)?1:0);
+ function scan(ink){const groups=[];
  for(let sk=-.52;sk<.53;sk+=.035){if(Math.abs(sk)<.14)continue;const sweep=[];
   for(let y=8;y<58;y++){let hit=0,left=0,right=0;
    for(let x=13;x<51;x++){const t=y+Math.round((x-31.5)*sk);if(t<4||t>=60)continue;const q=ink[t*N+x];hit+=q;if(x<24)left+=q;if(x>39)right+=q;}
@@ -205,10 +231,19 @@ function countdown(source){
   if(centers.length===3&&Math.abs(centers[2]-2*centers[1]+centers[0])>4)continue;
   groups.push({n:runs.length,sk,runs,score:runs.reduce((v,z)=>v+z.peak*(z.end-z.start+1),0)});
  }
- groups.sort((x,y)=>y.score-x.score);const best=groups[0];if(!best||best.score<75)return null;
+ groups.sort((x,y)=>y.score-x.score);const best=groups[0];if(!best)return null;
  const conflict=groups.find(g=>(g.n!==best.n||Math.sign(g.sk)!==Math.sign(best.sk))&&g.score>=best.score*.82);
  let stray=0,n=0;for(let x=13;x<51;x++)for(let y=9;y<57;y++)if(ink[y*N+x]){n++;const aligned=y-Math.round((x-31.5)*best.sk);if(!best.runs.some(z=>aligned>=z.start-2&&aligned<=z.end+2))stray++;}
- return conflict||stray>n*.26?{unclear:true}:{bars:best.n,variant:'W'+(112-best.n),lean:best.sk<0?'risesRight':'fallsRight'};
+ return {...best,unclear:!!conflict||stray>n*.26};}
+ const standard=scan(ink), shadow=scan(relative), enough=x=>x&&x.score>=75&&!x.unclear;
+ if(!standard&&!shadow)return null;
+ const agrees=standard&&shadow&&standard.n===shadow.n&&Math.sign(standard.sk)===Math.sign(shadow.sk);
+ const extendsThree=shadow?.n===3&&standard?.n===2&&enough(shadow)&&enough(standard)&&
+   Math.abs(shadow.sk-standard.sk)<.18&&standard.runs.every(r=>shadow.runs.some(t=>Math.abs(r.start+r.end-t.start-t.end)<=6))&&
+   shadow.runs.every(r=>r.peak>=31&&r.end-r.start>=2);
+ if(!extendsThree&&!(agrees&&enough(standard)&&enough(shadow)))return {unclear:true};
+ const best=extendsThree?shadow:standard;
+ return {bars:best.n,variant:'W'+(112-best.n),lean:best.sk<0?'risesRight':'fallsRight'};
 }
 // School zone board: an upper red-ring speed sign and a separate pale, lettered
 // plaque on a yellow-green backing. Other speed limits don't use this branch.
@@ -239,8 +274,9 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
  }
  const marker=expanded&&(blue>.20||sum(m.green)/m.green.length>.25)?countdown(source):null;
  if(marker){const key='W109-L/R W110-L/R W111-L/R',r=record(offered,key,/^countdown markers$/i);
-  return r&&!marker.unclear?{rows:[r],detail:'countdown',reading:marker,familyCode:'W110'}:{rows:[],detail:'countdownUnclear',familyCode:r?'W110':null};
+  return r&&!marker.unclear?{rows:[r],detail:'countdown',reading:marker,familyCode:key}:{rows:[],detail:'countdownUnclear',familyCode:r?key:null};
  }
+ if(region==='amberWarning')return {rows:[],detail:'triangle'};
  if(region==='entryCircle'){const r=record(offered,'R117',/^no entry\s*$/i);return {rows:r&&noEntry(source)?[r]:[],detail:'noEntry'};}
  if(region==='stopOctagon'){
   const r=record(offered,'R100',/^stop\s*$/i);if(!r)return {rows:[]};
@@ -261,6 +297,8 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
    const art=(await readArt(r))?.tri;const ok=art?.down&&sum(tr.fg)>22&&near(tr.fg,art.fg,112)<.058;
    return {rows:ok?[r]:[],detail:'triangle'};}
   if(tr&&!tr.down){
+   const taper=expanded&&narrowingGlyph(tr), width=taper&&record(offered,'W204-L/R',/^roadway narrows on left/i);
+   if(width)return {rows:[width],detail:'narrowSide',reading:taper};
    const codes=[...(expanded?[['W108',/^roundabout$/i]]:[]),['W410',/speed hump/i],['W103-L/R',/side intersection/i],['W104-L/R',/staggered intersection/i],['W105-L/R',/no through roadway/i],['W438',/speed humps.*school/i]];
    const scores=[];for(const [id,n] of codes){const r=record(offered,id,n);if(!r)continue;const x=(await readArt(r))?.tri;if(!x||x.down)continue;
     if(id==='W438'&&tr.green<.034||id==='W410'&&tr.green>.052)continue;

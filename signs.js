@@ -86,7 +86,7 @@
       var inner = h("div", { class: "modal-in" });
       var search = h("input", { type: "search", placeholder: window.SignageLanguage.t("Search code or name"), "aria-label":window.SignageLanguage.t("Search code or name"), class: "full" });
       var offered=rows.filter(function(s){return !hidden(s);});
-      var openingHash=location.hash, pickerAccount=A.getMe()?.email, didPick=false;
+      var openingHash=location.hash, pickerAccount=A.getMe()?.email, didPick=false, reviewPick=null;
       function close(){window.removeEventListener('hashchange',close); box.remove();}
       function choose(sign){if(didPick||!box.isConnected||location.hash!==openingHash||pickerAccount!==A.getMe()?.email)return;didPick=true;close();onPick(sign);}
       if(options?.surveyPhoto)window.addEventListener('hashchange',close,{once:true});
@@ -105,7 +105,11 @@
         res.slice(0, LIMIT).forEach(function (s) {
           var item = h("div", { class: "pick" }, Signs.thumb(s, 56),
             h("div", null, h("b", { text: s.code }), h("div", { text: s.name })));
-          item.onclick = function () { choose(s); };
+          item.onclick = function () {
+            if(!reviewPick){choose(s);return;}
+            if(!box.isConnected||location.hash!==openingHash||pickerAccount!==A.getMe()?.email)return;
+            var review=reviewPick;reviewPick=null;review(s);
+          };
           list.appendChild(item);
         });
         if (res.length > LIMIT) list.appendChild(h("p", { class: "note", text: window.SignageLanguage.t("Showing {1} of {2}. Type more to narrow.",(LIMIT),(res.length)) }));
@@ -113,9 +117,13 @@
       }
       search.oninput = group.onchange = render;
       if(options?.surveyPhoto&&root.SurveySignPhoto){
-        var manualFields=h('div',{class:'sign-photo-manual'},search,groupField,list);
+        var editHint=h('p',{class:'note',text:window.SignageLanguage.t('Choose a replacement, then confirm it against the photo.'),hidden:''});
+        var back=A.btn(window.SignageLanguage.t('Back to the photo'),function(){if(!reviewPick)return;var review=reviewPick;reviewPick=null;review(null);},'grey small');back.hidden=true;
+        var manualFields=h('div',{class:'sign-photo-manual'},editHint,back,search,groupField,list);
         var heading=h('div',{class:'sign-photo-picker-title'},h('b',{text:window.SignageLanguage.t('Choose the Survey sign')}),A.btn(window.SignageLanguage.t('Close'),close,'grey small'));
-        inner.append(heading,root.SurveySignPhoto.mount(offered,{onPick:choose,previewOnly:options.trialPreviewOnly,autoPhoto:options.autoPhoto,initialPhoto:options.initialPhoto,photoMode:function(v){manualFields.hidden=v;},manual:function(code){search.value=code||'';if(code)group.value='';render();search.focus();}}),manualFields);
+        inner.append(heading,root.SurveySignPhoto.mount(offered,{onPick:choose,previewOnly:options.trialPreviewOnly,autoPhoto:options.autoPhoto,initialPhoto:options.initialPhoto,
+          photoMode:function(v){manualFields.hidden=v;if(v){reviewPick=null;editHint.hidden=back.hidden=true;}},
+          manual:function(code,review){reviewPick=typeof review==='function'?review:null;editHint.hidden=back.hidden=!reviewPick;search.value=code||'';if(code||reviewPick)group.value='';render();search.focus();if(reviewPick)search.select();}}),manualFields);
       }else{
         inner.appendChild(search); inner.appendChild(groupField); inner.appendChild(list);
         inner.appendChild(A.btn(window.SignageLanguage.t("Close"), close, "grey"));

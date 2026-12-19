@@ -58,6 +58,17 @@ async function rank(image,rows,current=()=>true){
   const ref=await fetchRef(row);if(!ref.length)return;const score=Math.min(...ref.map((x,j)=>distance(query[0],x)+j*.05));if(score<=MIN_SIM)scored.push({row,score});}));}
  return scored.sort((a,b)=>a.score-b.score||String(a.row.id).localeCompare(String(b.row.id))).slice(0,3).map(x=>x.row);
 }
+function permitted(rows){return rows.filter(r=>r.code&&r.code!=='UNKNOWN'&&r.is_hidden!==true&&r.sign_categories?.is_hidden!==true);}
+function closeFamily(rows,code){const v=permitted(rows).filter(r=>String(r.code).trim().toUpperCase()===code);return v.length===1?v[0]:null;}
+function touchedSameFace(region,corners,src){
+ if(!region)return false;const xs=corners.map(p=>p[0]/src.width),ys=corners.map(p=>p[1]/src.height),l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys);
+ const width=Math.max(0,Math.min(r,region.x+region.w)-Math.max(l,region.x));
+ const height=Math.max(0,Math.min(b,region.y+region.h)-Math.max(t,region.y));
+ return width*height>=.69*Math.max((r-l)*(b-t),region.w*region.h);
+}
+function scopedFamily(rows,hint){
+ return hint?closeFamily(rows,String(hint).trim().toUpperCase()):null;
+}
 // Inverse homography from a rectangle into four ordered photo corners. No photo bytes leave the client.
 function warp(source,p){
  const dl=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);const [p0,p1,p2,p3]=p;
@@ -80,7 +91,7 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
  const file=h('input',{type:'file',accept:'image/*',capture:'environment','aria-label':T('Choose sign photo')}), fileText=h('span',{text:T('Take or choose photo')});
  const frame=h('div',{class:'sign-photo-frame',hidden:'','aria-label':T('Crop the sign face'),dir:'ltr'}), draw=canvas(1,1);frame.append(draw);
  const names=['Top-left crop corner','Top-right crop corner','Bottom-right crop corner','Bottom-left crop corner'];
- let src=null,corners=[],run=0,inProgress=false,chosen=null,focusRegion=null,familyCode=null;
+ let src=null,corners=[],run=0,inProgress=false,chosen=null,focusRegion=null,familyCode=null,manualCrop=false,closestRow=null;
  const locate=h('div',{class:'sign-locate',hidden:''}),whole=h('img',{alt:T('Original sign photo'),class:'sign-locate-image'}),markers=h('div',{class:'sign-locate-markers'});locate.append(whole,markers);
  const mode=autoPhoto&&!!root.SurveySignLocate;
  const caption=h('small',{class:'note',text:T('Catalogue suggestions')});
@@ -89,7 +100,19 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
  const scan=App.btn(T('Find matching signs'),doRank,'small');scan.hidden=true;
  const offline=App.btn(T('Download text reader for offline use'),async()=>{if(!root.SurveySignHybrid)return;offline.disabled=true;status.textContent=T('Downloading the text reader…');try{if(!await root.SurveySignHybrid.preload())throw Error('Could not download');offline.hidden=true;status.textContent=T('Text and number scanning is ready offline on this phone.');}catch{status.textContent=T('Offline text reading is not ready. Use catalogue search or try when connected.');}finally{offline.disabled=false;}},'grey small');
  if(root.SurveySignHybrid)root.SurveySignHybrid.ready().then(v=>{if(v)offline.hidden=true;});else offline.hidden=true;
- const adjust=App.btn(T(mode?'Check the sign area':'Adjust sign crop'),()=>{if(!src)return;if(mode){result.hidden=true;adjust.hidden=true;void autoFind(true);return;}run++;result.hidden=true;frame.hidden=false;scan.hidden=false;chosen=null;paint();status.textContent=T('Move the four dots to the corners of the sign face.');},'grey small');adjust.hidden=true;
+ const adjust=App.btn(T(mode?'Check the sign area':'Adjust sign crop'),()=>{if(!src)return;if(mode){result.hidden=true;adjust.hidden=true;manualCrop=false;void autoFind(true);return;}openManualCrop();},'grey small');adjust.hidden=true;
+ const manualBox=App.btn(T('Adjust sign crop'),openManualCrop,'grey small');manualBox.hidden=true;
+ const editClosest=App.btn(T('Edit suggested reference'),editReference,'grey small');editClosest.hidden=true;
+ function editReference(){if(inProgress||!pane.isConnected||result.hidden)return;
+  body.hidden=true;photoMode(false);
+  manual(chosen?.code||closestRow?.code||'',row=>{if(!pane.isConnected)return;photoMode(true);body.hidden=false;
+   if(row){readout.hidden=true;caption.textContent=T('Edited reference · Check and confirm');status.textContent=T('Compare your edited reference with the photo before confirming.');choices.replaceChildren();const b=option(row);select(row,b);}
+   (row?use:editClosest).focus();
+  });
+ }
+ function openManualCrop(){if(!src||inProgress)return;run++;manualCrop=true;result.hidden=locate.hidden=manualBox.hidden=editClosest.hidden=familySearch.hidden=true;frame.hidden=scan.hidden=false;scan.disabled=false;chosen=null;
+  if(focusRegion){const r=focusRegion,x=src.width,y=src.height;corners=[[r.x*x,r.y*y],[(r.x+r.w)*x,r.y*y],[(r.x+r.w)*x,(r.y+r.h)*y],[r.x*x,(r.y+r.h)*y]];}
+  frame.style.maxWidth=(Math.min(320,300*src.width/src.height))+'px';paint();status.textContent=T('Move the four dots to the corners of the sign face.');}
  const use=App.btn(T(previewOnly?'Preview selected reference':'Use selected reference'),()=>{if(chosen&&pane.isConnected&&!inProgress&&!use.disabled){use.disabled=true;onPick(chosen);}},'small');use.disabled=true;
  const handles=names.map((n,i)=>{const b=h('button',{type:'button',class:'sign-photo-dot','aria-label':T(n)});
   b.onpointerdown=e=>{e.preventDefault();b.focus();b.setPointerCapture(e.pointerId);};
@@ -99,7 +122,7 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
  function paint(){draw.width=src.width;draw.height=src.height;const cx=draw.getContext('2d');cx.drawImage(src,0,0);cx.strokeStyle='#34f5ce';cx.lineWidth=Math.max(3,src.width/110);cx.beginPath();corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.stroke();handles.forEach((b,i)=>{b.style.left=(100*corners[i][0]/src.width)+'%';b.style.top=(100*corners[i][1]/src.height)+'%';});}
  file.onchange=()=>{const f=file.files[0];file.value='';if(f)void openPhoto(f);};
  async function openPhoto(f){if(!f||!pane.isConnected)return;
-  const token=++run;inProgress=true;chosen=null;focusRegion=null;result.hidden=true;locate.hidden=true;frame.hidden=true;scan.hidden=true;adjust.hidden=true;use.disabled=true;src=null;
+  const token=++run;inProgress=true;chosen=null;focusRegion=null;manualCrop=false;closestRow=null;manualBox.hidden=editClosest.hidden=true;result.hidden=true;locate.hidden=true;frame.hidden=true;scan.hidden=true;adjust.hidden=true;use.disabled=true;src=null;
   if(f instanceof Blob&&f.size>28*1024*1024){status.textContent=T('Photo too large. Take a new photo or use catalogue search.');inProgress=false;return;}
   const own=f instanceof Blob,good=own||(typeof f==='string'&&(/^blob:/.test(f)||/^data:image\/(?:jpe?g|png|webp);base64,/i.test(f)));
   if(!good){status.textContent=T('Could not open this photo. Retake it or use catalogue search.');inProgress=false;return;}
@@ -117,36 +140,53 @@ function mount(rows,{onPick,manual,photoMode,previewOnly,autoPhoto,initialPhoto}
   const stamp=++run;familyCode=null;familySearch.hidden=true;inProgress=true;await new Promise(r=>requestAnimationFrame(()=>r()));if(stamp!==run||!pane.isConnected)return;
   let f;try{f=root.SurveySignLocate.find(src);}catch{inProgress=false;status.textContent=T('Match unavailable. Search the catalogue or try another photo.');return;}inProgress=false;focusRegion=null;
   if(!forceTap&&f.strong.length===1){focusRegion=f.strong[0];locate.hidden=true;await doRank();return;}
-  const night=f.strong.some(r=>r.family==='stopOctagon'||r.family==='entryCircle');
+  const night=f.strong.some(r=>r.family==='stopOctagon'||r.family==='entryCircle'||r.family==='closestStop');
   const picks=forceTap&&night?f.weak:(f.strong.length?f.strong:f.weak);
-  if(!picks.length){status.textContent=T('No clear sign found in this frame. Try a closer sign-face photo or use catalogue search.');locate.hidden=true;return;}
-  status.textContent=T(f.strong.length>1?'More than one possible sign. Tap the one you mean.':'Tap the sign you want to match.');
+  if(!picks.length){manualBox.hidden=false;status.textContent=T('No clear sign found in this frame. Try a closer sign-face photo or use catalogue search.');locate.hidden=true;return;}
+  manualBox.hidden=false;status.textContent=T(f.strong.length>1?'More than one possible sign. Tap the one you mean.':'Tap the sign you want to match.');
   const mini=canvas(Math.max(1,Math.round(src.width*Math.min(1,500/src.width))),Math.max(1,Math.round(src.height*Math.min(1,500/src.width))));mini.getContext('2d').drawImage(src,0,0,mini.width,mini.height);whole.src=mini.toDataURL();locate.hidden=false;markers.replaceChildren();
   picks.forEach((r,i)=>{const pick=h('button',{type:'button',class:'sign-locate-marker',text:String(i+1),'aria-label':T('Match sign area {1}',i+1)});Object.assign(pick.style,{left:r.x*100+'%',top:r.y*100+'%',width:r.w*100+'%',height:r.h*100+'%'});pick.onclick=()=>{if(inProgress||!pane.isConnected)return;focusRegion=r;locate.hidden=true;void doRank();};markers.append(pick);});
  }
  function select(row,btn){if(!pane.isConnected)return;chosen=row;choices.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));use.disabled=false;}
- async function doRank(){if(!src||(mode?!focusRegion:!proper(corners))||inProgress||!pane.isConnected)return;
-  if(mode&&focusRegion.family==='blueFragment'){status.textContent=T('No reliable suggestion. Check the sign area or use catalogue search.');adjust.hidden=false;return;}
-  inProgress=true;chosen=null;use.disabled=true;adjust.hidden=true;familyCode=null;familySearch.hidden=true;const token=++run;
+ function option(row){const thumb=Signs.thumb(row,68);artThumb(row,thumb);const b=h('button',{class:'sign-photo-choice',type:'button','aria-pressed':'false'},thumb,h('span',null,h('b',{text:row.code,dir:'ltr'}),h('span',{text:row.name,dir:'auto'})));b.onclick=()=>select(row,b);choices.append(b);return b;}
+ async function doRank(){if(!src||(mode&&!manualCrop?!focusRegion:!proper(corners))||inProgress||!pane.isConnected)return;
+  if(mode&&!manualCrop&&focusRegion.family==='blueFragment'){status.textContent=T('No reliable suggestion. Check the sign area or use catalogue search.');adjust.hidden=false;manualBox.hidden=false;return;}
+  inProgress=true;chosen=null;use.disabled=true;manualBox.hidden=editClosest.hidden=adjust.hidden=true;closestRow=null;familyCode=null;familySearch.hidden=true;const token=++run;
   const alive=()=>token===run&&pane.isConnected;
   scan.disabled=true;status.textContent=T('Comparing with the catalogue on this phone…');
-  try {const cut=mode?root.SurveySignLocate.crop(src,focusRegion):warp(src,corners), check=root.SurveySignHybrid?await root.SurveySignHybrid.classify(cut,rows,alive,mode?focusRegion.family:null):{rows:null};const found=check.rows===null?await rank(cut,rows,alive):check.rows;
+  try {const area=mode&&!manualCrop?focusRegion:null;
+    const cut=area?root.SurveySignLocate.crop(src,area):warp(src,corners),offered=permitted(rows);
+    const shapeFamily=area?.family||(manualCrop&&touchedSameFace(focusRegion,corners,src)?focusRegion?.family:null);
+    const special={closestStop:'R100',closestChevron:'W301-L/R',closestFreeway:'G101',closestUTurn:'R112'}[shapeFamily];
+    const check=special?{rows:[],detail:'lowConfidenceShape'}:root.SurveySignHybrid?await root.SurveySignHybrid.classify(cut,offered,alive,area?.family||null):{rows:null};
+    let found=check.rows===null?await rank(cut,offered,alive):check.rows;
     if(!alive())return;
-    choices.replaceChildren();readout.hidden=true;familyCode=mode&&!found.length?check.familyCode:null;familySearch.hidden=!familyCode;caption.textContent=T(!found.length?'No catalogue suggestion':['speed','schoolSpeed','countdown','pathSide'].includes(check.detail)?'Catalogue family (example only)':'Catalogue suggestions');compare.src=cut.toDataURL();result.hidden=false;frame.hidden=true;scan.hidden=true;adjust.hidden=false;
-    if(!found.length){status.textContent=T(check.detail==='reader'?'Text reader unavailable. Search the catalogue or download for offline use.':check.detail==='speedUnclear'?'Could not confirm the number. Check the sign and search the catalogue.':mode?'No reliable suggestion. Check the sign area or use catalogue search.':'No reliable suggestion. Adjust the crop, retake the photo, or search the catalogue.');use.hidden=true;return;}
+    if(!found.length){
+      const fromScope=['countdownUnclear','pathUnclear'].includes(check.detail)?scopedFamily(offered,check.familyCode):null;
+      if(special)closestRow=closeFamily(offered,special);
+      else if(fromScope)closestRow=fromScope;
+      if(closestRow)found=[closestRow];
+    }
+    if(!alive())return;
+    choices.replaceChildren();readout.hidden=true;familyCode=mode&&!found.length?check.familyCode:null;familySearch.hidden=!familyCode;
+    caption.textContent=T(closestRow?'Closest catalogue match · Check and edit':!found.length?'No catalogue suggestion':['speed','schoolSpeed','countdown','pathSide','narrowSide'].includes(check.detail)?'Catalogue family (example only)':'Catalogue suggestions');
+    compare.src=cut.toDataURL();result.hidden=false;frame.hidden=true;scan.hidden=true;adjust.hidden=false;manualBox.hidden=!mode||manualCrop;
+    editClosest.hidden=!closestRow;
+    if(!found.length){status.textContent=T(check.detail==='countdownUnclear'&&familyCode?'Could not confirm the bar count. Search Countdown markers.':check.detail==='reader'?'Text reader unavailable. Search the catalogue or download for offline use.':check.detail==='speedUnclear'?'Could not confirm the number. Check the sign and search the catalogue.':mode?'No reliable suggestion. Check the sign area or use catalogue search.':'No reliable suggestion. Adjust the crop, retake the photo, or search the catalogue.');use.hidden=true;return;}
     if(check.reading){readout.hidden=false;
       if(check.detail==='countdown')readout.textContent=T('Marker read: {1}, {2} bar(s), {3}. The catalogue groups these variants.',check.reading.variant,check.reading.bars,T(check.reading.lean==='risesRight'?'bars rise to the right':'bars fall to the right'));
+      else if(check.detail==='narrowSide')readout.textContent=T(check.reading==='left'?'Layout read: road narrows from the left.':'Layout read: road narrows from the right.');
       else if(check.detail==='pathSide')readout.textContent=T(check.reading==='left'?'Layout read: bicycle on the left, pedestrian on the right.':'Layout read: bicycle on the right, pedestrian on the left.');
       else readout.textContent=T(check.detail==='speed'||check.detail==='schoolSpeed'?'Number read: {1}. Check it against the photo. The catalogue groups speeds under one reference.':'Wording read: {1}. Check it against the photo.',check.reading);
     }
-    status.textContent=T('Suggestions only. Compare the symbols, arrows and wording before choosing.');use.hidden=false;
-    found.forEach(row=>{const thumb=Signs.thumb(row,68);artThumb(row,thumb);const b=h('button',{class:'sign-photo-choice',type:'button','aria-pressed':'false'},thumb,h('span',null,h('b',{text:row.code,dir:'ltr'}),h('span',{text:row.name,dir:'auto'})));b.onclick=()=>select(row,b);choices.append(b);});
+    status.textContent=T(closestRow?'Closest match only. Check the shape, colour, arrows and wording. Edit if needed.':'Suggestions only. Compare the symbols, arrows and wording before choosing.');use.hidden=false;
+    found.forEach(option);
   } catch{if(alive())status.textContent=T('Match unavailable. Search the catalogue or try another photo.');}
   finally{if(alive()){inProgress=false;scan.disabled=false;}}
  }
- function search(code){run++;chosen=null;src=null;familyCode=null;familySearch.hidden=true;use.disabled=true;inProgress=false;body.hidden=true;trigger.hidden=false;frame.hidden=scan.hidden=adjust.hidden=result.hidden=locate.hidden=true;whole.removeAttribute('src');markers.replaceChildren();fileText.textContent=T('Take or choose photo');status.textContent=T('Choose a clear photo of one sign face. The photo is used only for matching.');compare.removeAttribute('src');draw.width=draw.height=1;choices.replaceChildren();photoMode(false);manual(typeof code==='string'?code:'');}
- body.append(h('label',{class:'sign-photo-upload',...(initialPhoto?{hidden:''}:{})},fileText,file),status,h('small',{class:'note sign-photo-privacy',text:T(initialPhoto?'Matching does not upload this photo again.':'This photo is not added to the survey.')}),frame,locate,h('div',{class:'sign-photo-buttons'},scan,adjust),result,offline,familySearch,App.btn(T('Use catalogue search'),search,'grey small'));
- result.append(readout,h('div',{class:'sign-photo-comparison'},h('div',null,h('small',{class:'note',text:T('Your photo')}),compare),h('div',null,caption,choices)),use);
+ function search(code){run++;chosen=null;src=null;familyCode=null;familySearch.hidden=true;use.disabled=true;inProgress=false;body.hidden=true;trigger.hidden=false;frame.hidden=scan.hidden=adjust.hidden=result.hidden=locate.hidden=true;whole.removeAttribute('src');markers.replaceChildren();fileText.textContent=T('Take or choose photo');status.textContent=T('Choose a clear photo of one sign face. The photo is used only for matching.');compare.removeAttribute('src');draw.width=draw.height=1;choices.replaceChildren();manualBox.hidden=editClosest.hidden=true;closestRow=null;manualCrop=false;photoMode(false);manual(typeof code==='string'?code:'');}
+ body.append(h('label',{class:'sign-photo-upload',...(initialPhoto?{hidden:''}:{})},fileText,file),status,h('small',{class:'note sign-photo-privacy',text:T(initialPhoto?'Matching does not upload this photo again.':'This photo is not added to the survey.')}),frame,locate,h('div',{class:'sign-photo-buttons'},scan,adjust,manualBox),result,offline,familySearch,App.btn(T('Use catalogue search'),search,'grey small'));
+ result.append(readout,h('div',{class:'sign-photo-comparison'},h('div',null,h('small',{class:'note',text:T('Your photo')}),compare),h('div',null,caption,choices)),h('div',{class:'sign-photo-buttons'},editClosest,use));
  pane.append(trigger,h('small',{class:'note sign-photo-limit',text:T('Pilot: clear parking, direction, warning and selected speed signs. Use catalogue search if there is no match.')}),body);if(initialPhoto){queueMicrotask(()=>{if(!pane.isConnected)return;body.hidden=false;trigger.hidden=true;photoMode(true);void openPhoto(initialPhoto);});}return pane;
 }
 root.SurveySignPhoto={mount,rank};

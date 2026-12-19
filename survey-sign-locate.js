@@ -21,13 +21,99 @@ function stats(p,w,r,light){let n=0,col=0,pale=0; const ys=p.map(y=>y[1]);
   if(spans.length<2)continue;const l=Math.ceil(Math.min(...spans)),h=Math.floor(Math.max(...spans));for(let x=l;x<=h;x++){const q=x+y*w;n++;col+=r[q];pale+=light[q];}}
  return {n,col:col/Math.max(1,n),pale:pale/Math.max(1,n)};}
 function intersect(a,b){const z=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));return z/Math.max(1,Math.min(a.w*a.h,b.w*b.h));}
+function nightFamilyHints(d,W,H){
+ const warm=new Uint8Array(W*H),stop=new Uint8Array(W*H),paleArrow=new Uint8Array(W*H),blueBoard=new Uint8Array(W*H);let dark=0;
+ for(let q=0;q<warm.length;q++){const i=q*4,r=d[i],g=d[i+1],b=d[i+2],y=(q/W)|0;
+  dark+=Math.max(r,g,b)<90; if(y<H*.78){blueBoard[q]=b>r*1.13+5&&b>g*1.06+4&&b>23;paleArrow[q]=r>95&&g>r*.63&&g>b*1.16&&g>76;} if(y<H*.55){warm[q]=r>21&&g<90&&r>g*1.6+8&&r>b*1.42+4;stop[q]=r>22&&r<140&&g<55&&r>1.55*g+8&&r>1.30*b+4;}}
+ if(dark<warm.length*.20)return [];
+ const openClose=(a,k)=>morph(morph(morph(morph(a,W,H,1,1,true),W,H,1,1,false),W,H,k,k,false),W,H,k,k,true);
+ const rspan=(m,z,k)=>{const y=z.y+Math.round((z.h-1)*k);let l=z.w,r=-1,n=0;for(let i=0;i<z.w;i++)if(m[y*W+i+z.x]){l=Math.min(l,i);r=i;n++;}return {l,r,n,w:r-l+1};};
+ const bfrac=(m,z,a,b,c,d)=>{let n=0,sum=0;for(let y=Math.floor(z.h*b);y<Math.ceil(z.h*d);y++)for(let x=Math.floor(z.w*a);x<Math.ceil(z.w*c);x++){n++;sum+=m[(z.y+y)*W+z.x+x];}return sum/Math.max(1,n);};
+ const out=[],nearEdge=z=>z.x<W*.19&&z.y<H*.16||z.x+z.w>=W-3||z.x<3||z.y<3;
+ const deep=openClose(stop,2);
+ for(const z of pieces(deep,W,H,Math.max(120,W*H*.005))){
+  const {w,h,n}=z,area=w*h/(W*H),ratio=w/h,fill=n/(w*h);
+  if(nearEdge(z)||area<.010||area>.22||ratio<.77||ratio>1.26||fill<.64||fill>.89||z.y+h<.13*H)continue;
+  const poly=shorthand(hull(z.edges));if(poly.length<6||poly.length>9)continue;
+  const profile=[.09,.19,.37,.51,.63,.81,.91].map(y=>rspan(deep,z,y));
+  const [a,b,c,d,e,f,g]=profile;
+  const corners=[bfrac(deep,z,0,0,.13,.13),bfrac(deep,z,.87,0,1,.13),bfrac(deep,z,0,.87,.13,1),bfrac(deep,z,.87,.87,1,1)];
+  if(corners.filter(x=>x<.32).length<3||bfrac(deep,z,.24,.27,.76,.74)<.56||Math.min(c.w,d.w,e.w)<.88*w||Math.max(c.w,d.w,e.w)-Math.min(c.w,d.w,e.w)>.16*w||a.w>w*.84||g.w>w*.84||b.w-a.w<w*.08||f.w-g.w<w*.07)continue;
+  out.push({...z,score:1.03,family:'closestStop'});
+ }
+ for(const [kind,mask] of [["reversed",warm],["pale",paleArrow]]){
+  const arrow=openClose(mask,1);
+  for(const z of pieces(arrow,W,H,Math.max(80,W*H*.0028))){
+  const {w,h,n,x,y}=z,area=w*h/(W*H),ratio=w/h,fill=n/(w*h);
+  if(nearEdge(z)||area<.005||area>.17||ratio<.47||ratio>1.55||fill<.30||fill>.62)continue;
+  const profiles=[.12,.23,.37,.50,.63,.77,.88].map(p=>rspan(arrow,z,p));
+  if(profiles.some(p=>p.w<.27*w||p.w>.76*w||p.n/p.w<.74))continue;
+  const xs=profiles.map(p=>(p.l+p.r)/2),dir=Math.sign(xs[3]-(xs[0]+xs[6])/2);
+  if(!dir||Math.abs(xs[0]-xs[6])>.18*w||dir*(xs[3]-xs[0])<.27*w||dir*(xs[3]-xs[6])<.27*w||dir*(xs[2]-xs[1])<.07*w||dir*(xs[4]-xs[5])<.05*w)continue;
+  const offset=Math.round((kind==="pale"?.07:.32)*w),l=Math.max(1,x-offset),rr=Math.min(W-2,x+w+offset);
+  let contrastSides=0;
+  for(const side of [-1,1]){let lit=0,k=0;
+   for(let py=Math.round(y+h*.18);py<y+h*.82;py++){
+    const rr=rspan(arrow,z,(py-y)/(h-1));
+    const xx=kind==='pale'?x+(side<0?rr.l:rr.r)+side*Math.round(.07*w):side<0?x-Math.round(.18*w):x+w+Math.round(.12*w);
+    if(xx<2||xx>W-3)continue;
+    for(let px=xx-1;px<=xx+1;px++){const i=(py*W+px)*4,r=d[i],g=d[i+1],b=d[i+2];k++;lit+=kind==='pale'?r>47&&r>1.42*g+7&&r>1.25*b+4:r>96&&g>r*.63&&b>40;}
+   }
+   if(k&&lit/k>.57)contrastSides++;
+  }
+  if(contrastSides<2)continue;
+  out.push({x:l,y:Math.max(1,y-Math.round(h*.035)),w:rr-l,h:Math.min(H-y-2,Math.round(h*1.07)),score:1.031,family:'closestChevron'});
+ }}
+ const plates=openClose(blueBoard,1);
+ for(const z of pieces(plates,W,H,Math.max(260,W*H*.01))){
+  const {w,h,n,x,y}=z,area=w*h/(W*H),fill=n/(w*h);
+  if(nearEdge(z)||area<.021||area>.27||w/h<.62||w/h>1.40||fill<.44||fill>.83)continue;
+  const a=new Uint8Array(w*h),framed=new Uint8Array(w*h),bounds=[],looksBlue=(x,y)=>!plates[y*W+x];
+  for(let cx=Math.floor(w*.05);cx<Math.ceil(w*.95);cx++){
+   let t=0,b=h-1;while(t<h&&looksBlue(x+cx,y+t))t++;while(b>t&&looksBlue(x+cx,y+b))b--;
+   if(b-t<h*.52)continue;if(cx>=w*.10&&cx<=w*.90&&b-t>h*.57)bounds.push([cx,t,b]);
+   for(let cy=t+Math.ceil((b-t)*.075);cy<=b-Math.ceil((b-t)*.065);cy++)a[cy*w+cx]=paleArrow[(y+cy)*W+(x+cx)];
+  }
+  const glyph=pieces(openCloseLocal(a,w,h),w,h,Math.round(w*h*.011)).sort((a,b)=>b.n-a.n);
+  const cc=glyph[0];if(!cc)continue;
+  const v2=glyph[1];
+  const line=(pts,j)=>{let x=0,y=0,xy=0,xx=0;for(const p of pts){x+=p[0];y+=p[j];xy+=p[0]*p[j];xx+=p[0]*p[0];}const m=(xy*pts.length-x*y)/Math.max(1,xx*pts.length-x*x);return [m,(y-m*x)/pts.length];};
+  if(bounds.length>w*.46){
+   const fits=[1,2].map(j=>{let f=line(bounds,j);for(let k=0;k<2;k++){const v=bounds.filter(p=>Math.abs(p[j]-f[0]*p[0]-f[1])<h*.05);if(v.length>w*.39)f=line(v,j);}return f;});
+   for(let cx=Math.floor(w*.045);cx<Math.ceil(w*.955);cx++)for(let cy=Math.round(h*.067);cy<Math.floor(h*.94);cy++){
+    const t=fits[0][0]*cx+fits[0][1],b=fits[1][0]*cx+fits[1][1], yy=Math.round(t+(b-t)*cy/(h-1));
+    if(yy<0||yy>=h)continue;const i=((y+yy)*W+x+cx)*4,r=d[i],g=d[i+1],b0=d[i+2];framed[cy*w+cx]=r>86&&g>r*.57&&g>b0*1.15&&g>65;
+   }
+  }
+  const framedGlyphs=pieces(openCloseLocal(framed,w,h),w,h,Math.round(w*h*.009));
+  // The freeway symbol is split into two piers above and below one wide bridge.
+  const bar=framedGlyphs.find(v=>v.w>w*.63&&v.h<h*.27&&v.y>h*.24&&v.y<h*.61);
+  const pair=(above)=>{const two=framedGlyphs.filter(v=>v!==bar&&v.w>w*.032&&v.w<w*.31&&v.h>h*.12&&v.h<h*.50&&(above?v.y+v.h<=bar.y+bar.h*.48:v.y>=bar.y+bar.h*.52)).sort((a,b)=>a.x-b.x);
+   return two.length===2&&two[0].x+two[0].w<=two[1].x&&two[0].x<w*.47&&two[1].x>w*.45&&Math.abs(two[0].y-two[1].y)<h*.14;};
+  let family=null;
+  if(framedGlyphs.length===5&&bar&&pair(true)&&pair(false))family='closestFreeway';
+  // A single hooked U consists of a rounded connected arch, two legs and a
+  // widened arrowhead below one leg. Reject disconnected arrows and text.
+  if(!family&&!v2&&cc.w>w*.49&&cc.w<w*.88&&cc.h>h*.58&&cc.h<h*.89){
+   const {x:gx,y:gy,w:gw,h:gh}=cc;
+   const line=(py)=>{const y=gy+Math.round((gh-1)*py),segments=[];for(let i=0;i<gw;i++)if(a[y*w+gx+i]){const s=i;while(i<gw-1&&a[y*w+gx+i+1])i++;if(i-s+1>gw*.065)segments.push([s,i]);}return segments;};
+   const upper=line(.11),mid=line(.44),lower=line(.70),end=line(.93),width=r=>r[1]-r[0]+1;
+   if(upper.length===1&&width(upper[0])>gw*.36&&mid.length===2&&lower.length===2&&end.length===1&&
+      mid[1][0]-mid[0][1]>gw*.20&&Math.max(...lower.map(width))>Math.max(...mid.map(width))*1.24&&
+      width(end[0])<gw*.29&&(end[0][0]+end[0][1])/2>0&&((end[0][0]+end[0][1])/2>gw*.69||(end[0][0]+end[0][1])/2<gw*.31))family='closestUTurn';
+  }
+  if(family)out.push({...z,score:.952,family});
+ }
+ function openCloseLocal(a,w,h){return morph(morph(a,w,h,1,1,false),w,h,1,1,true);}
+ return out;
+}
 function find(source){const s=Math.min(1,680/Math.max(source.width,source.height)), W=Math.max(1,Math.round(source.width*s)),H=Math.max(1,Math.round(source.height*s)),c=box(W,H),cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(source,0,0,W,H);const d=cx.getImageData(0,0,W,H).data;
  const red=new Uint8Array(W*H),strict=new Uint8Array(W*H),blue=new Uint8Array(W*H),green=new Uint8Array(W*H),yellow=new Uint8Array(W*H),pale=new Uint8Array(W*H),paleRed=new Uint8Array(W*H);
  for(let i=0;i<red.length;i++){const j=i*4,r=d[j]/255,g=d[j+1]/255,b=d[j+2]/255,max=Math.max(r,g,b),min=Math.min(r,g,b),sat=(max-min)/(max+.001);let hue=0;if(max>min)hue=(max===r?((g-b)/(max-min)+6)%6:max===g?(b-r)/(max-min)+2:(r-g)/(max-min)+4)*30;
   red[i]=r>.27&&r>1.30*g+.043&&r>1.20*b+.023&&sat>.34;strict[i]=r>.31&&r>1.74*g+.032&&r>1.37*b+.018&&sat>.56;
   blue[i]=b>r*1.21+.032&&b>g*1.09&&sat>.2&&max>.22;green[i]=g>r*1.11+.025&&g>b*1.18&&g>.32&&sat>.23;yellow[i]=hue>=12&&hue<=52&&sat>.27&&max>.27&&r>g*.99&&g>b*1.28;
   pale[i]=sat<.41&&max>.53;paleRed[i]=sat<.41&&max>.385;}
- const out=[],size=Math.max(1,Math.round(Math.min(W,H)/340));
+ const out=nightFamilyHints(d,W,H),size=Math.max(1,Math.round(Math.min(W,H)/340));
  for(const [family,raw,filtered] of [['red',red,red],['red',strict,strict],['blue',blue,blue],['yellow',yellow,yellow],['green',green,green]]){
   const refined=morph(morph(filtered,W,H,size,size,true),W,H,size,size,false);
   for(const z of pieces(refined,W,H,Math.max(38,W*H*.00030))){const {x,y,w,h}=z,r=w/h,area=w*h/(W*H);
@@ -35,6 +121,13 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    if(w>W*.86&&h<H*.13||area<.12&&y+h>H*.915&&(x<W*.20||x+w>W*.80)||y<H*.115&&(x<W*.22||x+w>W*.80))continue;
    const c=hull(z.edges),vertices=shorthand(c).length;if(vertices<3||vertices>10)continue;
    const t=stats(c,W,raw,family==='red'?paleRed:pale),shape=t.n/(w*h);if(shape<.41)continue;
+   // A closed warning outline can remain visible under amber street lighting.
+   // Keep it tappable, but do not map a yellow face to a permanent warning code.
+   if(family==='red'&&vertices<=5&&shape>=.43&&shape<.66&&r>.78&&r<1.31&&area>.009&&t.col>.21&&t.col<.70&&t.pale<.29){
+    const amberFace=stats(c,W,yellow,pale).col, upper=hull(z.edges.slice()).filter(([,py])=>py<y+h*.30),bottom=c.filter(([,py])=>py>y+h*.73);
+    const span=points=>points.length?Math.max(...points.map(([px])=>px))-Math.min(...points.map(([px])=>px)):0;
+    if(amberFace>.37&&span(upper)<w*.63&&span(bottom)>w*.68){out.push({...z,score:1.02,family:'amberWarning'});continue;}
+   }
    if(family==='blue'&&t.pale<.14&&t.col>.35&&r>.72&&r<1.38&&vertices>=5&&shape>.61&&shape<.94&&area>.006&&root.SurveySignHybrid?.warmSplitArrow?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){
     out.push({...z,score:1.06,family:'warmSplit'});continue;
    }
@@ -42,7 +135,7 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    if(hybrid&&area>.006&&w>=32&&h>=33){
     let feature;
     if((family==='blue'||family==='green')&&r>.40&&r<.77&&shape>.70&&t.col>.39)feature=hybrid.countdown?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}));
-    if(feature&&!feature.unclear){out.push({...z,score:1.049,family:'countdownPanel'});continue;}
+    if(feature){out.push({...z,score:1.049,family:'countdownPanel'});continue;}
     if(family==='blue'&&r>.72&&r<1.34&&shape>.57&&shape<.89&&t.col>.33&&hybrid.pathFrame?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){out.push({...z,score:1.05,family:'pathPlate'});continue;}
     if((family==='yellow'||family==='green')&&r>.41&&r<.80&&shape>.62&&t.col>.24&&hybrid.schoolBoard?.(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H}))){out.push({...z,score:1.052,family:'schoolBoard'});continue;}
    }
@@ -56,6 +149,19 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    const circularBlue=family==='blue'&&r>.74&&r<1.36&&vertices>=5&&shape>.59&&shape<.91&&t.pale>.14?.082:0;
    const score=circularBlue+bonus+.32*shape+.15*Math.min(1,z.n/Math.max(1,t.n)*(family==='red'?3:2))+.12*(vertices<=8?1:0)+.24*Math.min(1,area/.075)**.5+.13*center-.065*Math.min(Math.abs(Math.log((r+.001)/1.22)),2.3)+.07*Math.min(1,t.col/.50);
    out.push({...z,score,family});}
+ }
+ // Keep independent near-square blue panels when their centers align and a
+ // small low-blue gap separates them, rather than ranking one tall crop.
+ const panelBlue=new Uint8Array(W*H);
+ for(let i=0;i<panelBlue.length;i++){const k=i*4,r=d[k],g=d[k+1],b=d[k+2];panelBlue[i]=b>r*1.18+5&&b>g*1.06+2&&b>43;}
+ const panelParts=pieces(panelBlue,W,H,Math.max(52,W*H*.0015)).filter(z=>{
+  const {x,y,w,h,n}=z,ratio=w/h,area=w*h/(W*H);return ratio>.72&&ratio<1.40&&n/(w*h)>.44&&area>.005&&area<.38&&x>4&&x+w<W-4&&y>H*.10&&y+h<H*.91&&w>Math.min(W,H)*.066;
+ });
+ for(const a of panelParts)for(const b of panelParts){
+  const gap=b.y-(a.y+a.h),small=Math.min(a.w,b.w),big=Math.max(a.w,b.w),x=Math.max(a.x,b.x),r=Math.min(a.x+a.w,b.x+b.w);
+  if(gap<2||gap>small*.30||small/big<.69||r-x<small*.80||Math.abs(a.x+a.w/2-b.x-b.w/2)>small*.18)continue;
+  let sum=0,count=0;for(let y=a.y+a.h;y<b.y;y++)for(let i=x;i<r;i++){sum+=panelBlue[y*W+i];count++;}if(!count||sum/count>.16)continue;
+  out.push({...a,score:1.018,family:'bluePanel'},{...b,score:1.018,family:'bluePanel'});
  }
  const chunks=pieces(blue,W,H,20).filter(a=>a.h>=Math.max(8,H*.015)&&a.h<=H*.30&&a.w>=5&&a.w<=W*.27&&a.w/a.h>.28&&a.w/a.h<3&&a.n>a.w*a.h*.17);
  for(const a of chunks){const z=chunks.filter(b=>Math.abs((b.y+b.h/2)-(a.y+a.h/2))<a.h*.32&&b.h/a.h>.67&&b.h/a.h<1.45&&Math.abs(b.x-a.x)<W*.47);if(z.length<4)continue;
@@ -123,8 +229,11 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    if(root.SurveySignHybrid.noEntry(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H})))out.push({...z,score:1.07,family:'entryCircle'});
   }
  }
+ let footer=false;
+ for(let y=H-2;y>=Math.ceil(H*.91);y--){let white=0;for(let x=0;x<W;x++){const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2];white+=Math.min(r,g,b)>218&&Math.max(r,g,b)-Math.min(r,g,b)<21;}if(white>W*.90){footer=true;break;}}
+ const footerVotes=out.filter(z=>z.y>=H*.925&&z.w*z.h<W*H*.009);
  const keep=[];
- for(const z of out.sort((a,b)=>b.score-a.score)){if(keep.some(b=>intersect(b,z)>.73))continue;keep.push({x:z.x,y:z.y,w:z.w,h:z.h,score:z.score,family:z.family==='blue'&&z.w/z.h<.62&&suspectFragments.some(a=>intersect(a,z)>.74)?'blueFragment':z.family,plane:z.plane});}
+ for(const z of out.sort((a,b)=>b.score-a.score)){if(footer&&footerVotes.includes(z))continue;if(keep.some(b=>intersect(b,z)>.73))continue;keep.push({x:z.x,y:z.y,w:z.w,h:z.h,score:z.score,family:z.family==='blue'&&z.w/z.h<.62&&suspectFragments.some(a=>intersect(a,z)>.74)?'blueFragment':z.family,plane:z.plane});}
  const norm=z=>({x:z.x/W,y:z.y/H,w:z.w/W,h:z.h/H,score:z.score,family:z.family,plane:z.plane?{x:z.plane.x/W,y:z.plane.y/H,right:z.plane.right/W,h:z.plane.h/H,slope:z.plane.slope*W/H}:null});
  const ranked=keep.filter(z=>z.score>=.60).slice(0,12).map(norm);
  // A clearly framed prohibition can outrank wall stains without merging any other region.
@@ -133,9 +242,9 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
   if(root.SurveySignHybrid.parkingProhibition(crop(source,z)))z.score=.79;
  }
  ranked.sort((a,b)=>b.score-a.score);
- const stop=ranked.find(z=>z.family==='stopOctagon'||z.family==='entryCircle');
+ const stop=ranked.find(z=>z.family==='stopOctagon'||z.family==='entryCircle'||z.family==='closestStop');
  let eligible=ranked.filter(z=>z.score>=.745);
- if(stop)eligible=eligible.filter(z=>z===stop||z.family==='stopOctagon'||z.family==='entryCircle'||(z.family!=='yellow'&&intersect(z,stop)<.2&&z.score>=.76)||z.family==='yellow'&&intersect(z,stop)<.2&&z.w*z.h>.021);
+ if(stop)eligible=eligible.filter(z=>z===stop||z.family==='stopOctagon'||z.family==='entryCircle'||z.family==='closestStop'||(z.family!=='yellow'&&intersect(z,stop)<.2&&z.score>=.76)||z.family==='yellow'&&intersect(z,stop)<.2&&z.w*z.h>.021);
  return {strong:eligible.slice(0,4),weak:ranked.slice(0,7)};
 }
 function crop(source,r,pad=.041){
