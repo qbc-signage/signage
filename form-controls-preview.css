@@ -8,3 +8,6 @@
 .form-control-actions button,.form-control-tabs button{width:auto;padding:8px 12px}.form-control-toolbar select,.form-control-choice select,.form-control-choice input{box-sizing:border-box}.form-control-panel button:disabled{opacity:.55;cursor:default}.form-control-panel .form-control-fixed .form-control-chip{width:auto}
 .form-control-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.form-control-pair>.fld{margin:0}.form-control-choice{min-width:min(47%,272px)}.form-control-choice small:empty{display:none}
 @media(max-width:610px){.form-control-pair{grid-template-columns:1fr;gap:5px}.form-control-choice{min-width:117px}.form-control-pair>.fld span{margin:0}}
+
+/* Keep the selected team name fully visible above the draft actions. */
+.form-control-toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}.form-control-toolbar .fld{width:100%;min-width:0}

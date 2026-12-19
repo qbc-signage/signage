@@ -2,7 +2,7 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-ui-team-form-controls-20261219-1";
+var VERSION = "signage-ui-team-form-controls-20261219-2";
 var OCR_CACHE = "signage-reflective-ocr-v1";
 var OCR_FILES = new Set(["tesseract.min.js","worker.min.js","tesseract-core-lstm.wasm.js","eng.traineddata.gz"].map(function(f){return new URL("reflective-ocr-v1/"+f,self.registration.scope).href;}));
 var CORE = [
@@ -61,7 +61,7 @@ var CORE = [
   "form-contract-source.js?v=team-form-controls-20261219-1",
   "form-control-catalogue.js?v=team-form-controls-20261219-1",
   "form-controls-preview.js?v=team-form-controls-20261219-1",
-  "form-controls-preview.css?v=team-form-controls-20261219-1",
+  "form-controls-preview.css?v=team-form-controls-20261219-2",
   "photorules.js?v=team-form-controls-20261219-1",
   "photostamp.js?v=bilingual-38e5f15cc799-map-priority-1",
   "hoursettings.js?v=bilingual-38e5f15cc799-map-priority-1",
