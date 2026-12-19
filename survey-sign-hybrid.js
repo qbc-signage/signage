@@ -44,6 +44,23 @@ function tri(m){const {N}=m;for(const mask of [m.strict,m.red]){const b=bbox(mas
 // The left/right narrowing row may contain grouped artwork. Check both long
 // strokes across the face: one straight, the other moves outward down the sign.
 // Different triangles (two bent sides, a branch, crossbar) stay in the old checks.
+// A down-pointing red rim with a light center is a selectable sign face, not a
+// catalogue match by itself. A bright tail light or upright warning cannot vote.
+function giveWayFace(source){
+ const ar=source.width/source.height;if(ar<.84||ar>1.45)return false;
+ const m=masks(source,64),N=m.N,b=bbox(m.red,N);
+ if(b.w<39||b.h<35||b.w/b.h<.82||b.w/b.h>1.43)return false;
+ const px=(x,y)=>Math.round(b.y1+(b.h-1)*y)*N+Math.round(b.x1+(b.w-1)*x);
+ const hit=(x,y)=>[x-.035,x,x+.035].some(xx=>[y-.035,y,y+.035].some(yy=>m.red[px(xx,yy)]));
+ const top=[.12,.28,.44,.56,.72,.88].filter(x=>hit(x,.065)).length;
+ let side=0;for(const y of [.22,.37,.53,.68,.80]){
+  const f=.055+y*.47;if(hit(f,y)&&hit(1-f,y))side++;
+ }
+ let light=0,reds=0,n=0;for(const y of [.24,.31,.38,.45,.52,.60])for(const x of [.37,.43,.5,.57,.63]){
+  const i=px(x,y);n++;light+=m.gray[i]>.26&&m.v[i]>.36;reds+=m.red[i];
+ }
+ return top>=5&&side>=4&&hit(.5,.92)&&light/n>.60&&reds/n<.14;
+}
 function narrowingGlyph(tr){
  if(tr.down||tr.redSign>55)return false;
  const f=tr.fg,N=112,rr=[];
@@ -133,6 +150,45 @@ function splitGlyph(source, disc, warmOnly){
   largest=Math.max(largest,q.length);
  }
  return largest/n>=.76?mask:null;
+}
+// The Keep Right/Left family is a single diagonal arrow in a blue disc.
+// A dark disc can still carry a bright amber-looking arrow under streetlights.
+// Match both mirror directions against the same shape; this is only a family hint.
+const PASS_PATTERNS=(()=>{
+ const poly=[[.17,.27],[.28,.16],[.68,.56],[.68,.40],[.82,.54],[.82,.82],[.55,.82],[.41,.68],[.58,.68]];
+ const inside=(x,y)=>{let yes=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+  const [u,v]=poly[i],[a,b]=poly[j];if((v>y)!==(b>y)&&x<(a-u)*(y-v)/(b-v)+u)yes=!yes;}return yes;};
+ const out=[];for(const side of [1,-1])for(const shift of [-.035,0,.035])for(const offset of [-.035,0,.035]){
+  const idx=[];for(let j=0;j<56*56;j++){
+   const x=(j%56+.5)/56,y=((j/56|0)+.5)/56;
+   if(inside((side===1?x:1-x)+shift,y+offset))idx.push(j);
+  }out.push([side,Uint16Array.from(idx)]);
+ }return out;
+})();
+function passArrow(source){
+ const ar=source.width/source.height;if(ar<.72||ar>1.36)return null;
+ const N=56,a=masks(source,N),rim=bbox(a.blue,N);
+ if(rim.w<N*.76||rim.h<N*.76||rim.w/rim.h<.77||rim.w/rim.h>1.28)return null;
+ const norm=masks(extract(source,[rim.x1/N,rim.y1/N,rim.w/N,rim.h/N]),N),levels=[];
+ let outer=0,inner=0,corner=0;
+ for(let j=0;j<N*N;j++){const x=(j%N+.5)/N-.5,y=((j/N|0)+.5)/N-.5,d=Math.hypot(x,y);
+  if(d<.41&&norm.blue[j])levels.push(norm.gray[j]);
+  if(d>.36&&d<.463){outer++;inner+=norm.blue[j];}
+  if(d>.59&&norm.blue[j])corner++;
+ }
+ if(levels.length<670||inner/outer<.70||corner>124)return null;
+ levels.sort((a,b)=>a-b);const light=Math.max(.31,levels[Math.floor(levels.length*.72)]+.19),ink=new Uint8Array(N*N);
+ for(let j=0;j<N*N;j++){
+  const x=(j%N+.5)/N-.5,y=((j/N|0)+.5)/N-.5;
+  if(Math.hypot(x,y)<.451&&!norm.blue[j]&&norm.gray[j]>=light)ink[j]=1;
+ }
+ const count=sum(ink);if(count<320||count>1010)return null;
+ let right=0,left=0;
+ for(const [side,idx] of PASS_PATTERNS){let exact=0;for(const j of idx)exact+=ink[j];
+  const ratio=exact/(count+idx.length-exact);if(side===1)right=Math.max(right,ratio);else left=Math.max(left,ratio);
+ }
+ if(Math.max(right,left)<.65||Math.abs(right-left)<.23)return null;
+ return right>left?'right':'left';
 }
 function warmSplitArrow(source){
  const a=source.width/source.height;if(a<.68||a>1.42)return false;
@@ -288,6 +344,8 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
   const r=record(offered,'R207',/^no parking\s*$/i),art=r&&await readArt(r),template=art&&parkingProhibition(art.img);
   return {rows:template&&near(glyph,template,64)<.068?[r]:[],detail:'noParking'};
  }}
+ if(region==='passArrow'||(aspect>.72&&aspect<1.36&&blue>.22&&red<.12&&passArrow(source)))
+  return {rows:[],detail:'passFamily',familyCode:'R108- L/R'};
  // Blue/white chevrons: check for repeated alternating bands in a separate wide-board class.
  if(aspect>=2.45&&chevrons(source)){const r=record(offered,'W300-L/R',/multiple chevron/i);return {rows:r?[r]:[],detail:'board'};}
  // Distinguish red-bordered regulatory circles from blue minimum-speed signs before reading digits.
@@ -349,5 +407,5 @@ async function classify(source,offered,alive,region){const aspect=source.width/s
  if(hot>.17||red>.12||blue<.19)return {rows:[]};
  return {rows:null,detail:'blueFallback'};
 }
-root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry,warmSplitArrow,pathFrame,countdown,schoolBoard};
+root.SurveySignHybrid={classify,preload,ready,parkingProhibition,noEntry,giveWayFace,passArrow,warmSplitArrow,pathFrame,countdown,schoolBoard};
 })(window);

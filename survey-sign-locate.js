@@ -108,10 +108,11 @@ function nightFamilyHints(d,W,H){
  return out;
 }
 function find(source){const s=Math.min(1,680/Math.max(source.width,source.height)), W=Math.max(1,Math.round(source.width*s)),H=Math.max(1,Math.round(source.height*s)),c=box(W,H),cx=c.getContext('2d',{willReadFrequently:true});cx.drawImage(source,0,0,W,H);const d=cx.getImageData(0,0,W,H).data;
- const red=new Uint8Array(W*H),strict=new Uint8Array(W*H),blue=new Uint8Array(W*H),green=new Uint8Array(W*H),yellow=new Uint8Array(W*H),pale=new Uint8Array(W*H),paleRed=new Uint8Array(W*H);
+ const red=new Uint8Array(W*H),strict=new Uint8Array(W*H),blue=new Uint8Array(W*H),green=new Uint8Array(W*H),yellow=new Uint8Array(W*H),deepBlue=new Uint8Array(W*H),pale=new Uint8Array(W*H),paleRed=new Uint8Array(W*H);
  for(let i=0;i<red.length;i++){const j=i*4,r=d[j]/255,g=d[j+1]/255,b=d[j+2]/255,max=Math.max(r,g,b),min=Math.min(r,g,b),sat=(max-min)/(max+.001);let hue=0;if(max>min)hue=(max===r?((g-b)/(max-min)+6)%6:max===g?(b-r)/(max-min)+2:(r-g)/(max-min)+4)*30;
   red[i]=r>.27&&r>1.30*g+.043&&r>1.20*b+.023&&sat>.34;strict[i]=r>.31&&r>1.74*g+.032&&r>1.37*b+.018&&sat>.56;
   blue[i]=b>r*1.21+.032&&b>g*1.09&&sat>.2&&max>.22;green[i]=g>r*1.11+.025&&g>b*1.18&&g>.32&&sat>.23;yellow[i]=hue>=12&&hue<=52&&sat>.27&&max>.27&&r>g*.99&&g>b*1.28;
+  deepBlue[i]=b>r*1.44+.023&&b>g*1.16&&b-r>.108&&b>.195;
   pale[i]=sat<.41&&max>.53;paleRed[i]=sat<.41&&max>.385;}
  const out=nightFamilyHints(d,W,H),size=Math.max(1,Math.round(Math.min(W,H)/340));
  for(const [family,raw,filtered] of [['red',red,red],['red',strict,strict],['blue',blue,blue],['yellow',yellow,yellow],['green',green,green]]){
@@ -149,6 +150,16 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    const circularBlue=family==='blue'&&r>.74&&r<1.36&&vertices>=5&&shape>.59&&shape<.91&&t.pale>.14?.082:0;
    const score=circularBlue+bonus+.32*shape+.15*Math.min(1,z.n/Math.max(1,t.n)*(family==='red'?3:2))+.12*(vertices<=8?1:0)+.24*Math.min(1,area/.075)**.5+.13*center-.065*Math.min(Math.abs(Math.log((r+.001)/1.22)),2.3)+.07*Math.min(1,t.col/.50);
    out.push({...z,score,family});}
+ }
+ // Try a strict blue mask without dropping an amber arrow. Require the complete
+ // diagonal symbol before promoting a region or suppressing a nested crop.
+ if(root.SurveySignHybrid?.passArrow){
+  const deep=morph(morph(deepBlue,W,H,1,1,true),W,H,1,1,false);
+  const seeds=[...out.filter(z=>z.family==='blue'),...pieces(deep,W,H,Math.max(55,W*H*.001))];
+  for(const z of seeds){const {x,y,w,h}=z;if(w<27||h<27||w/h<.74||w/h>1.34||w*h/(W*H)<.0043||x<3||y<H*.13||x+w>W-3||y+h>H*.915)continue;
+   if(seeds.length>80&&w*h/(W*H)<.01)continue;
+   if(root.SurveySignHybrid.passArrow(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H})))out.push({...z,score:1.065,family:'passArrow'});
+  }
  }
  // Keep independent near-square blue panels when their centers align and a
  // small low-blue gap separates them, rather than ranking one tall crop.
@@ -229,6 +240,21 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
    if(root.SurveySignHybrid.noEntry(crop(source,{x:x/W,y:y/H,w:w/W,h:h/H})))out.push({...z,score:1.07,family:'entryCircle'});
   }
  }
+ // A distant Give Way can share a red component with a lamp below it.
+ // Check only a plausible top face, and retain it only if all three edges fit.
+ if(root.SurveySignHybrid?.giveWayFace){
+  const min=Math.max(35,W*H*.00023);
+  const seeds=pieces(red,W,H,min).filter(z=>z.w>=22&&z.h>=20&&z.w<=W*.66&&z.y>H*.125&&z.y<H*.77&&z.x>=2&&z.x+z.w<=W-2);
+  for(const z of seeds.slice(0,65)){
+   const {x,y,w,h}=z;
+   for(const n of [...new Set([h,Math.round(.88*w),Math.round(.96*w)])]){
+    if(n>h+2||w/n<.89||w/n>1.39||y+n>=H-2)continue;
+    if(root.SurveySignHybrid.giveWayFace(crop(source,{x:x/W,y:y/H,w:w/W,h:n/H}))) {
+     out.push({x,y,w,h:n,score:1.057,family:'giveWayFace'});break;
+    }
+   }
+  }
+ }
  let footer=false;
  for(let y=H-2;y>=Math.ceil(H*.91);y--){let white=0;for(let x=0;x<W;x++){const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2];white+=Math.min(r,g,b)>218&&Math.max(r,g,b)-Math.min(r,g,b)<21;}if(white>W*.90){footer=true;break;}}
  const footerVotes=out.filter(z=>z.y>=H*.925&&z.w*z.h<W*H*.009);
@@ -243,7 +269,10 @@ function find(source){const s=Math.min(1,680/Math.max(source.width,source.height
  }
  ranked.sort((a,b)=>b.score-a.score);
  const stop=ranked.find(z=>z.family==='stopOctagon'||z.family==='entryCircle'||z.family==='closestStop');
+ const pass=ranked.find(z=>z.family==='passArrow'),give=ranked.find(z=>z.family==='giveWayFace');
  let eligible=ranked.filter(z=>z.score>=.745);
+ if(give)eligible=eligible.filter(z=>z.family!=='red'||z.w*z.h>=.007);
+ if(pass)eligible=eligible.filter(z=>z===pass||z.family==='passArrow'||z.family!=='yellow'||z.w*z.h>.021);
  if(stop)eligible=eligible.filter(z=>z===stop||z.family==='stopOctagon'||z.family==='entryCircle'||z.family==='closestStop'||(z.family!=='yellow'&&intersect(z,stop)<.2&&z.score>=.76)||z.family==='yellow'&&intersect(z,stop)<.2&&z.w*z.h>.021);
  return {strong:eligible.slice(0,4),weak:ranked.slice(0,7)};
 }

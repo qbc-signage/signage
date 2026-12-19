@@ -119,7 +119,21 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true, grading=root.Refle
  const message=h('p',{role:'status',class:'note',text:trans('Take a photo, then enter or scan the readings.')});
  const scan=App.btn(trans('Scan three readings'),doScan,'grey small');scan.hidden=true;
  const framing=h('div',{class:'reflective-frame-guide',hidden:''},h('b',{text:trans('Frame the lit screen, not the tester')}),h('p',{text:trans('Drag the four dots to the display corners. Keep the timestamp and Save / Print / Return in the box. Leave the case, map and photo stamp outside.') }));
- const adjust=App.btn(trans('Adjust crop'),()=>{zoom.hidden=true;crop.hidden=framing.hidden=false;scan.hidden=false;adjust.hidden=true;},'grey small');adjust.hidden=true;
+
+ const frameImage=h('img',{alt:trans('Enlarged view of the framed screen'),class:'meter-frame-image'});
+ const frameReview=h('aside',{class:'meter-frame-review',hidden:'','aria-live':'polite'},h('b',{text:trans('Check the framed screen')}),h('p',{text:trans('Check that every digit is inside the frame. Adjust the corners if needed, then scan or enter the readings by hand.')}),frameImage);
+ function hideFrameReview(){frameReview.hidden=true;frameImage.removeAttribute('src');viewFrame?.setAttribute('aria-expanded','false');}
+ function showFrameReview(){if(!image||working||!cfg.canEdit()||!convex(corners))return;
+  try{const url=root.MeterScreenFrame?.preview(image,corners,'reflectivity');if(!url)throw Error('Frame unavailable');frameImage.src=url;frameReview.hidden=false;viewFrame.setAttribute('aria-expanded','true');requestAnimationFrame(()=>{if(!frameReview.hidden)frameReview.scrollIntoView({block:'nearest'});});}
+  catch{hideFrameReview();message.textContent=trans('Could not preview this frame. Adjust the four corners or enter the readings by hand.');}
+ }
+ const viewFrame=App.btn(trans('Preview frame'),()=>frameReview.hidden?showFrameReview():hideFrameReview(),'grey small');viewFrame.hidden=true;viewFrame.setAttribute('aria-expanded','false');
+ let proposalFrame=null,priorFrame=null;
+ const useFrame=App.btn(trans('Use suggested frame'),()=>{if(working||!proposalFrame||!cfg.canEdit())return;
+  priorFrame=corners.map(p=>p.slice());corners=proposalFrame.map(p=>p.slice());useFrame.hidden=true;restoreFrame.hidden=false;confirmBox.checked=false;refresh();draw();showFrameReview();
+ },'grey small');useFrame.hidden=true;
+ const restoreFrame=App.btn(trans('Return to my frame'),()=>{if(working||!priorFrame||!cfg.canEdit())return;corners=priorFrame;priorFrame=null;restoreFrame.hidden=true;useFrame.hidden=!proposalFrame;confirmBox.checked=false;refresh();hideFrameReview();draw();},'grey small');restoreFrame.hidden=true;
+ const adjust=App.btn(trans('Adjust crop'),()=>{zoom.hidden=true;crop.hidden=framing.hidden=false;scan.hidden=false;viewFrame.hidden=!colourTrial||!root.MeterScreenFrame;useFrame.hidden=!proposalFrame||!!priorFrame;restoreFrame.hidden=!priorFrame;adjust.hidden=true;},'grey small');adjust.hidden=true;
  const offline=App.btn(trans('Download offline scanning'),async()=>{
   offline.disabled=true;message.textContent=trans('Downloading scanning files…');
   try{await prepare();offline.hidden=true;message.textContent=trans('Offline scanning is ready on this phone.');}
@@ -191,11 +205,11 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true, grading=root.Refle
   if(c.mins){const g=h('div',{class:'reflective-values'});angles.forEach((a,i)=>g.append(h('span',null,h('small',{text:a}),h('strong',{text:check(dec(r[i].value))?dec(r[i].value):'—'}),h('small',{text:trans('Card minimum: {1}',c.mins[i])}))));comparison.append(g);}
  }
  [colour,other,...r,temp,humid,angle,time].forEach(el=>el.addEventListener('input',()=>{confirmBox.checked=false;const i=r.indexOf(el);if(i>=0)hints[i].textContent=trans('Entered by hand');refresh();}));confirmBox.onchange=refresh;
- function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;imported=false;at=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=framing.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
+ function reset(){hideFrameReview();proposalFrame=priorFrame=null;viewFrame.hidden=useFrame.hidden=restoreFrame.hidden=true;version++;section.hidden=true;open.hidden=false;original=image=null;imported=false;at=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=framing.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
  function draw(){const cx=crop.getContext('2d');cx.drawImage(image,0,0);if(colourTrial){cx.beginPath();cx.rect(0,0,crop.width,crop.height);corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.fillStyle='rgba(20,27,40,.50)';cx.fill('evenodd');}cx.lineWidth=Math.max(4,image.width/135);cx.strokeStyle='#60ffe3';cx.beginPath();corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.stroke();corners.forEach(([x,y])=>{cx.beginPath();cx.arc(x,y,Math.max(10,image.width/70),0,Math.PI*2);cx.fillStyle='#60ffe3';cx.fill();});}
  function pos(e){const b=crop.getBoundingClientRect();return [clamp((e.clientX-b.x)*crop.width/b.width,0,crop.width-1),clamp((e.clientY-b.y)*crop.height/b.height,0,crop.height-1)];}
  crop.onpointerdown=e=>{if(working)return;const [x,y]=pos(e);drag=corners.map(([a,b],i)=>[Math.hypot(a-x,b-y),i]).sort((a,b)=>a[0]-b[0])[0][1];crop.setPointerCapture(e.pointerId);};
- crop.onpointermove=e=>{if(drag<0||working)return;const p=corners.slice();p[drag]=pos(e);if(convex(p)){corners=p;draw();}};
+ crop.onpointermove=e=>{if(drag<0||working)return;const p=corners.slice();p[drag]=pos(e);if(convex(p)){corners=p;hideFrameReview();confirmBox.checked=false;refresh();draw();}};
  crop.onpointerup=crop.onpointercancel=()=>drag=-1;
  file.onchange=async()=>{const f=file.files[0];file.value='';return loadPhoto(f,false);};
  async function loadPhoto(f,fromGallery,canPick=()=>true){if(!f||working||!cfg.canEdit()||!canPick())return;
@@ -207,21 +221,23 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true, grading=root.Refle
    image=canvas(w,hh);image.getContext('2d').drawImage(im,0,0,w,hh);original=f;imported=fromGallery===true;at=imported?null:Date.now();providedPhoto=true;photoReady.textContent=trans(imported?'Imported from phone':'Tester photo ready');photoLabel.textContent=trans('Replace tester photo');photoReady.hidden=false;
    crop.width=w;crop.height=hh;const wide=w>hh,cx=wide?.27:.08,cy=wide?.12:.06;corners=[[w*cx,hh*cy],[w*(1-cx),hh*cy],[w*(1-cx),hh*(1-cy)],[w*cx,hh*(1-cy)]];
    r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;zoom.hidden=true;sample.removeAttribute('src');adjust.hidden=true;scan.hidden=crop.hidden=false;framing.hidden=!colourTrial;draw();
+   hideFrameReview();priorFrame=null;proposalFrame=colourTrial?root.MeterScreenFrame?.propose(image,'reflectivity'):null;
+   if(proposalFrame&&!convex(proposalFrame))proposalFrame=null;viewFrame.hidden=!colourTrial||!root.MeterScreenFrame;useFrame.hidden=!proposalFrame;restoreFrame.hidden=true;
    message.textContent=trans('Drag the four dots to the screen corners, then scan, or enter the readings by hand.');
   }catch{message.textContent=trans('Could not open the photo. Try another photo.');}
   finally{URL.revokeObjectURL(u);working=false;refresh();}}
  async function doScan(){if(!image||working||!cfg.canEdit()||!convex(corners))return;
   if(r.some(i=>i.value)&&!root.confirm(trans('Replace current readings with scan suggestions?')))return;
-  working=true;confirmBox.checked=false;scan.disabled=cancel.disabled=file.disabled=true;r.forEach(el=>el.disabled=true);refresh();message.textContent=trans('Reading the tester on this phone…');
+  hideFrameReview();working=true;confirmBox.checked=false;scan.disabled=cancel.disabled=file.disabled=viewFrame.disabled=useFrame.disabled=restoreFrame.disabled=true;r.forEach(el=>el.disabled=true);refresh();message.textContent=trans('Reading the tester on this phone…');
   try{const out=await recognize(image,corners,colourTrial);if(!cfg.canEdit())return;
    out.found.forEach((v,i)=>{r[i].value=v;hints[i].textContent=trans(v?'Suggested. Check against the photo.':'Enter from the tester photo.');});
    if(out.colour&&!colour.value)colour.value=out.colour;
    if(colourTrial)colourProof.textContent=trans(out.colour?'Tester labels agree. Confirm the measured colour.':'Could not confirm the colour from the tester. Choose it manually.');
    if(out.meterAngle&&!angle.value)angle.value=out.meterAngle;
-   sample.src=out.panel.toDataURL();zoom.hidden=adjust.hidden=false;crop.hidden=framing.hidden=scan.hidden=true;
+   sample.src=out.panel.toDataURL();zoom.hidden=adjust.hidden=false;crop.hidden=framing.hidden=scan.hidden=viewFrame.hidden=useFrame.hidden=restoreFrame.hidden=true;
    message.textContent=trans('Check each reading and choose the colour. Type any missing readings.');
   }catch{message.textContent=trans('Scan unavailable. Enter readings by hand or try another photo.');}
-  finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;r.forEach(el=>el.disabled=false);refresh();}}
+  finally{working=false;scan.disabled=cancel.disabled=file.disabled=viewFrame.disabled=useFrame.disabled=restoreFrame.disabled=false;r.forEach(el=>el.disabled=false);refresh();}}
  async function commit(){refresh();if(save.disabled||!cfg.canEdit())return;
   const nums=[temp,humid,angle], inrange=(i,min,max)=>!dec(i.value)||(/^-?[0-9]{1,3}([.][0-9])?$/.test(dec(i.value))&&+dec(i.value)>=min&&+dec(i.value)<=max);
   if(![[temp,-100,200],[humid,0,100],[angle,-180,180]].every(v=>inrange(...v))){message.textContent=trans('Check the optional temperature, humidity and tester angle.');return;}
@@ -233,7 +249,7 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true, grading=root.Refle
   finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=false);refresh();}}
  const layout=h('div',{class:'reflective-compare'},zoom,h('div',null,label('Colour',colour),colourProof,otherBox,...r.map((el,i)=>h('div',null,label(angles[i],el),hints[i]))));
  const choices=colourTrial&&cfg.phoneImport?cfg.phoneImport.attach(pick,document.createTextNode(''),loadPhoto,'Tester photo'):pick;
- section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),framing,crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,gradeAngle,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
+ section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),framing,crop,h('div',{class:'reflective-actions'},useFrame,restoreFrame,viewFrame),frameReview,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,gradeAngle,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
  card.append(h('b',{text:trans('Reflective test')}),h('small',{class:'note',text:trans('Optional. One test per tester photo.') }), grad,list,sticky);if(cfg.editable)card.append(open,section);refresh();
  return {node:card,draw:(synced,queued,canEdit)=>{open.disabled=!canEdit;latestTestRows=synced;latestQueued=queued;latestCanEdit=canEdit;drawGrade();list.replaceChildren();synced.forEach(p=>{const e=format(p),v=getGrade(),res=v?.grades?.find(g=>g.id===p.photo_id);if(res)e.append(h('div',{class:'reflective-grade-result'},flag(res.status==='pass'?'Spot: Pass':'Spot: Fail',res.status),h('small',{class:'note',text:trans('Limits version {1}',res.revision)})));else if(v)e.append(h('small',{class:'note',text:trans('Not graded')}));e.append(cfg.syncedPhoto(p));list.append(e);});queued.forEach(it=>{const e=format(it.meta.reflective.test);if(cfg.queuedPhoto){const b=cfg.queuedPhoto(it);if(b)e.append(b);}
   if(it.meta.importedFromPhone===true)e.append(h('small',{class:'note',text:trans('Imported from phone')}));

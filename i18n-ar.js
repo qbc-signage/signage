@@ -1891,5 +1891,17 @@ window.SignageLanguage.load({
   "No reliable suggestion. Check the sign area or use catalogue search.":"لا توجد مطابقة موثوقة. تحقّق من منطقة اللوحة أو ابحث في الدليل.",
   "Check the sign area":"التحقّق من منطقة اللوحة",
   "No clear sign found in this frame. Try a closer sign-face photo or use catalogue search.":"لم تظهر لوحة واضحة في الصورة. جرّب صورة أقرب لوجه اللوحة أو ابحث في الدليل.",
-  "Could not open this saved photo. Try another photo or use catalogue search.":"تعذّر فتح هذه الصورة المحفوظة. جرّب صورة أخرى أو ابحث في الدليل."
+  "Could not open this saved photo. Try another photo or use catalogue search.":"تعذّر فتح هذه الصورة المحفوظة. جرّب صورة أخرى أو ابحث في الدليل.",
+  "If your sign has no outline, tap it in the photo to adjust the crop.": "إذا لم يظهر إطار حول لوحتك، اضغط عليها في الصورة لضبط الاقتصاص.",
+  "Enlarged view of the framed screen": "عرض مكبّر للشاشة داخل الإطار",
+  "Check the framed screen": "تحقّق من الشاشة داخل الإطار",
+  "Check that every digit is inside the frame. Adjust the corners if needed, then scan or enter the readings by hand.": "تأكّد من ظهور كل رقم داخل الإطار. عدّل الزوايا عند الحاجة، ثم امسح الشاشة أو أدخل القراءات يدويًا.",
+  "Could not preview this frame. Adjust the four corners or enter the readings by hand.": "تعذّرت معاينة الإطار. عدّل الزوايا الأربع أو أدخل القراءات يدويًا.",
+  "Preview frame": "معاينة الإطار",
+  "Use suggested frame": "استخدام الإطار المقترح",
+  "Return to my frame": "العودة إلى إطاري",
+  "Use suggested colour: {1}": "استخدام اللون المقترح: {1}",
+  "The swatch suggests a colour. Choose it or select the measured colour yourself.": "تقترح عيّنة اللون على الشاشة لونًا. يمكنك استخدامه أو اختيار اللون المقاس بنفسك.",
+  "Selected from the screen swatch. Check the measured colour.": "تم الاختيار من عيّنة اللون على الشاشة. تحقّق من اللون المقاس.",
+  "Readings changed. Check the measured colour again.": "تغيّرت القراءات. تحقّق من اللون المقاس مرة أخرى."
 });

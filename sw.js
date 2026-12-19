@@ -2,7 +2,7 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-ui-team-form-controls-20261219-2";
+var VERSION = "signage-improve-20261219-finder-framing-swatch";
 var OCR_CACHE = "signage-reflective-ocr-v1";
 var OCR_FILES = new Set(["tesseract.min.js","worker.min.js","tesseract-core-lstm.wasm.js","eng.traineddata.gz"].map(function(f){return new URL("reflective-ocr-v1/"+f,self.registration.scope).href;}));
 var CORE = [
@@ -10,20 +10,21 @@ var CORE = [
   "reflectivity-limits.css?v=reflectivity-pass-fail-review-1",
   "reflectivity-limits.js?v=reflectivity-pass-fail-review-1",
   "reflectivity-grade.js?v=reflectivity-pass-fail-review-1",
-  "reflective-test.css?v=reflectivity-pass-fail-review-1",
-  "reflective-test.js?v=reflectivity-pass-fail-review-1",
-  "chromaticity-ocr.js?v=chromaticity-swatch-review-2",
-  "chromaticity-test.js?v=chromaticity-swatch-review-2",
+  "reflective-test.css?v=meter-framing-20261219-1",
+  "meter-screen-frame.js?v=meter-framing-20261219-1",
+  "reflective-test.js?v=meter-framing-20261219-1",
+  "chromaticity-ocr.js?v=meter-swatch-20261219-1",
+  "chromaticity-test.js?v=signage-improve-20261219-finder-framing-swatch",
   "chromaticity-test.css?v=chromaticity-swatch-review-2",
   "index.html",
-  "survey-sign-photo.css?v=survey-full-photo-chevron-review-1",
-  "survey-sign-photo.js?v=survey-closest-20261219-1",
-  "survey-sign-hybrid.js?v=survey-closest-20261219-1",
-  "survey-sign-locate.js?v=survey-closest-20261219-1",
+  "survey-sign-photo.css?v=finder-focus-20261219-1",
+  "survey-sign-photo.js?v=finder-focus-20261219-1",
+  "survey-sign-hybrid.js?v=finder-focus-20261219-1",
+  "survey-sign-locate.js?v=finder-focus-20261219-1",
   "survey-photo-trial.js?v=survey-full-photo-chevron-review-1",
   "config.js?v=bilingual-38e5f15cc799-map-priority-1",
   "i18n.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "i18n-ar.js?v=team-form-controls-20261219-1",
+  "i18n-ar.js?v=signage-improve-20261219-finder-framing-swatch",
   "i18n-catalogue.js?v=bilingual-38e5f15cc799-map-priority-1",
   "import_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
   "export_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
