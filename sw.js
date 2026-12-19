@@ -2,15 +2,15 @@
    - our own files: network first (so updates apply as soon as there is signal), saved copy when offline
    - pinned libraries from jsdelivr: saved copy first
    - everything else (database, Google Apps Script, map tiles): not touched */
-var VERSION = "signage-ui-reflectivity-gallery-1";
+var VERSION = "signage-ui-reflectivity-scan-review-1";
 var OCR_CACHE = "signage-reflective-ocr-v1";
 var OCR_FILES = new Set(["tesseract.min.js","worker.min.js","tesseract-core-lstm.wasm.js","eng.traineddata.gz"].map(function(f){return new URL("reflective-ocr-v1/"+f,self.registration.scope).href;}));
 var CORE = [
   "./",
   "reflectivity-limits.css?v=reflectivity-draft-1",
   "reflectivity-limits.js?v=reflectivity-draft-1",
-  "reflective-test.css?v=reflectivity-gallery-1",
-  "reflective-test.js?v=reflectivity-gallery-1",
+  "reflective-test.css?v=reflectivity-scan-review-1",
+  "reflective-test.js?v=reflectivity-scan-review-1",
   "index.html",
   "survey-sign-photo.css?v=survey-full-photo-chevron-review-1",
   "survey-sign-photo.js?v=survey-four-family-review-1",
@@ -19,7 +19,7 @@ var CORE = [
   "survey-photo-trial.js?v=survey-full-photo-chevron-review-1",
   "config.js?v=bilingual-38e5f15cc799-map-priority-1",
   "i18n.js?v=bilingual-38e5f15cc799-map-priority-1",
-  "i18n-ar.js?v=reflective-colour-pilot-1",
+  "i18n-ar.js?v=reflectivity-scan-review-1",
   "i18n-catalogue.js?v=bilingual-38e5f15cc799-map-priority-1",
   "import_logic.js?v=bilingual-38e5f15cc799-map-priority-1",
   "export_logic.js?v=bilingual-38e5f15cc799-map-priority-1",

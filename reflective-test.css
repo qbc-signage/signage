@@ -9,3 +9,5 @@
 .reflective-thresholds{background:#fff6df;border:1px solid #debc66;border-radius:8px;padding:9px;margin:8px 0}.reflective-thresholds>b{color:#624000}.reflective-thresholds p{margin:3px 0 6px}.reflective-thresholds .reflective-values span{background:#fff}.reflective-thresholds .reflective-values strong{font-size:14px}
 
 .reflective-capture .row{gap:8px}.reflective-capture .reflective-pick{min-width:0}
+
+.reflective-frame-guide:not([hidden]){border-left:3px solid #077f71;background:#e8f6f2;color:#154332;padding:8px 10px;margin:8px 0}.reflective-frame-guide p{margin:3px 0 0;font-size:13px}

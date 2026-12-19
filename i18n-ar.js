@@ -1637,6 +1637,8 @@ window.SignageLanguage.load({
   "Earlier inspections keep their limits":"تبقى حدود الفحوص السابقة كما هي",
   "Example reading":"قراءة نموذجية", "A later version does not recalculate it.":"لا تعيد النسخة الأحدث حسابها.",
   "Could not load limits. Check the connection and reopen this page.":"تعذر تحميل الحدود. تحقق من الاتصال وأعد فتح الصفحة.",
+  "Frame the lit screen, not the tester":"حدد الشاشة المضيئة فقط، وليس جسم الجهاز",
+  "Drag the four dots to the display corners. Keep the timestamp and Save / Print / Return in the box. Leave the case, map and photo stamp outside.":"اسحب النقاط الأربع إلى زوايا الشاشة. أبق الوقت وأزرار الحفظ والطباعة والرجوع داخل الإطار. اترك جسم الجهاز والخريطة وختم الصورة خارج الإطار.",
   "Tester labels agree. Confirm the measured colour.":"يتطابق اسم اللون في موضعي العرض. تحقق من اللون المقاس.",
   "Could not confirm the colour from the tester. Choose it manually.":"تعذر التحقق من اللون من شاشة الجهاز. اختره يدوياً.",
   "I checked the three readings, colour and tester angle against the photo.":"تحققت من القراءات الثلاث واللون وزاوية الجهاز بمقارنتها بالصورة.",

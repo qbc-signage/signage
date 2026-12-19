@@ -45,6 +45,18 @@ function prepBadge(src,[x,y,w,h],angle=false){
   const ink=angle?mean<=120:lo>155&&hi-lo<110&&mean>192;a.data[j]=a.data[j+1]=a.data[j+2]=ink?0:255;a.data[j+3]=255;}
  cx.putImageData(a,0,0);ox.fillStyle='white';ox.fillRect(0,0,out.width,out.height);ox.drawImage(c,15,15,w*3,h*3);return out;
 }
+// The channels isolate text from coloured badge backgrounds and harmless screen streaks.
+// This never reads a badge background as the selected colour.
+function prepAlt(src,[x,y,w,h],channel,light=true,binary=false,zoom=3){
+ const seg=src.getContext('2d').getImageData(x,y,w,h),data=seg.data,hist=new Uint32Array(256);
+ for(let i=0;i<data.length;i+=4){const v=channel===3?Math.round(.299*data[i]+.587*data[i+1]+.114*data[i+2]):data[i+channel];data[i]=v;hist[v]++;}
+ const q=f=>{let n=0;for(let v=0;v<256;v++){n+=hist[v];if(n>=w*h*f)return v;}return 255;};
+ const lo=q(.03),hi=q(.96),den=Math.max(18,hi-lo);
+ for(let i=0;i<data.length;i+=4){let v=clamp((data[i]-lo)*255/den,0,255);if(light)v=255-v;if(binary)v=v<128?0:255;data[i]=data[i+1]=data[i+2]=v;data[i+3]=255;}
+ const buffer=canvas(w,h),out=canvas(w*zoom+48,h*zoom+48);buffer.getContext('2d').putImageData(seg,0,0);
+ const ctx=out.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,out.width,out.height);ctx.imageSmoothingQuality='high';ctx.drawImage(buffer,24,24,w*zoom,h*zoom);return out;
+}
+const same=(a,b)=>a&&a===b?a:'';
 let library;
 async function ready(){if(!root.caches)return false;try{const cache=await caches.open(CACHE); return (await Promise.all(files.map(f=>cache.match(url(f))))).every(Boolean);}catch{return false;}}
 async function prepare(){if(!root.caches||!navigator.serviceWorker?.controller)throw Error('Offline storage not ready.');const cache=await caches.open(CACHE);
@@ -58,17 +70,33 @@ async function recognize(image,corners,labels=false){let worker,timer,expired=fa
  if(expired){await worker.terminate();throw Error('Expired');}
  await worker.setParameters({tessedit_pageseg_mode:'6',tessedit_char_whitelist:'0123456789.'});
  const col=(await worker.recognize(prep(panel,[218,340,305,435]))).data.text.trim().split(/\s+/);
- const found=[];
+ const found=['','',''],rowRaw=['','',''];
  if(col.length===3){await worker.setParameters({tessedit_pageseg_mode:'7'});for(const [i,y] of [[0,351],[1,479],[2,616]]){
-   const row=(await worker.recognize(prep(panel,[218,y,302,130]))).data.text.trim();found.push(check(row)&&row===col[i]?row:'');}}
- else found.push('','','');
+   const row=(await worker.recognize(prep(panel,[218,y,302,130]))).data.text.trim();rowRaw[i]=row;found[i]=check(row)&&row===col[i]?row:'';}}
  if(!labels)return {found};
+ const word=async img=>(await worker.recognize(img)).data.text.trim();
+ if(found.filter(Boolean).length>=2&&found.some(x=>!x)){
+  const i=found.findIndex(x=>!x),y=[344,470,616][i],boxes=[[214,y,275,90],[220,y+4,265,84]];
+  const agree=same(await word(prepAlt(panel,boxes[0],1,true,false,4)),await word(prepAlt(panel,boxes[1],2,true,true,4)));
+  if(check(agree)&&[col[i],rowRaw[i]].every(x=>!check(x)||x===agree))found[i]=agree;
+ }
  await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'});
- const recognized=[];for(const box of [[374,105,144,66],[374,215,144,63]])recognized.push(colorWord((await worker.recognize(prepBadge(panel,box))).data.text));
- const colour=recognized[0]&&recognized[0]===recognized[1]?recognized[0]:'';
+ const recognized=[];for(const box of [[374,105,144,66],[374,215,144,63]])recognized.push(colorWord(await word(prepBadge(panel,box))));
+ let colour=same(...recognized);
+ if(!colour&&found.filter(Boolean).length>=2){
+  const alt=[];for(const box of [[355,105,158,66],[355,207,158,67]])alt.push(colorWord(await word(prepAlt(panel,box,3,true,true))));
+  const agreed=same(...alt);if(agreed&&recognized.every(x=>!x||x===agreed))colour=agreed;
+ }
  await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:'0123456789-+.'});
- const reads=[];for(const box of [[231,219,70,65],[228,218,70,68]])reads.push(entranceWord((await worker.recognize(prepBadge(panel,box,true))).data.text));
- const meterAngle=/^[+-]/.test(reads[0])&&reads[0]===reads[1]?reads[0]:'';
+ const signed=s=>{const t=entranceWord(s);return /^[+-]/.test(t)?t:'';};
+ const reads=[];for(const box of [[231,219,70,65],[228,218,70,68]])reads.push(signed(await word(prepBadge(panel,box,true))));
+ let meterAngle=same(...reads);
+ if(!meterAngle&&colour&&found.filter(Boolean).length>=2){
+  for(const binary of [false,true]){
+   const alt=[];for(const box of [[220,218,70,46],[227,220,55,44]])alt.push(signed(await word(prepAlt(panel,box,1,false,binary,4))));
+   const agreed=same(...alt);if(agreed&&reads.every(x=>!x||x===agreed)){meterAngle=agreed;break;}
+  }
+ }
  return {found,colour,meterAngle};};
  try{const out=await Promise.race([op(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('OCR timed out')),30000);})]);return {panel,...out};}
  finally{expired=true;clearTimeout(timer);if(worker)worker.terminate().catch(()=>{});}}
@@ -90,7 +118,8 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
  let original=null, image=null, corners=[], at=null, imported=false, drag=-1, working=false, version=0, providedPhoto=false;
  const message=h('p',{role:'status',class:'note',text:trans('Take a photo, then enter or scan the readings.')});
  const scan=App.btn(trans('Scan three readings'),doScan,'grey small');scan.hidden=true;
- const adjust=App.btn(trans('Adjust crop'),()=>{zoom.hidden=true;crop.hidden=false;scan.hidden=false;adjust.hidden=true;},'grey small');adjust.hidden=true;
+ const framing=h('div',{class:'reflective-frame-guide',hidden:''},h('b',{text:trans('Frame the lit screen, not the tester')}),h('p',{text:trans('Drag the four dots to the display corners. Keep the timestamp and Save / Print / Return in the box. Leave the case, map and photo stamp outside.') }));
+ const adjust=App.btn(trans('Adjust crop'),()=>{zoom.hidden=true;crop.hidden=framing.hidden=false;scan.hidden=false;adjust.hidden=true;},'grey small');adjust.hidden=true;
  const offline=App.btn(trans('Download offline scanning'),async()=>{
   offline.disabled=true;message.textContent=trans('Downloading scanning files…');
   try{await prepare();offline.hidden=true;message.textContent=trans('Offline scanning is ready on this phone.');}
@@ -114,8 +143,8 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
   if(c.mins){const g=h('div',{class:'reflective-values'});angles.forEach((a,i)=>g.append(h('span',null,h('small',{text:a}),h('strong',{text:check(dec(r[i].value))?dec(r[i].value):'—'}),h('small',{text:trans('Card minimum: {1}',c.mins[i])}))));comparison.append(g);}
  }
  [colour,other,...r,temp,humid,angle,time].forEach(el=>el.addEventListener('input',()=>{confirmBox.checked=false;const i=r.indexOf(el);if(i>=0)hints[i].textContent=trans('Entered by hand');refresh();}));confirmBox.onchange=refresh;
- function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;imported=false;at=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
- function draw(){const cx=crop.getContext('2d');cx.drawImage(image,0,0);cx.lineWidth=Math.max(4,image.width/135);cx.strokeStyle='#60ffe3';cx.beginPath();corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.stroke();corners.forEach(([x,y])=>{cx.beginPath();cx.arc(x,y,Math.max(10,image.width/70),0,Math.PI*2);cx.fillStyle='#60ffe3';cx.fill();});}
+ function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;imported=false;at=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=framing.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
+ function draw(){const cx=crop.getContext('2d');cx.drawImage(image,0,0);if(colourTrial){cx.beginPath();cx.rect(0,0,crop.width,crop.height);corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.fillStyle='rgba(20,27,40,.50)';cx.fill('evenodd');}cx.lineWidth=Math.max(4,image.width/135);cx.strokeStyle='#60ffe3';cx.beginPath();corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.stroke();corners.forEach(([x,y])=>{cx.beginPath();cx.arc(x,y,Math.max(10,image.width/70),0,Math.PI*2);cx.fillStyle='#60ffe3';cx.fill();});}
  function pos(e){const b=crop.getBoundingClientRect();return [clamp((e.clientX-b.x)*crop.width/b.width,0,crop.width-1),clamp((e.clientY-b.y)*crop.height/b.height,0,crop.height-1)];}
  crop.onpointerdown=e=>{if(working)return;const [x,y]=pos(e);drag=corners.map(([a,b],i)=>[Math.hypot(a-x,b-y),i]).sort((a,b)=>a[0]-b[0])[0][1];crop.setPointerCapture(e.pointerId);};
  crop.onpointermove=e=>{if(drag<0||working)return;const p=corners.slice();p[drag]=pos(e);if(convex(p)){corners=p;draw();}};
@@ -129,7 +158,7 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
    if(w<20||hh<20)throw Error('Unreadable photo');
    image=canvas(w,hh);image.getContext('2d').drawImage(im,0,0,w,hh);original=f;imported=fromGallery===true;at=imported?null:Date.now();providedPhoto=true;photoReady.textContent=trans(imported?'Imported from phone':'Tester photo ready');photoLabel.textContent=trans('Replace tester photo');photoReady.hidden=false;
    crop.width=w;crop.height=hh;const wide=w>hh,cx=wide?.27:.08,cy=wide?.12:.06;corners=[[w*cx,hh*cy],[w*(1-cx),hh*cy],[w*(1-cx),hh*(1-cy)],[w*cx,hh*(1-cy)]];
-   r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;zoom.hidden=true;sample.removeAttribute('src');adjust.hidden=true;scan.hidden=crop.hidden=false;draw();
+   r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;zoom.hidden=true;sample.removeAttribute('src');adjust.hidden=true;scan.hidden=crop.hidden=false;framing.hidden=!colourTrial;draw();
    message.textContent=trans('Drag the four dots to the screen corners, then scan, or enter the readings by hand.');
   }catch{message.textContent=trans('Could not open the photo. Try another photo.');}
   finally{URL.revokeObjectURL(u);working=false;refresh();}}
@@ -141,7 +170,7 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
    if(out.colour&&!colour.value)colour.value=out.colour;
    if(colourTrial)colourProof.textContent=trans(out.colour?'Tester labels agree. Confirm the measured colour.':'Could not confirm the colour from the tester. Choose it manually.');
    if(out.meterAngle&&!angle.value)angle.value=out.meterAngle;
-   sample.src=out.panel.toDataURL();zoom.hidden=adjust.hidden=false;crop.hidden=scan.hidden=true;
+   sample.src=out.panel.toDataURL();zoom.hidden=adjust.hidden=false;crop.hidden=framing.hidden=scan.hidden=true;
    message.textContent=trans('Check each reading and choose the colour. Type any missing readings.');
   }catch{message.textContent=trans('Scan unavailable. Enter readings by hand or try another photo.');}
   finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;r.forEach(el=>el.disabled=false);refresh();}}
@@ -156,7 +185,7 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
   finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=false);refresh();}}
  const layout=h('div',{class:'reflective-compare'},zoom,h('div',null,label('Colour',colour),colourProof,otherBox,...r.map((el,i)=>h('div',null,label(angles[i],el),hints[i]))));
  const choices=colourTrial&&cfg.phoneImport?cfg.phoneImport.attach(pick,document.createTextNode(''),loadPhoto,'Tester photo'):pick;
- section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
+ section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),framing,crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
  card.append(h('b',{text:trans('Reflective test')}),h('small',{class:'note',text:trans('Optional. One test per tester photo.') }), list,sticky);if(cfg.editable)card.append(open,section);refresh();
  return {node:card,draw:(synced,queued,canEdit)=>{open.disabled=!canEdit;list.replaceChildren();synced.forEach(p=>{const e=format(p);e.append(cfg.syncedPhoto(p));list.append(e);});queued.forEach(it=>{const e=format(it.meta.reflective.test);if(cfg.queuedPhoto){const b=cfg.queuedPhoto(it);if(b)e.append(b);}
   if(it.meta.importedFromPhone===true)e.append(h('small',{class:'note',text:trans('Imported from phone')}));
