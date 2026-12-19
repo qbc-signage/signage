@@ -87,7 +87,7 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
  const photoReady=h('small',{class:'reflective-photo-ready note',hidden:'',text:trans('Tester photo ready')});
  const sample=h('img',{class:'reflective-source',alt:trans('Tester photo for comparison')});
  const zoom=h('button',{type:'button',class:'reflective-zoom',hidden:'','aria-label':trans('Enlarge tester screen'),onclick:()=>{if(sample.getAttribute('src')&&root.Viewer)Viewer.open({url:sample.src,canRemove:false});}},sample);
- let original=null, image=null, corners=[], at=null, drag=-1, working=false, version=0, providedPhoto=false;
+ let original=null, image=null, corners=[], at=null, imported=false, drag=-1, working=false, version=0, providedPhoto=false;
  const message=h('p',{role:'status',class:'note',text:trans('Take a photo, then enter or scan the readings.')});
  const scan=App.btn(trans('Scan three readings'),doScan,'grey small');scan.hidden=true;
  const adjust=App.btn(trans('Adjust crop'),()=>{zoom.hidden=true;crop.hidden=false;scan.hidden=false;adjust.hidden=true;},'grey small');adjust.hidden=true;
@@ -114,24 +114,25 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
   if(c.mins){const g=h('div',{class:'reflective-values'});angles.forEach((a,i)=>g.append(h('span',null,h('small',{text:a}),h('strong',{text:check(dec(r[i].value))?dec(r[i].value):'—'}),h('small',{text:trans('Card minimum: {1}',c.mins[i])}))));comparison.append(g);}
  }
  [colour,other,...r,temp,humid,angle,time].forEach(el=>el.addEventListener('input',()=>{confirmBox.checked=false;const i=r.indexOf(el);if(i>=0)hints[i].textContent=trans('Entered by hand');refresh();}));confirmBox.onchange=refresh;
- function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
+ function reset(){version++;section.hidden=true;open.hidden=false;original=image=null;imported=false;at=null;providedPhoto=false;photoLabel.textContent=trans('Take tester photo');photoReady.hidden=true;crop.hidden=scan.hidden=adjust.hidden=zoom.hidden=true;sample.removeAttribute('src');crop.width=crop.height=1;file.value='';r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;message.textContent=trans('Take a photo, then enter or scan the readings.');cfg.setOpen(false);refresh();open.focus();}
  function draw(){const cx=crop.getContext('2d');cx.drawImage(image,0,0);cx.lineWidth=Math.max(4,image.width/135);cx.strokeStyle='#60ffe3';cx.beginPath();corners.forEach(([x,y],i)=>i?cx.lineTo(x,y):cx.moveTo(x,y));cx.closePath();cx.stroke();corners.forEach(([x,y])=>{cx.beginPath();cx.arc(x,y,Math.max(10,image.width/70),0,Math.PI*2);cx.fillStyle='#60ffe3';cx.fill();});}
  function pos(e){const b=crop.getBoundingClientRect();return [clamp((e.clientX-b.x)*crop.width/b.width,0,crop.width-1),clamp((e.clientY-b.y)*crop.height/b.height,0,crop.height-1)];}
  crop.onpointerdown=e=>{if(working)return;const [x,y]=pos(e);drag=corners.map(([a,b],i)=>[Math.hypot(a-x,b-y),i]).sort((a,b)=>a[0]-b[0])[0][1];crop.setPointerCapture(e.pointerId);};
  crop.onpointermove=e=>{if(drag<0||working)return;const p=corners.slice();p[drag]=pos(e);if(convex(p)){corners=p;draw();}};
  crop.onpointerup=crop.onpointercancel=()=>drag=-1;
- file.onchange=async()=>{const f=file.files[0];file.value='';if(!f||working||!cfg.canEdit())return;
+ file.onchange=async()=>{const f=file.files[0];file.value='';return loadPhoto(f,false);};
+ async function loadPhoto(f,fromGallery,canPick=()=>true){if(!f||working||!cfg.canEdit()||!canPick())return;
   if(original&&r.some(i=>i.value)&&!root.confirm(trans('Replace this unsaved photo and clear its readings?')))return;
   const token=++version,u=URL.createObjectURL(f);working=true;refresh();
-  try{const im=new Image();im.src=u;await im.decode();if(token!==version||!cfg.canEdit())return;
+  try{const im=new Image();im.src=u;await im.decode();if(token!==version||!cfg.canEdit()||!canPick())return;
    const scale=Math.min(1,1600/Math.max(im.naturalWidth,im.naturalHeight));const w=Math.round(im.naturalWidth*scale),hh=Math.round(im.naturalHeight*scale);
    if(w<20||hh<20)throw Error('Unreadable photo');
-   image=canvas(w,hh);image.getContext('2d').drawImage(im,0,0,w,hh);original=f;at=Date.now();providedPhoto=true;photoLabel.textContent=trans('Replace tester photo');photoReady.hidden=false;
+   image=canvas(w,hh);image.getContext('2d').drawImage(im,0,0,w,hh);original=f;imported=fromGallery===true;at=imported?null:Date.now();providedPhoto=true;photoReady.textContent=trans(imported?'Imported from phone':'Tester photo ready');photoLabel.textContent=trans('Replace tester photo');photoReady.hidden=false;
    crop.width=w;crop.height=hh;const wide=w>hh,cx=wide?.27:.08,cy=wide?.12:.06;corners=[[w*cx,hh*cy],[w*(1-cx),hh*cy],[w*(1-cx),hh*(1-cy)],[w*cx,hh*(1-cy)]];
    r.concat([other,temp,humid,angle,time]).forEach(el=>el.value='');hints.forEach(el=>el.textContent='');colour.value='';colourProof.textContent='';confirmBox.checked=false;zoom.hidden=true;sample.removeAttribute('src');adjust.hidden=true;scan.hidden=crop.hidden=false;draw();
    message.textContent=trans('Drag the four dots to the screen corners, then scan, or enter the readings by hand.');
   }catch{message.textContent=trans('Could not open the photo. Try another photo.');}
-  finally{URL.revokeObjectURL(u);working=false;refresh();}};
+  finally{URL.revokeObjectURL(u);working=false;refresh();}}
  async function doScan(){if(!image||working||!cfg.canEdit()||!convex(corners))return;
   if(r.some(i=>i.value)&&!root.confirm(trans('Replace current readings with scan suggestions?')))return;
   working=true;confirmBox.checked=false;scan.disabled=cancel.disabled=file.disabled=true;r.forEach(el=>el.disabled=true);refresh();message.textContent=trans('Reading the tester on this phone…');
@@ -150,13 +151,15 @@ function mount(cfg){const colourTrial=cfg.colourTrial===true;const h=App.h, card
   const payload={confirmed:true,colour:(colour.value==='Other'?other.value.trim():colour.value),r02:dec(r[0].value),r05:dec(r[1].value),r1:dec(r[2].value),machine_time:time.value||null};
   nums.forEach(el=>payload[el.dataset.reading]=dec(el.value)||null);
   working=true;scan.disabled=cancel.disabled=file.disabled=true;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=true);refresh();message.textContent=trans('Saving the confirmed test and photo…');
-  try{await cfg.save(original,at,payload);reset();sticky.textContent=trans('Test and photo saved on this phone. They sync together when online.');}
+  try{await cfg.save(original,at,payload,imported);reset();sticky.textContent=trans('Test and photo saved on this phone. They sync together when online.');}
   catch{message.textContent=trans('Test was not saved. The readings are still on this screen. Try again.');}
   finally{working=false;scan.disabled=cancel.disabled=file.disabled=false;[colour,other,...r,...nums,time,confirmBox].forEach(el=>el.disabled=false);refresh();}}
  const layout=h('div',{class:'reflective-compare'},zoom,h('div',null,label('Colour',colour),colourProof,otherBox,...r.map((el,i)=>h('div',null,label(angles[i],el),hints[i]))));
- section.append(note,h('div',{class:'reflective-capture'},pick,photoReady),crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
+ const choices=colourTrial&&cfg.phoneImport?cfg.phoneImport.attach(pick,document.createTextNode(''),loadPhoto,'Tester photo'):pick;
+ section.append(note,h('div',{class:'reflective-capture'},choices,photoReady),crop,h('div',{class:'reflective-actions'},scan,adjust,offline),message,layout,comparison,meta,h('label',{class:'reflective-confirm'},confirmBox,h('span',{text:trans(colourTrial?'I checked the three readings, colour and tester angle against the photo.':'I checked the three readings and colour against the tester.')})),h('div',{class:'reflective-actions'},save,cancel));
  card.append(h('b',{text:trans('Reflective test')}),h('small',{class:'note',text:trans('Optional. One test per tester photo.') }), list,sticky);if(cfg.editable)card.append(open,section);refresh();
  return {node:card,draw:(synced,queued,canEdit)=>{open.disabled=!canEdit;list.replaceChildren();synced.forEach(p=>{const e=format(p);e.append(cfg.syncedPhoto(p));list.append(e);});queued.forEach(it=>{const e=format(it.meta.reflective.test);if(cfg.queuedPhoto){const b=cfg.queuedPhoto(it);if(b)e.append(b);}
+  if(it.meta.importedFromPhone===true)e.append(h('small',{class:'note',text:trans('Imported from phone')}));
   e.append(h('div',{class:it.status==='stuck'?'bad note':'note',text:trans(it.status==='stuck'?'Needs attention. Still on this phone.':'Waiting to upload')}));
   if(cfg.canRecover() && it.status==='stuck'){e.append(App.btn(trans('Retry test upload'),()=>cfg.retry(it),'grey small'),App.btn(trans('Discard local test'),()=>cfg.discard(it),'grey small'));}list.append(e);});}};
 }

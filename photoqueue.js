@@ -90,6 +90,14 @@
               var t0=m.reflective, gate=await db.rpc('signage_install_reflective_enabled');
               if(gate.error)throw gate.error;
               if(gate.data!==true)throw {code:'42501',message:'Reflective pilot is not enabled for this account.'};
+              if(m.importedFromPhone===true){
+                const access=await db.rpc('signage_reflectivity_preview_access');
+                if(access.error)throw access.error;
+                if(access.data!=='install')throw {code:'42501',message:'The reflectivity comparison pilot is unavailable.'};
+                const gallery=await db.from('phone_photo_access').select('enabled').eq('email',t0.actor).maybeSingle();
+                if(gallery.error)throw gallery.error;
+                if(gallery.data?.enabled!==true)throw {code:'42501',message:'Choose from phone is unavailable. Photo kept on this phone.'};
+              }
               var job=await db.from('install_jobs').select('id,team,status,returned_at').eq('id',m.ownerId).maybeSingle();
               if(job.error)throw job.error;
               if(!job.data || job.data.team!==t0.team || (job.data.returned_at||null)!==(t0.returnedAt||null) || !['not_started','in_progress'].includes(job.data.status)
@@ -111,7 +119,7 @@
               const t=m.reflective;
               if(root.App.getMe()?.email!==t.actor)continue;
               var saved=await db.rpc('signage_install_save_reflective_test',{p_job:m.ownerId,p_sign:t.proposalSignId,p_team:t.team,p_returned_at:t.returnedAt||null,
-                p_client:it.id,p_drive:it.drive_file_id,p_taken_at:row.taken_at,p_lat:row.lat,p_lng:row.lng,p_test:t.test});
+                p_client:it.id,p_drive:it.drive_file_id,p_taken_at:row.taken_at,p_lat:row.lat,p_lng:row.lng,p_test:m.importedFromPhone===true?{...t.test,imported_from_phone:true}:t.test});
               if(saved.error||!saved.data)throw saved.error||Error('The test receipt could not be confirmed.');
             } else {
               var ins = await db.from("photos").insert(row);

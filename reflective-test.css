@@ -7,3 +7,5 @@
 .reflective-meta{display:flex;flex-wrap:wrap;gap:4px 8px;margin-bottom:5px}.reflective-meta small,.reflective-review-warnings>*{unicode-bidi:isolate}.reflective-review-warnings>b{display:block}
 
 .reflective-thresholds{background:#fff6df;border:1px solid #debc66;border-radius:8px;padding:9px;margin:8px 0}.reflective-thresholds>b{color:#624000}.reflective-thresholds p{margin:3px 0 6px}.reflective-thresholds .reflective-values span{background:#fff}.reflective-thresholds .reflective-values strong{font-size:14px}
+
+.reflective-capture .row{gap:8px}.reflective-capture .reflective-pick{min-width:0}

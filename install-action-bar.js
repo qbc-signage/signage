@@ -482,28 +482,31 @@
     function reflectivePhoto(test){
       var p=photoRows.find(function(q){return q.id===test.photo_id;});
       if(!p)return h('small',{class:'note',text:T('Tester photo unavailable')});
-      return A.btn(T('View tester photo'),async function(){
+      var button=A.btn(T('View tester photo'),async function(){
         try{var url=await Photos.dataUrl(db,p.drive_file_id);if(location.hash===hash&&root.Viewer)Viewer.open({url:url,canRemove:false});}
         catch{if(location.hash===hash)msg.textContent=T('Tester photo unavailable');}
       },'grey small');
+      return p.imported_from_phone?h('div',null,button,h('small',{class:'note',text:T('Imported from phone')})):button;
     }
     var ownReflectiveQueued=(await PhotoQueue.all()).filter(ownReflective);
     if(!status.isConnected||location.hash!==hash)return;
     function addReflective(sign){
       if(!root.ReflectiveTest||!Array.isArray(detail.reflective)||detail.reflectiveLoadedFor!==me.email)return null;
       if(!detail.reflectiveEnabled&&!detail.reflective.some(t=>t.proposal_sign_id===sign.id)&&!ownReflectiveQueued.some(it=>it.meta.reflective.proposalSignId===sign.id))return null;
-      var entry=root.ReflectiveTest.mount({editable:!locked&&detail.reflectiveEnabled&&me.role==='install',colourTrial:!detail.offline&&detail.reflectiveColourTrial===true&&detail.reflectiveEnabled===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email,canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
+      var entry=root.ReflectiveTest.mount({editable:!locked&&detail.reflectiveEnabled&&me.role==='install',colourTrial:!detail.offline&&detail.reflectiveColourTrial===true&&detail.reflectiveEnabled===true&&me.role==='install'&&detail.reflectiveLoadedFor===me.email,phoneImport:phoneImport,canEdit:reflectiveCurrent,canRecover:reflectiveCanRecover,syncedPhoto:reflectivePhoto,
         queuedPhoto:function(it){var thumb=localThumbs.get(it.id);return thumb?A.btn(T('View tester photo'),function(){if(root.Viewer)Viewer.open({url:thumb.u,canRemove:false});},'grey small'):null;},
         setOpen:function(open){if(open)reflectiveEditors.add(sign.id);else reflectiveEditors.delete(sign.id);refresh();},
-        save:async function(original,takenAt,test){
+        save:async function(original,takenAt,test,imported){
           if(!reflectiveCurrent())throw Error('Job not editable');
           var current=await getDraft(jobId);if(current?.submitRequested)throw Error('Review already queued');
           // Use the photo evidence pipeline, but OCR reads the original before stamping and compression.
-          try{await getPosition();}catch{} var fix=lastFix;
-          var blob=await Photos.compress(original,{category:root.ReflectiveTest.category,lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt});
+          if(imported===true){if(!phoneImport||!await phoneImport.canChoose())throw Error('Choose from phone unavailable');}
+          else {try{await getPosition();}catch{}}
+          var fix=imported===true?null:lastFix;
+          var blob=await Photos.compress(original,{category:root.ReflectiveTest.category,lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,imported:imported===true});
           if(!reflectiveCurrent()||(await getDraft(jobId))?.submitRequested)throw Error('Job not editable');
           return PhotoQueue.add({ownerType:'install_reflective_v1',ownerId:jobId,folder:job.cm_no,objectid:job.objectid,cmNo:job.cm_no,category:root.ReflectiveTest.category,signNo:sign.slot_no,
-            lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,reflective:{actor:me.email,team:job.team,returnedAt:job.returned_at||null,proposalSignId:sign.id,test:test}},blob);
+            lat:fix?fix.lat:null,lng:fix?fix.lng:null,takenAt:takenAt,importedFromPhone:imported===true,reflective:{actor:me.email,team:job.team,returnedAt:job.returned_at||null,proposalSignId:sign.id,test:test}},blob);
         }, retry:async function(it){if(reflectiveCanRecover()&&ownReflective(it))await PhotoQueue.retry(it.id);},
         discard:async function(it){if(!reflectiveCanRecover()||!ownReflective(it)||!confirm(T('Discard this local test and photo?')))return;
            try{await PhotoQueue.discardReflective(it.id,me.email);refresh();}catch{msg.textContent=T('Photo sync is running. Wait and try again.');}}

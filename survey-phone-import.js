@@ -32,13 +32,13 @@
     root.addEventListener('offline',refresh,{signal:lifecycle.signal});
     root.addEventListener('online',refresh,{signal:lifecycle.signal});
     void refresh();
-    return {attach(camera,file,prepare){
+    return {canChoose:async()=>allowed&&editable()&&await read(me).catch(()=>false)&&editable(),attach(camera,file,prepare,sourceLabel){
       const device=h('input',{type:'file',accept:'image/*',style:'display:none','data-phone-evidence':''});
       const hint=h('p',{class:'note','data-phone-evidence-visibility':'',text:T('Imported photos count as evidence. Original time and location are not verified.')});
       const msg=h('div',{class:'note',role:'status'});
       const active=()=>device.isConnected&&editable();
       const button=A.btn(T('Choose from phone'),()=>{if(allowed&&active()&&navigator.onLine!==false)device.click();},'small grey');
-      button.setAttribute('aria-label',T('Choose from phone for {1}',camera.textContent.replace(/^Take photo:\s*/,'')));
+      button.setAttribute('aria-label',T('Choose from phone for {1}',sourceLabel?T(sourceLabel):camera.textContent.replace(/^Take photo:\s*/,'')));
       device.onchange=async()=>{
         const f=device.files[0];device.value='';if(!f||!active())return;
         if(!await read(me).catch(()=>false)||!active()){
